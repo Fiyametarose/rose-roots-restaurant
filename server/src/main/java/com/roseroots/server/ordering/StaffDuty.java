@@ -51,16 +51,28 @@ class StaffDuty {
     @Transactional
     public ResponseEntity<String> assign(@PathVariable("staff") String staff, HttpServletRequest request, Principal manager) {
         UUID account = id(staff);
-        var input = fields(body(request), "tableIds", "expectedVersion");
+        var input = body(request);
+        int optional = (input.has("allTables") ? 1 : 0) + (input.has("takeawayAllowed") ? 1 : 0);
+        if (input.size() != 2 + optional || !input.hasNonNull("tableIds") || !input.hasNonNull("expectedVersion"))
+            throw bad("Unexpected fields in service assignments.");
         var tables = new java.util.LinkedHashSet<UUID>();
         for (var value : list(input, "tableIds", 0, 200)) {
             if (!value.isTextual() || !tables.add(id(value.asText()))) throw bad("Select distinct tables.");
         }
+        for (String flag : java.util.List.of("takeawayAllowed", "allTables")) {
+            if (input.has(flag) && !input.get(flag).isBoolean()) throw bad("Service permissions must be boolean.");
+        }
+        if (input.path("allTables").asBoolean() && !tables.isEmpty()) throw bad("Choose all tables or individual tables.");
         jdbc.sql("""
-                UPDATE staff_account SET version=version+1
+                UPDATE staff_account SET version=version+1,
+                    waiter_takeaway=coalesce(:takeaway,waiter_takeaway),
+                    waiter_all_tables=coalesce(:allTables,waiter_all_tables AND :empty)
                 WHERE id=:staff AND staff_role='WAITER' AND archived_at IS NULL AND version=:version
                 RETURNING id
                 """).param("staff", account).param("version", integer(input, "expectedVersion", 1, MAX_SAFE))
+                .param("takeaway", input.has("takeawayAllowed") ? input.get("takeawayAllowed").asBoolean() : null, java.sql.Types.BOOLEAN)
+                .param("allTables", input.has("allTables") ? input.get("allTables").asBoolean() : null, java.sql.Types.BOOLEAN)
+                .param("empty", tables.isEmpty())
                 .query(UUID.class).optional().orElseThrow(StaffDuty::stale);
         jdbc.sql("DELETE FROM waiter_table_assignment WHERE staff_id=:staff").param("staff", account).update();
         for (UUID table : tables) {
@@ -117,21 +129,28 @@ class StaffDuty {
                      JOIN kitchen_station_chef x ON x.station_id=s.id WHERE x.chef_id=a.id AND s.active),'[]'::jsonb),
                   'tables',coalesce((SELECT jsonb_agg(t.display_number ORDER BY t.display_number) FROM ordering_table t
                      JOIN waiter_table_assignment x ON x.table_id=t.id WHERE x.staff_id=a.id),'[]'::jsonb),
+                  'takeawayAllowed',a.waiter_takeaway,'allTables',a.waiter_all_tables,
                   'tableIds',coalesce((SELECT jsonb_agg(x.table_id) FROM waiter_table_assignment x WHERE x.staff_id=a.id),'[]'::jsonb))::text
                 FROM staff_account a WHERE a.id=:staff
                 """).param("staff", staff).query(String.class).optional().map(OrderingJson::parse)
                 .orElseThrow(OrderingProblem::missing);
     }
 
+    static final String VISIT_COVERAGE = """
+            (s.mode='TAKEAWAY' AND a.waiter_takeaway OR s.mode='DINE_IN' AND
+                (a.waiter_all_tables OR EXISTS(SELECT 1 FROM waiter_table_assignment
+                    WHERE staff_id=a.id AND table_id=s.table_id)))
+            """;
+
     static void requireWaiter(JdbcClient jdbc, UUID waiter, UUID restaurant, UUID session) {
         if (!jdbc.sql("""
                 SELECT EXISTS(SELECT 1 FROM staff_account a JOIN ordering_credential c ON c.id=a.credential_id
                   JOIN dining_session s ON s.id=:session AND s.restaurant_id=c.restaurant_id
                   WHERE a.id=:waiter AND c.restaurant_id=:restaurant AND a.staff_role='WAITER'
-                    AND a.enabled AND NOT a.password_reset_required AND a.available_until>now()
+                    AND a.enabled AND a.archived_at IS NULL AND NOT a.password_reset_required AND a.available_until>now()
                     AND c.revoked_at IS NULL AND c.expires_at>now()
-                    AND (NOT EXISTS(SELECT 1 FROM waiter_table_assignment WHERE staff_id=a.id)
-                      OR EXISTS(SELECT 1 FROM waiter_table_assignment WHERE staff_id=a.id AND table_id=s.table_id))
+                    AND
+                """ + VISIT_COVERAGE + """
                   FOR SHARE OF a)
                 """).param("waiter", waiter).param("restaurant", restaurant).param("session", session)
                 .query(Boolean.class).single()) {

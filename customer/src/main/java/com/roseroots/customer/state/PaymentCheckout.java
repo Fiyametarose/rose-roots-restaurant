@@ -22,7 +22,7 @@ public final class PaymentCheckout {
     }
 
     private static final Set<String> DEFINITE_REJECTION = Set.of("BILL_VERSION_CONFLICT", "CHEF_DECISION_PENDING",
-            "SESSION_NOT_OPEN", "PAYMENT_METHOD_UNAVAILABLE", "NOTHING_DUE");
+            "SESSION_NOT_OPEN", "HANDOFF_REQUIRED", "PAYMENT_METHOD_UNAVAILABLE", "NOTHING_DUE");
     private final PaymentService service;
     private final Journal journal;
     private final UUID session;

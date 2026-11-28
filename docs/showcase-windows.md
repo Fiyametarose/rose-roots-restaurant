@@ -16,7 +16,7 @@ On the Windows build machine, select a Java 21 JDK and check `java -version` and
 .\gradlew.bat clean build :customer:installDist :kitchen-app:installDist :server:bootJar
 ```
 
-Copy `customer\build\install\rose-roots-customer` to PC 1, `kitchen-app\build\install\kitchen-app` to PC 2, and `server\build\libs\server.jar` to PC 3. Copy `scripts\showcase.ps1` to each PC and `compose.yaml` to PC 3 if using Docker. Keep these files at stable local paths. Record the commit SHA and use `Get-FileHash -Algorithm SHA256` on the boot JAR and the two application JARs to check the copies. The server JAR contains Flyway migrations through V27.
+Copy `customer\build\install\rose-roots-customer` to PC 1, `kitchen-app\build\install\kitchen-app` to PC 2, and `server\build\libs\server.jar` to PC 3. Copy `scripts\showcase.ps1` to each PC and `compose.yaml` to PC 3 if using Docker. Keep these files at stable local paths. Record the commit SHA and use `Get-FileHash -Algorithm SHA256` on the boot JAR and the two application JARs to check the copies. The server JAR contains Flyway migrations through V28.
 
 ## LAN and HTTPS preflight
 
@@ -49,7 +49,7 @@ For an additional physical Customer device, add its reserved IP to the permitted
 
 ## First-time setup
 
-Use the existing Manager workspace to provision the V27 deployment. The standalone V26 provisioning and photography scripts are separate from this rollout.
+Use the existing Manager workspace to provision the V28 deployment. The standalone V26 provisioning and photography scripts are separate from this rollout.
 
 1. Install Java 21 on each PC and complete the release build and LAN preflight above. Keep the packaged client directories together, including their `lib` directories. Keep the server key store on PC 3 outside the repository, distributions and synced folders.
 2. On PC 3, run the installer from Windows PowerShell 5.1. For Docker, use Docker Desktop's Linux engine with the `desktop-linux` context and point the installer at the copied `compose.yaml`. It uses the `rose-roots-showcase` project, a separate volume and loopback port 55434. If using native PostgreSQL 17, supply a dedicated showcase database and role. Read the target details before typing **SHOWCASE**. Provision the restaurant records later in Manager.
@@ -97,7 +97,7 @@ Bring the PCs onto the same trusted LAN, allow the backend's HTTPS port through 
 
 ## Connection checks and recovery
 
-1. On PC 3, start the Backend shortcut first. Wait for PostgreSQL readiness, Flyway completion through V27 or confirmation the schema is current, and Spring Boot's HTTPS listener. For Compose, run `docker --context desktop-linux ps --filter name=rose-roots-showcase-db` and check the healthy state and `127.0.0.1:55434` port mapping. Check `Get-NetTCPConnection -State Listen -LocalPort 8443,55434` on PC 3.
+1. On PC 3, start the Backend shortcut first. Wait for PostgreSQL readiness, Flyway completion through V28 or confirmation the schema is current, and Spring Boot's HTTPS listener. For Compose, run `docker --context desktop-linux ps --filter name=rose-roots-showcase-db` and check the healthy state and `127.0.0.1:55434` port mapping. Check `Get-NetTCPConnection -State Listen -LocalPort 8443,55434` on PC 3.
 2. From PCs 1 and 2, run `Resolve-DnsName rose-backend.example.test` for a DNS origin and `Test-NetConnection rose-backend.example.test -Port 8443`. Substitute the live origin host. A port failure points to binding, routing or firewall. A successful port probe verifies TCP only.
 3. With a verified public CA or self-signed lab certificate available to curl, run `curl.exe --fail --cacert .\rose-server.cer https://rose-backend.example.test:8443/api/v1/menu`. Expect HTTP 200. If the Windows curl build uses the Windows trust store instead, use the configured Java clients for the trust check. Keep hostname and certificate validation enabled.
 4. Start the installed Customer and Kitchen shortcuts. Check Customer's assigned table and Kitchen's connected indicator, then sign in to Manager. Java PKIX failures indicate a trust-chain or trust-store configuration problem. Hostname errors indicate a SAN or origin mismatch. Once HTTPS works, investigate 401 as an expired, revoked or wrong credential, and 403 as an authorization or scope issue. Verify clients cannot reach PC 3's PostgreSQL host port with `Test-NetConnection`.

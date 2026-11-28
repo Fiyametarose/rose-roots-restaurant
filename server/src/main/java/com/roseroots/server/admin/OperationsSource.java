@@ -40,7 +40,9 @@ public interface OperationsSource {
                 String instructions, OrderStatus preparationStatus, Long extendedMinor) {}
 
     record SelectedOption(String name, Long adjustmentMinor) {}
-    record StatusChange(Instant timestamp, OrderStatus status) {}
+    record StatusChange(Instant timestamp, OrderStatus status, String actor) {
+        public StatusChange(Instant timestamp, OrderStatus status) { this(timestamp, status, null); }
+    }
     record Totals(Long subtotalMinor, Long serviceMinor, Long taxMinor, Long totalMinor) {}
 
     record Transaction(UUID id, String method, Long amountMinor, String reference, Instant timestamp,

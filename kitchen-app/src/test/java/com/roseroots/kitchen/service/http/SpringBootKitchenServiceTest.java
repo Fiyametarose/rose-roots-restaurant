@@ -287,7 +287,7 @@ class SpringBootKitchenServiceTest {
             Ticket original = service.activeTickets().getFirst();
             awaitOperation(service, () -> service.advanceItem(original.id(), original.items().getFirst().id(), Status.RECEIVED));
             assertEquals(original, service.activeTickets().getFirst());
-            assertTrue(service.message().contains("rejected the preparation transition"));
+            assertTrue(service.message().contains("no longer valid for this item or order"));
             assertEquals(1, writes.get());
         }
     }

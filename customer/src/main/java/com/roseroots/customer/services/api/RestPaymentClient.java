@@ -99,8 +99,11 @@ public final class RestPaymentClient implements PaymentService {
             return new Payment.Line(id(line, "orderId"), id(line, "itemId"),
                     SpringBootOrderService.price(line.getAsJsonObject("pricing")));
         }).toList();
+        var service = json.getAsJsonObject("service");
+        String pickup = service != null && "TAKEAWAY".equals(service.get("mode").getAsString())
+                ? service.get("pickupReference").getAsString() : null;
         return new Payment.Receipt(id, session, id(json, "paymentId"), amount(json, "amountMinor", 0),
-                Instant.parse(json.get("verifiedAt").getAsString()), lines);
+                Instant.parse(json.get("verifiedAt").getAsString()), lines, pickup);
     }
 
     private static Payment.Attempt readAttempt(JsonObject json, UUID session, UUID expected) {

@@ -849,7 +849,8 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                 case 403 -> "The server denied staff access.";
                 case 409, 422 -> switch (code) {
                     case "REVIEW_REQUIRED" -> "Allergy review is required before preparation.";
-                    case "INVALID_TRANSITION" -> "The server rejected the preparation transition.";
+                    case "INVALID_TRANSITION" -> "The requested action is no longer valid for this item or order.";
+                    case "WAITER_NOT_AVAILABLE" -> "An on-duty waiter with permission for this table or pickup is required.";
                     case "VERSION_CONFLICT" -> "The ticket version changed.";
                     case "ITEM_ALREADY_CLAIMED" -> "Another Chef already claimed this item.";
                     case "CHEF_NOT_AVAILABLE" -> "The Chef must be on duty and assigned to this station.";

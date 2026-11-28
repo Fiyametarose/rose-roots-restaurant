@@ -128,6 +128,12 @@ class AssistanceRequests {
                 VALUES (:id, :actor, :previous, :status, :version, :now, :staff)
                 """).param("id", id).param("actor", actor.credentialId()).param("previous", row.status())
                 .param("status", next).param("version", row.version() + 1).param("now", stamp).param("staff", actor.staffId()).update();
+        if (next.equals("COMPLETED")) {
+            UUID session = UUID.fromString(row.session());
+            jdbc.sql("SELECT id FROM dining_session WHERE id=:id FOR UPDATE")
+                    .param("id", session).query(UUID.class).single();
+            Payments.autoClose(jdbc, session);
+        }
         return request(id, actor.restaurantId(), false).staffJson();
     }
 
@@ -140,8 +146,8 @@ class AssistanceRequests {
                 WHERE c.restaurant_id=:restaurant AND a.staff_role='WAITER' AND a.enabled
                   AND NOT a.password_reset_required AND a.available_until>now()
                   AND c.revoked_at IS NULL AND c.expires_at>now()
-                  AND (NOT EXISTS(SELECT 1 FROM waiter_table_assignment WHERE staff_id=a.id)
-                    OR EXISTS(SELECT 1 FROM waiter_table_assignment WHERE staff_id=a.id AND table_id=s.table_id))
+                  AND a.archived_at IS NULL AND
+                """ + StaffDuty.VISIT_COVERAGE + """
                 ORDER BY a.username
                 """).param("session", UUID.fromString(row.session())).param("restaurant", actor.restaurantId())
                 .query((r, i) -> object().put("id",r.getString(1)).put("username",r.getString(2)))

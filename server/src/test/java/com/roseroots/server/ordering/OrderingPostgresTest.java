@@ -121,8 +121,8 @@ class OrderingPostgresTest {
         credential(waiterCredential, null, "KITCHEN");
         UUID waiter = UUID.randomUUID();
         db.sql("""
-                INSERT INTO staff_account (id,username,staff_role,credential_id,available_until)
-                SELECT :id,'regression-waiter','WAITER',id,now()+interval '8 hours' FROM ordering_credential WHERE token_sha256=:hash
+                INSERT INTO staff_account (id,username,staff_role,credential_id,available_until,waiter_all_tables,waiter_takeaway)
+                SELECT :id,'regression-waiter','WAITER',id,now()+interval '8 hours',true,true FROM ordering_credential WHERE token_sha256=:hash
                 """).param("id", waiter).param("hash", digest(waiterCredential)).update();
         db.sql("""
                 INSERT INTO kitchen_staff_session (token_sha256,staff_id,entry_credential_id,expires_at)
@@ -178,11 +178,11 @@ class OrderingPostgresTest {
     }
 
     @Test
-    void migrationFromV26PreservesManagerClosureAndHistoricalReceipt() throws Exception {
-        String schema = "rr_v26_" + UUID.randomUUID().toString().replace("-", "");
+    void migrationFromV27PreservesManagerClosureAndHistoricalReceipt() throws Exception {
+        String schema = "rr_v27_" + UUID.randomUUID().toString().replace("-", "");
         String url = DATABASE + (DATABASE.contains("?") ? "&" : "?") + "currentSchema=" + schema;
         try {
-            Flyway.configure().dataSource(url, USER, PASSWORD).schemas(schema).target("26").load().migrate();
+            Flyway.configure().dataSource(url, USER, PASSWORD).schemas(schema).target("27").load().migrate();
             try (var connection = DriverManager.getConnection(url, USER, PASSWORD);
                  var statement = connection.createStatement()) {
                 statement.execute("""
@@ -191,7 +191,7 @@ class OrderingPostgresTest {
                         VALUES ('26000000-0000-0000-0000-000000000002','26000000-0000-0000-0000-000000000001');
                         INSERT INTO dining_session(id,restaurant_id,terminal_id,mode,pickup_reference,created_at,expires_at,status,closed_at)
                         VALUES ('26000000-0000-0000-0000-000000000003','26000000-0000-0000-0000-000000000001',
-                            '26000000-0000-0000-0000-000000000002','TAKEAWAY','V26 pickup',now(),now()+interval '1 hour','CLOSED',now());
+                            '26000000-0000-0000-0000-000000000002','TAKEAWAY','P-26000000-0000-0000-0000-000000000003',now(),now()+interval '1 hour','CLOSED',now());
                         INSERT INTO ordering_quote(id,session_id,expires_at,draft,pricing)
                         VALUES ('26000000-0000-0000-0000-000000000004','26000000-0000-0000-0000-000000000003',
                             now()+interval '1 minute','{}','{}');
@@ -213,10 +213,11 @@ class OrderingPostgresTest {
                  var statement = connection.createStatement();
                  var result = statement.executeQuery("""
                         SELECT c.manager_username, c.terminal_credential_id, p.amount_minor,
-                               r.receipt->>'historical', o.sequence, o.status
+                               r.receipt->>'historical', o.sequence, o.status, s.pickup_reference
                         FROM dining_session_closure c JOIN payment_attempt p USING (session_id)
                         JOIN payment_receipt r USING (session_id)
                         JOIN accepted_order o USING (session_id)
+                        JOIN dining_session s ON s.id=c.session_id
                         """)) {
                 assertTrue(result.next());
                 assertEquals("historical-manager", result.getString(1));
@@ -225,6 +226,7 @@ class OrderingPostgresTest {
                 assertEquals("true", result.getString(4));
                 assertEquals(1, result.getLong(5));
                 assertEquals("COLLECTED", result.getString(6));
+                assertEquals("P-26000000-0000-0000-0000-000000000003", result.getString(7));
                 assertFalse(result.next());
             }
         } finally {
@@ -800,6 +802,7 @@ class OrderingPostgresTest {
             String path = "/kitchen/orders/" + order + "/handoff";
             String item = ticket(order).at("/order/lines/0/id").asText();
             problem(send(personal, "POST", path, transition("SERVED", 1), null), 409, "WAITER_NOT_AVAILABLE");
+            db.sql("UPDATE staff_account SET waiter_all_tables=true WHERE id=CAST(:id AS uuid)").param("id",waiter).update();
             duty(personal, 8, 1);
             problem(send(personal, "POST", path, transition("SERVED", 1), null), 409, "INVALID_TRANSITION");
             problem(send(personal, "PATCH", itemPath(item), transition("PREPARING", 1), null), 403, "FORBIDDEN");
@@ -1293,6 +1296,7 @@ class OrderingPostgresTest {
             problem(send(a, "PATCH", path, ack, null), 409, "WAITER_NOT_AVAILABLE");
             problem(send(workstation, "PATCH", path, ack, null), 403, "FORBIDDEN");
             assertTrue(duty(a, 8, 2).path("onDuty").asBoolean());
+            db.sql("UPDATE staff_account SET waiter_all_tables=true WHERE id=CAST(:id AS uuid)").param("id",secondId).update();
             assertTrue(duty(b, 4, 1).path("onDuty").asBoolean());
             var left = client.sendAsync(http(a, "PATCH", path, ack, null), HttpResponse.BodyHandlers.ofString());
             var right = client.sendAsync(http(b, "PATCH", path, ack, null), HttpResponse.BodyHandlers.ofString());
@@ -1617,7 +1621,7 @@ class OrderingPostgresTest {
     @Test
     void acceptedItemChangesRepriceReleaseAndPreserveOtherLinesAndSubmission() throws Exception {
         String terminal = terminal(true);
-        String session = session(terminal, "DINE_IN", 201);
+        String session = session(terminal, "TAKEAWAY", 201);
         UUID firstDish = dish();
         UUID replacement = dish();
         UUID station = db.sql("SELECT id FROM kitchen_station WHERE code='HOT'").query(UUID.class).single();
@@ -1754,7 +1758,7 @@ class OrderingPostgresTest {
         problem(send(customer,"POST",prefix+"/preview",input,null),422,"ALLERGEN_CONFLICT");
 
         String paying=terminal(true);
-        String paidSession=session(paying,"DINE_IN",201);
+        String paidSession=session(paying,"TAKEAWAY",201);
         String paidOrder=submitNew(paying,paidSession,milk);
         String paidItem=get(paying,"/orders/"+paidOrder,200).at("/lines/0/id").asText();
         var attempt=json(send(paying,"POST","/sessions/"+paidSession+"/payments",
@@ -1983,6 +1987,55 @@ class OrderingPostgresTest {
     }
 
     @Test
+    void tableAssignedWaiterCanCollectOnlyWithExplicitTakeawayPermission() throws Exception {
+        String terminal = terminal(true);
+        String visit = session(terminal, "TAKEAWAY", 201);
+        String reference = get(terminal, "/sessions/" + visit, 200).path("pickupReference").asText();
+        assertTrue(reference.matches("P-[0-9]{3,}"));
+        String other = terminal(true);
+        String otherVisit = session(other, "TAKEAWAY", 201);
+        assertNotEquals(reference, get(other, "/sessions/" + otherVisit, 200).path("pickupReference").asText());
+        String order = submitNew(terminal, visit, dish());
+        String item = get(terminal, "/orders/" + order, 200).at("/lines/0/id").asText();
+        patch(item, "PREPARING", 1, 200);
+        patch(item, "READY", 2, 200);
+        try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
+            managerLogin(manager);
+            String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+            String password = token();
+            String waiter = kitchenAccount(manager, csrf, "pickup-waiter", "WAITER", password);
+            String workstation = issueWorkstation(manager, csrf, "Pickup station").path("bearerToken").asText();
+            String personal = kitchenSignIn(workstation, "pickup-waiter", password);
+            var area = object().put("expectedVersion", 1).put("takeawayAllowed", false);
+            area.putArray("tableIds").add(TABLE.toString());
+            configWrite(manager, csrf, "/service-duty/" + waiter, area, 200);
+            String handoff = "/kitchen/orders/" + order + "/handoff";
+            problem(send(personal, "POST", handoff, transition("COLLECTED", 3), null), 409, "WAITER_NOT_AVAILABLE");
+            duty(personal, 8, 2);
+            problem(send(personal, "POST", handoff, transition("COLLECTED", 3), null), 409, "WAITER_NOT_AVAILABLE");
+            assertEquals("READY", get(terminal, "/orders/" + order, 200).path("status").asText());
+            configWrite(manager, csrf, "/service-duty/" + waiter,
+                    area.put("expectedVersion", 3).put("takeawayAllowed", true), 200);
+            String prefix = "/sessions/" + visit;
+            long billVersion = get(terminal, prefix + "/payable-balance", 200).path("billVersion").asLong();
+            var attempt = json(send(terminal, "POST", prefix + "/payments",
+                    object().put("method", "CASH").put("expectedBillVersion", billVersion), UUID.randomUUID()), 201);
+            var paid = json(manager.send(managerPost("/staff/payments/" + attempt.path("id").asText()
+                    + "/confirm-cash", csrf, object().put("expectedVersion", 1).put("expectedBillVersion", billVersion)),
+                    HttpResponse.BodyHandlers.ofString()), 200);
+            assertEquals("OPEN", get(terminal, prefix, 200).path("status").asText());
+            var collected = json(send(personal, "POST", handoff, transition("COLLECTED", 3), null), 200);
+            assertEquals(waiter, collected.at("/handoff/actorStaffId").asText());
+            assertEquals("pickup-waiter", collected.at("/handoff/actor").asText());
+            assertEquals("COLLECTED", collected.at("/handoff/status").asText());
+            assertEquals(reference, collected.path("serviceDestination").asText());
+            assertEquals("CLOSED", get(terminal, prefix, 200).path("status").asText());
+            assertEquals(reference, get(terminal, prefix + "/receipts/" + paid.path("receiptId").asText(), 200)
+                    .at("/service/pickupReference").asText());
+        }
+    }
+
+    @Test
     void expiredVisitsCanSettleButCannotBeReplacedOrAcceptNewOrders() throws Exception {
         for (String stored : java.util.List.of("OPEN", "EXPIRED")) {
             String terminal = terminal(true);
@@ -2003,13 +2056,14 @@ class OrderingPostgresTest {
             long version = get(terminal, prefix + "/payable-balance", 200).path("billVersion").asLong();
             var cash = object().put("method", "CASH").put("expectedBillVersion", version);
             UUID key = UUID.randomUUID();
-            var pending = json(send(terminal, "POST", prefix + "/payments", cash, key), 201);
-            assertEquals(pending, json(send(terminal, "POST", prefix + "/payments", cash, key), 200));
-            problem(send(terminal(true), "POST", prefix + "/payments", cash, key), 404, "NOT_FOUND");
+            problem(send(terminal, "POST", prefix + "/payments", cash, key), 409, "HANDOFF_REQUIRED");
             String item = get(terminal, "/orders/" + order, 200).at("/lines/0/id").asText();
             patch(item, "PREPARING", 1, 200);
             patch(item, "READY", 2, 200);
             json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff", transition("SERVED", 3), null), 200);
+            var pending = json(send(terminal, "POST", prefix + "/payments", cash, key), 201);
+            assertEquals(pending, json(send(terminal, "POST", prefix + "/payments", cash, key), 200));
+            problem(send(terminal(true), "POST", prefix + "/payments", cash, key), 404, "NOT_FOUND");
             try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
                 managerLogin(manager);
                 String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
@@ -2050,6 +2104,8 @@ class OrderingPostgresTest {
         String dineBase = "/sessions/" + dineIn;
         String takeBase = "/sessions/" + otherVisit;
         String pickup = get(other, takeBase, 200).path("pickupReference").asText();
+        serve(terminal, first);
+        serve(terminal, second);
         var dinePayment = json(send(terminal, "POST", dineBase + "/payments", cash.deepCopy()
                 .put("expectedBillVersion", get(terminal, dineBase + "/payable-balance", 200).path("billVersion").asLong()),
                 UUID.randomUUID()), 201);
@@ -2076,6 +2132,13 @@ class OrderingPostgresTest {
         }
     }
 
+    private static void serve(String terminal, String order) throws Exception {
+        String item = get(terminal, "/orders/" + order, 200).at("/lines/0/id").asText();
+        patch(item, "PREPARING", 1, 200);
+        patch(item, "READY", 2, 200);
+        json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff", transition("SERVED", 3), null), 200);
+    }
+
     @Test
     void settlesCashOnceWithImmutableReceiptAndKeepsReviewEligibilityAfterClosing() throws Exception {
         String terminal = terminal(true);
@@ -2092,6 +2155,8 @@ class OrderingPostgresTest {
         var key = UUID.randomUUID();
         problem(send(terminal, "POST", prefix + "/payments", request.deepCopy().put("method", "MPESA"), key),
                 422, "PAYMENT_METHOD_UNAVAILABLE");
+        problem(send(terminal, "POST", prefix + "/payments", request, key), 409, "HANDOFF_REQUIRED");
+        serve(terminal, order);
         var attempt = json(send(terminal, "POST", prefix + "/payments", request, key), 201);
         assertEquals(attempt, json(send(terminal, "POST", prefix + "/payments", request, key), 200));
         problem(send(terminal, "POST", prefix + "/payments", request, UUID.randomUUID()), 409, "PAYMENT_PENDING");
@@ -2118,6 +2183,7 @@ class OrderingPostgresTest {
             var paid = json(first.get(10, TimeUnit.SECONDS), 200);
             assertEquals(paid, json(second.get(10, TimeUnit.SECONDS), 200));
             assertEquals("SUCCEEDED", paid.path("status").asText());
+            assertEquals("CLOSED", get(terminal, prefix, 200).path("status").asText());
             String receipt = paid.path("receiptId").asText();
             var document = get(terminal, prefix + "/receipts/" + receipt, 200);
             var export = System.getenv("ROSE_TEST_PAYMENT_CONTRACT_DIR");
@@ -2128,23 +2194,25 @@ class OrderingPostgresTest {
                     UPDATE payment_receipt SET receipt='{}' WHERE id=CAST(:id AS uuid)
                     """).param("id", receipt).update());
             assertEquals(0, get(terminal, prefix + "/payable-balance", 200).path("outstandingMinor").asLong());
-            String close = "/admin/sessions/" + session + "/close";
             var closeInput = object().put("expectedBillVersion", version + 1);
-            problem(manager.send(managerPost(close, csrf, closeInput), HttpResponse.BodyHandlers.ofString()), 409, "HANDOFF_REQUIRED");
-            String item = get(terminal, "/orders/" + order, 200).at("/lines/0/id").asText();
-            patch(item, "PREPARING", 1, 200);
-            patch(item, "READY", 2, 200);
-            json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff", transition("SERVED", 3), null), 200);
             String ownedClose = prefix + "/close";
             problem(send(terminal(true), "POST", ownedClose, closeInput, null), 404, "NOT_FOUND");
             var closed = json(send(terminal, "POST", ownedClose, closeInput, null), 200);
             assertEquals("CLOSED", closed.path("status").asText());
             assertEquals(closed, json(send(terminal, "POST", ownedClose, closeInput, null), 200));
             assertTrue(get(terminal, prefix + "/review", 200).path("eligible").asBoolean());
-            session(terminal, "DINE_IN", 201);
+            String fresh = session(terminal, "DINE_IN", 201);
+            // Model a V27 settlement left open before a subsequent visit was started.
+            db.sql("DELETE FROM dining_session_closure WHERE session_id=CAST(:id AS uuid)")
+                    .param("id", session).update();
+            db.sql("UPDATE dining_session SET status='EXPIRED',closed_at=NULL WHERE id=CAST(:id AS uuid)")
+                    .param("id", session).update();
+            assertEquals(fresh, session(terminal, "DINE_IN", 200));
+            assertEquals("CLOSED", get(terminal, prefix, 200).path("status").asText());
+            problem(send(terminal, "GET", "/orders/" + order, null, null), 404, "NOT_FOUND");
             problem(send(terminal, "GET", prefix + "/receipts/" + receipt, null, null), 404, "NOT_FOUND");
             problem(send(terminal, "GET", prefix + "/payments/" + payment, null, null), 404, "NOT_FOUND");
-            assertEquals(payment, get(terminal, prefix + "/payable-balance", 200).path("settledAttemptId").asText());
+            problem(send(terminal, "GET", prefix + "/payable-balance", null, null), 404, "NOT_FOUND");
             verifyReceiptRecovery(manager, csrf, session, receipt, document);
             var detail = json(manager.send(request("/admin/orders/" + order, null).GET().build(),
                     HttpResponse.BodyHandlers.ofString()), 200);
@@ -2341,7 +2409,7 @@ class OrderingPostgresTest {
     @Test
     void blocksSettlementOnChefReviewAndRecordsAuthoritativeCashCancellationAndFailure() throws Exception {
         String terminal = terminal(true);
-        String session = session(terminal, "DINE_IN", 201);
+        String session = session(terminal, "TAKEAWAY", 201);
         String prefix = "/sessions/" + session;
         UUID menu = dish();
         var held = draft(session, menu);

@@ -53,7 +53,11 @@ final class OperationsDetails extends VBox {
         return new VBox(14, paired(header, totals),
                 panel("Submitted items", content(list(detail, "items", "No submitted items recorded.", this::line))),
                 panel("Order status history", content(list(detail, "history", "No status changes recorded.",
-                        row -> entry(timestamp(row, "timestamp"), state(text(row, "status")))))));
+                        row -> {
+                            String actor = text(row, "actor");
+                            return entry(timestamp(row, "timestamp"), state(text(row, "status"))
+                                    + (actor.isBlank() ? "" : " | " + actor));
+                        }))));
     }
 
     private Node line(JsonObject item) {

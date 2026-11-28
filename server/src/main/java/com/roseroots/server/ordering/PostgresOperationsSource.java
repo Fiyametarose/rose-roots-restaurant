@@ -96,9 +96,12 @@ class PostgresOperationsSource implements OperationsSource {
                 }).list();
         var history = new ArrayList<StatusChange>();
         history.add(new StatusChange(row.submittedAt(), OrderStatus.RECEIVED));
-        jdbc.sql("SELECT completed_at,status FROM order_handoff WHERE order_id=:id").param("id", row.id())
+        jdbc.sql("""
+                SELECT h.completed_at,h.status,a.username FROM order_handoff h
+                LEFT JOIN staff_account a ON a.id=h.actor_staff_id WHERE h.order_id=:id
+                """).param("id", row.id())
                 .query((result, index) -> new StatusChange(result.getObject(1, OffsetDateTime.class).toInstant(),
-                        OrderStatus.valueOf(result.getString(2)))).optional().ifPresent(history::add);
+                        OrderStatus.valueOf(result.getString(2)), result.getString(3))).optional().ifPresent(history::add);
         var attempts = jdbc.sql("""
                 SELECT p.id,p.method,p.amount_minor,p.status,p.updated_at,r.id AS receipt_id,r.verified_at
                 FROM payment_attempt p LEFT JOIN payment_receipt r ON r.payment_id=p.id WHERE p.session_id=:session

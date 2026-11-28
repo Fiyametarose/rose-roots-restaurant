@@ -1534,6 +1534,7 @@
                 "CHEF_DECISION_PENDING",
                 "PAYMENT_PENDING",
                 "SESSION_NOT_OPEN",
+                "HANDOFF_REQUIRED",
                 "ALREADY_SETTLED",
                 "NOTHING_DUE"
               ]
@@ -1833,6 +1834,50 @@
           "verifiedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "service": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "mode",
+                  "tableNumber",
+                  "pickupReference"
+                ],
+                "properties": {
+                  "mode": {
+                    "const": "DINE_IN"
+                  },
+                  "tableNumber": {
+                    "type": "string"
+                  },
+                  "pickupReference": {
+                    "type": "null"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "mode",
+                  "tableNumber",
+                  "pickupReference"
+                ],
+                "properties": {
+                  "mode": {
+                    "const": "TAKEAWAY"
+                  },
+                  "tableNumber": {
+                    "type": "null"
+                  },
+                  "pickupReference": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
           },
           "orders": {
             "type": "array",

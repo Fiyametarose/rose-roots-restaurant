@@ -227,13 +227,21 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         connect();
     }
 
+    private Runnable finishAfterReceipt = () -> {};
+
     public OrdersScreen withPayments(com.roseroots.customer.services.PaymentService service,
                                      com.roseroots.customer.state.PaymentCheckout.Journal journal) {
         var payment = CustomerShell.action(messages.text("pay.action"), true, () -> {
             var checkout = new com.roseroots.customer.state.PaymentCheckout(service, journal,
                     Ordering.canonicalId(session.sessionId()));
-            new com.roseroots.customer.components.PaymentDialog(getScene().getWindow(), customer.locale(),
-                    CustomerShell.sessionContext(customer, messages), checkout).show();
+            var dialog = new com.roseroots.customer.components.PaymentDialog(getScene().getWindow(), customer.locale(),
+                    CustomerShell.sessionContext(customer, messages), checkout);
+            var hidden = dialog.getOnHidden();
+            dialog.setOnHidden(event -> {
+                if (hidden != null) hidden.handle(event);
+                if (dialog.hasVerifiedReceipt()) finishAfterReceipt.run();
+            });
+            dialog.show();
         });
         payment.setId("open-payments");
         payment.setMaxWidth(Double.MAX_VALUE);
@@ -257,18 +265,17 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         if (service == null || session == null || session.sessionId() == null || session.device().demo()) return this;
         var notice = FoodCard.label("", "catalog-muted");
         notice.setWrapText(true);
-        var finish = CustomerShell.action(messages.text("orders.finishVisit"), false, () -> {});
-        finish.setId("finish-visit");
-        finish.visibleProperty().bind(backToOrders.visibleProperty());
-        finish.managedProperty().bind(finish.visibleProperty());
-        notice.visibleProperty().bind(finish.visibleProperty().and(notice.textProperty().isNotEmpty()));
+        notice.visibleProperty().bind(backToOrders.visibleProperty().and(notice.textProperty().isNotEmpty()));
         notice.managedProperty().bind(notice.visibleProperty());
-        finish.setOnAction(event -> {
+        var retry = CustomerShell.action(messages.text("session.retry"), false, () -> finishAfterReceipt.run());
+        retry.setVisible(false);
+        retry.managedProperty().bind(retry.visibleProperty());
+        finishAfterReceipt = () -> {
             if (localWork.getAsBoolean()) {
                 notice.setText(messages.text("orders.finishLocalWork"));
                 return;
             }
-            finish.setDisable(true);
+            retry.setVisible(false);
             service.finishVisit(Ordering.canonicalId(session.sessionId())).whenComplete((done, failure) ->
                 javafx.application.Platform.runLater(() -> {
                     if (customer.terminalSession() != session) return;
@@ -276,18 +283,18 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
                         finished.run();
                         return;
                     }
-                    finish.setDisable(false);
                     Throwable reason = failure;
                     while (reason instanceof java.util.concurrent.CompletionException && reason.getCause() != null) reason = reason.getCause();
                     String code = reason instanceof com.roseroots.customer.services.OrderService.Problem problem ? problem.code() : "";
+                    retry.setVisible(true);
                     notice.setText(messages.text(switch (code) {
                         case "HANDOFF_REQUIRED" -> "orders.finishHandoff";
                         case "VISIT_NOT_COMPLETE", "PAYMENT_PENDING", "OUTSTANDING_BALANCE", "CHEF_DECISION_PENDING" -> "orders.finishBlocked";
                         default -> "orders.finishRetry";
                     }));
                 }));
-        });
-        billPanel.getChildren().addAll(finish, notice);
+        };
+        billPanel.getChildren().addAll(notice, retry);
         return this;
     }
 

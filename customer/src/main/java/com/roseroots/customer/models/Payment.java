@@ -28,7 +28,10 @@ public final class Payment {
     public record Line(UUID orderId, UUID itemId, Ordering.Price price) {}
 
     public record Receipt(UUID id, UUID sessionId, UUID paymentId, long amount, Instant verifiedAt,
-                          List<Line> lines) {
+                          List<Line> lines, String pickupReference) {
+        public Receipt(UUID id, UUID sessionId, UUID paymentId, long amount, Instant verifiedAt, List<Line> lines) {
+            this(id, sessionId, paymentId, amount, verifiedAt, lines, null);
+        }
         public Receipt { lines = List.copyOf(lines); }
     }
 }

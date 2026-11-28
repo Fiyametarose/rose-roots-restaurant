@@ -69,13 +69,10 @@ class OrderingService {
     public Result start(Actor actor, String mode) {
         Device device = device(actor, true);
         Instant now = now();
-        var existing = jdbc.sql("""
-                SELECT s.* FROM dining_session s WHERE terminal_id = :terminal AND
-                    (status = 'OPEN' OR status = 'EXPIRED' AND
-                        EXISTS(SELECT 1 FROM accepted_order WHERE session_id = s.id))
-                ORDER BY created_at, id LIMIT 1 FOR UPDATE OF s
-                """)
-                .param("terminal", device.id()).query(OrderingService::sessionRow).optional();
+        var existing = resumableVisit(device.id());
+        while (existing.isPresent() && Payments.autoClose(jdbc, existing.get().id())) {
+            existing = resumableVisit(device.id());
+        }
         if (existing.isPresent()) {
             var session = existing.get();
             boolean expired = session.currentStatus(now).equals("EXPIRED");
@@ -103,7 +100,8 @@ class OrderingService {
             throw conflict("DEVICE_UNASSIGNED", "This terminal has no authorized table assignment.");
         }
         var session = new Session(id, mode, dineIn ? device.tableId() : null, dineIn ? device.tableNumber() : null,
-                dineIn ? null : "P-" + id, "OPEN", now, now.plus(8, ChronoUnit.HOURS), null);
+                dineIn ? null : "P-" + String.format(java.util.Locale.ROOT, "%03d",
+                        jdbc.sql("SELECT nextval('takeaway_pickup_number')").query(Long.class).single()), "OPEN", now, now.plus(8, ChronoUnit.HOURS), null);
         jdbc.sql("""
                 INSERT INTO dining_session (id, restaurant_id, terminal_id, mode, table_id, table_number,
                     pickup_reference, created_at, expires_at, status)
@@ -113,6 +111,16 @@ class OrderingService {
                 .param("pickup", session.pickup()).param("created", utc(session.createdAt()))
                 .param("expires", utc(session.expiresAt())).update();
         return new Result(201, sessionJson(session, now));
+    }
+
+    private java.util.Optional<Session> resumableVisit(UUID terminal) {
+        return jdbc.sql("""
+                SELECT s.* FROM dining_session s WHERE terminal_id = :terminal AND
+                    (status = 'OPEN' OR status = 'EXPIRED' AND
+                        EXISTS(SELECT 1 FROM accepted_order WHERE session_id = s.id))
+                ORDER BY created_at, id LIMIT 1 FOR UPDATE OF s
+                """)
+                .param("terminal", terminal).query(OrderingService::sessionRow).optional();
     }
 
     ObjectNode session(Actor actor, UUID id) { return sessionJson(ownedSession(actor, id, false), now()); }
@@ -253,6 +261,7 @@ class OrderingService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ObjectNode history(Actor actor, UUID sessionId, String cursor, int limit) {
         ownedSession(actor, sessionId, false);
+        requireCurrentHistory(sessionId);
         return page(null, sessionId, cursor, limit, false);
     }
 
@@ -276,6 +285,7 @@ class OrderingService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ObjectNode bill(Actor actor, UUID sessionId) {
         ownedSession(actor, sessionId, false);
+        requireCurrentHistory(sessionId);
         var orders = jdbc.sql("""
                 SELECT id, payable_minor FROM accepted_order WHERE session_id = :id ORDER BY sequence
                 """).param("id", sessionId).<ObjectNode>query((row, index) -> object().put("orderId", row.getString("id"))
@@ -642,6 +652,11 @@ class OrderingService {
         if (!actor.personalSession() || actor.staffId() == null || !"WAITER".equals(actor.staffRole())) {
             throw new OrderingProblem(403, "FORBIDDEN", "Handoff requires a personal Waiter session.");
         }
+        jdbc.sql("""
+                SELECT s.id FROM dining_session s JOIN accepted_order o ON o.session_id=s.id
+                WHERE o.id=:id AND s.restaurant_id=:restaurant FOR UPDATE OF s
+                """).param("id", orderId).param("restaurant", actor.restaurantId()).query(UUID.class).optional()
+                .orElseThrow(OrderingProblem::missing);
         var current = jdbc.sql("""
                 SELECT o.status, o.version, s.mode, s.id AS session_id FROM accepted_order o JOIN dining_session s ON s.id = o.session_id
                 WHERE o.id = :id AND s.restaurant_id = :restaurant FOR UPDATE OF o
@@ -686,6 +701,7 @@ class OrderingService {
                 .param("staff", actor.staffId()).param("role", actor.staffRole()).param("priorStatus", current.status())
                 .param("previous", current.version()).param("version", current.version() + 1).param("now", utc(now)).update();
         outbox(orderId, current.version() + 1, "ORDER_UPDATED", now);
+        Payments.autoClose(jdbc, current.session());
         return readOrders("WHERE o.id = :id", Map.of("id", orderId)).getFirst().ticket(now);
     }
 
@@ -764,8 +780,19 @@ class OrderingService {
         }
     }
 
+    void requireCurrentHistory(UUID session) {
+        if (jdbc.sql("""
+                SELECT EXISTS(SELECT 1 FROM dining_session s JOIN dining_session newer ON newer.terminal_id=s.terminal_id
+                    WHERE s.id=:id AND s.status='CLOSED' AND (newer.created_at,newer.id)>(s.created_at,s.id))
+                """).param("id", session).query(Boolean.class).single()) throw OrderingProblem.missing();
+    }
+
     private OrderView ownedOrder(Actor actor, UUID id) {
-        return readOrders("WHERE o.id = :id AND s.terminal_id = :terminal AND s.restaurant_id = :restaurant",
+        return readOrders("""
+                WHERE o.id = :id AND s.terminal_id = :terminal AND s.restaurant_id = :restaurant
+                  AND (s.status<>'CLOSED' OR NOT EXISTS (SELECT 1 FROM dining_session newer
+                      WHERE newer.terminal_id=s.terminal_id AND (newer.created_at,newer.id)>(s.created_at,s.id)))
+                """,
                 Map.of("id", id, "terminal", actor.terminalId(), "restaurant", actor.restaurantId()))
                 .stream().findFirst().orElseThrow(OrderingProblem::missing);
     }

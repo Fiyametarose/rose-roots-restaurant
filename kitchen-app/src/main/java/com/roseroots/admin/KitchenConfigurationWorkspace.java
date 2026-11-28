@@ -191,20 +191,27 @@ final class KitchenConfigurationWorkspace extends VBox {
             box.setSelected(assigned);
             boxes.put(table.id(), box);
         }
+        var takeaway = new CheckBox("Allow takeaway collection");
+        takeaway.setSelected(data.has("takeawayAllowed") && data.get("takeawayAllowed").getAsBoolean());
+        var allTables = new CheckBox("All dine-in tables");
+        allTables.setSelected(data.has("allTables") && data.get("allTables").getAsBoolean());
+        boxes.values().forEach(box -> box.disableProperty().bind(allTables.selectedProperty()));
         var save = new Button("Save service area");
         save.setDisable(data.get("archived").getAsBoolean());
         save.setOnAction(event -> {
             var body = version(data);
             var ids = new JsonArray();
             body.add("tableIds", ids);
-            boxes.forEach((id, box) -> { if (box.isSelected()) ids.add(id); });
+            if (!allTables.isSelected()) boxes.forEach((id, box) -> { if (box.isSelected()) ids.add(id); });
+            body.addProperty("allTables", allTables.isSelected());
+            body.addProperty("takeawayAllowed", takeaway.isSelected());
             save("service-duty/" + waiter.id(), body, "Waiter service area saved.", null);
         });
         var choices = new FlowPane(10, 8);
         choices.getChildren().addAll(boxes.values());
         return new VBox(8, heading(waiter.label()), state, end,
-                new Label("Select tables. No tables selected means restaurant-wide service, including pickup."),
-                choices, save);
+                heading("Dine-In service"), allTables, choices,
+                heading("Takeaway collection"), takeaway, save);
     }
 
     private boolean onDuty(Choice chef) {

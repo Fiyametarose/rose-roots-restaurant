@@ -32,8 +32,10 @@ class Payments {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ObjectNode balance(Actor actor, UUID sessionId) {
         var visit = ordering.ownedSession(actor, sessionId, false);
+        ordering.requireCurrentHistory(sessionId);
         var facts = facts(sessionId);
         var blocked = array();
+        if (visit.mode().equals("DINE_IN") && facts.awaitingHandoff()) blocked.add("HANDOFF_REQUIRED");
         if (facts.held()) blocked.add("CHEF_DECISION_PENDING");
         if (facts.pending() != null) blocked.add("PAYMENT_PENDING");
         if (visit.status().equals("CLOSED")) blocked.add("SESSION_NOT_OPEN");
@@ -72,6 +74,8 @@ class Payments {
         var facts = facts(session);
         checkBill(facts, expected);
         if (facts.held()) throw conflict("CHEF_DECISION_PENDING", "A Chef decision is still outstanding.");
+        if (visit.mode().equals("DINE_IN") && facts.awaitingHandoff())
+            throw conflict("HANDOFF_REQUIRED", "Wait until food has been served before paying.");
         if (facts.pending() != null) throw conflict("PAYMENT_PENDING", "A payment is already pending for this visit.");
         if (facts.paid() > 0) throw conflict("ALREADY_SETTLED", "This visit already has a verified settlement.");
         if (facts.payable() == 0) throw conflict("NOTHING_DUE", "There is no payable balance.");
@@ -89,7 +93,8 @@ class Payments {
     }
 
     ObjectNode read(Actor actor, UUID session, UUID id) {
-        requireCurrentPaymentVisit(ordering.ownedSession(actor, session, false));
+        var visit = ordering.ownedSession(actor, session, false);
+        if (visit.status().equals("CLOSED") && !receiptPending(jdbc, session)) throw OrderingProblem.missing();
         return attempt(session, id).json();
     }
 
@@ -112,7 +117,9 @@ class Payments {
         return jdbc.sql("""
                 SELECT r.receipt::text FROM payment_receipt r JOIN dining_session s ON s.id=r.session_id
                 WHERE r.id=:id AND r.session_id=:session AND s.terminal_id=:terminal
-                  AND s.restaurant_id=:restaurant AND s.status<>'CLOSED'
+                  AND s.restaurant_id=:restaurant AND (s.status<>'CLOSED' OR EXISTS (
+                    SELECT 1 FROM dining_session_closure c WHERE c.session_id=s.id
+                      AND c.automatic_payment_id=r.payment_id AND c.receipt_dismissed_at IS NULL))
                   AND NOT EXISTS (SELECT 1 FROM dining_session newer WHERE newer.terminal_id=s.terminal_id
                       AND (newer.created_at, newer.id) > (s.created_at, s.id))
                 """).param("terminal", actor.terminalId()).param("restaurant", actor.restaurantId())
@@ -147,6 +154,7 @@ class Payments {
         UUID session = lockPaymentSession(id);
         var payment = attempt(session, id);
         if (payment.status().equals("SUCCEEDED") && payment.version() == expected + 1 && payment.billVersion() == reviewedBill) {
+            autoClose(jdbc, session);
             return payment.json();
         }
         pending(payment, expected);
@@ -162,6 +170,11 @@ class Payments {
         var receipt = object().put("id", receiptId.toString()).put("sessionId", session.toString())
                 .put("paymentId", id.toString()).put("method", payment.method()).put("currency", "KES")
                 .put("amountMinor", payment.amount()).put("verifiedAt", now.toString());
+        var service = jdbc.sql("""
+                SELECT jsonb_build_object('mode', mode, 'tableNumber', table_number, 'pickupReference', pickup_reference)::text
+                FROM dining_session WHERE id=:session
+                """).param("session", session).query(String.class).single();
+        receipt.set("service", parse(service));
         receipt.set("orders", payment.snapshot().path("orders"));
         receipt.set("lines", payment.snapshot().path("lines"));
         finishPayment(id, "SUCCEEDED");
@@ -172,6 +185,7 @@ class Payments {
                 .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC)).param("receipt", receipt.toString()).update();
         advanceBill(jdbc, session);
         audit(id, expected + 1, "CASH_CONFIRMED", null, manager, null);
+        autoClose(jdbc, session);
         return attempt(session, id).json();
     }
 
@@ -216,6 +230,12 @@ class Payments {
             }
             recordClosure(jdbc, session, manager, credential);
         }
+        if (credential != null) {
+            jdbc.sql("""
+                    UPDATE dining_session_closure SET receipt_dismissed_at=now()
+                    WHERE session_id=:id AND automatic_payment_id IS NOT NULL AND receipt_dismissed_at IS NULL
+                    """).param("id", session).update();
+        }
         var closed = jdbc.sql("SELECT closed_at FROM dining_session WHERE id=:id").param("id", session).query(OffsetDateTime.class).single();
         return object().put("sessionId", session.toString()).put("status", "CLOSED").put("billVersion", expected)
                 .put("closedAt", closed.toInstant().toString());
@@ -228,6 +248,39 @@ class Payments {
                 INSERT INTO dining_session_closure(session_id,manager_username,terminal_credential_id,bill_version,closed_at)
                 SELECT id,:manager,:credential,bill_version,closed_at FROM dining_session WHERE id=:id
                 """).param("id", session).param("manager", manager).param("credential", credential).update();
+    }
+
+    static boolean receiptPending(JdbcClient jdbc, UUID session) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM dining_session_closure c JOIN dining_session s ON s.id=c.session_id
+                    WHERE s.id=:id AND c.automatic_payment_id IS NOT NULL AND c.receipt_dismissed_at IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM dining_session newer WHERE newer.terminal_id=s.terminal_id
+                        AND (newer.created_at,newer.id)>(s.created_at,s.id)))
+                """).param("id", session).query(Boolean.class).single();
+    }
+
+    // Callers already hold the dining-session row lock.
+    static boolean autoClose(JdbcClient jdbc, UUID session) {
+        return jdbc.sql("""
+                WITH eligible AS (
+                    SELECT s.id,p.id AS payment_id FROM dining_session s
+                    JOIN payment_attempt p ON p.session_id=s.id AND p.status='SUCCEEDED'
+                    JOIN payment_receipt r ON r.payment_id=p.id AND r.session_id=s.id
+                    WHERE s.id=:id AND s.status<>'CLOSED'
+                      AND p.amount_minor=(SELECT coalesce(sum(payable_minor),0) FROM accepted_order WHERE session_id=s.id)
+                      AND NOT EXISTS(SELECT 1 FROM assistance_request a WHERE a.session_id=s.id AND a.status<>'COMPLETED')
+                      AND NOT EXISTS(SELECT 1 FROM payment_attempt q WHERE q.session_id=s.id AND q.status='PENDING')
+                      AND NOT EXISTS(SELECT 1 FROM accepted_order o JOIN accepted_order_item i ON i.order_id=o.id
+                        WHERE o.session_id=s.id AND (i.preparation_status NOT IN ('CANCELLED',CASE s.mode WHEN 'DINE_IN' THEN 'SERVED' ELSE 'COLLECTED' END)
+                          OR i.preparation_status <> 'CANCELLED' AND i.allergy_review_status
+                            NOT IN ('NOT_REQUIRED','APPROVED_FOR_PREPARATION','DECLINED')))
+                ), closed AS (
+                    UPDATE dining_session s SET status='CLOSED',closed_at=now() FROM eligible e
+                    WHERE s.id=e.id RETURNING s.id,s.bill_version,s.closed_at,e.payment_id
+                )
+                INSERT INTO dining_session_closure(session_id,automatic_payment_id,bill_version,closed_at)
+                SELECT id,payment_id,bill_version,closed_at FROM closed
+                """).param("id", session).update() != 0;
     }
 
     static void requireMutable(JdbcClient jdbc, UUID session) {

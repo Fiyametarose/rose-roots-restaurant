@@ -157,6 +157,7 @@ public final class PaymentDialog extends Dialog<Void> {
             case CANCELLED -> "pay.cancelled";
         }));
         if (view.receiptUnavailable()) notice.setText(messages.text("pay.receiptUnavailable"));
+        else if (value.blocked().contains("HANDOFF_REQUIRED") && attempt == null) notice.setText(messages.text("orders.finishHandoff"));
         else if (value.blocked().contains("CHEF_DECISION_PENDING")) notice.setText(messages.text("pay.chefHold"));
         else if (value.blocked().contains("SESSION_NOT_OPEN") && attempt == null) notice.setText(messages.text("pay.closed"));
         else if (value.blocked().contains("ALREADY_SETTLED") && attempt == null) notice.setText(messages.text("pay.noReceiptReference"));
@@ -165,6 +166,8 @@ public final class PaymentDialog extends Dialog<Void> {
         else notice.setText("");
         if (prior == null || !java.util.Objects.equals(prior.receipt(), view.receipt())) renderReceipt(view.receipt());
     }
+
+    public boolean hasVerifiedReceipt() { return current != null && current.receipt() != null; }
 
     private void renderReceipt(Payment.Receipt value) {
         renderReceipt(receipt, value, messages, locale);
@@ -179,6 +182,8 @@ public final class PaymentDialog extends Dialog<Void> {
                 FoodCard.label(value.id().toString(), "catalog-muted"),
                 FoodCard.label(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(locale)
                         .withZone(ZoneId.systemDefault()).format(value.verifiedAt()), "catalog-muted"));
+        if (value.pickupReference() != null) receipt.getChildren().add(
+                FoodCard.label(value.pickupReference(), "dish-section-heading"));
         var numbers = java.text.NumberFormat.getIntegerInstance(locale);
         for (var line : value.lines()) {
             var price = line.price();
