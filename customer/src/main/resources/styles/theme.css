@@ -927,3 +927,20 @@
     -fx-background-color: -rr-cream;
     -fx-background-insets: 0;
 }
+
+.catalog-rail .catalog-category:hover, .catalog-rail .catalog-home:hover {
+    -fx-background-color: #215c42;
+    -fx-text-fill: #fffaf1;
+}
+.catalog-rail .catalog-category.category-active,
+.catalog-rail .catalog-category.category-active:hover,
+.catalog-rail .catalog-category.category-active:focused {
+    -fx-background-color: #f5e4bd;
+    -fx-text-fill: #0f3d29;
+}
+.catalog-rail .catalog-category.category-active .interface-icon { -fx-stroke: #0f3d29; }
+.catalog-rail .catalog-category:focused, .catalog-rail .catalog-home:focused { -fx-border-color: #e7bd72; }
+.ethiopic .button, .ethiopic .toggle-button, .ethiopic .check-box, .ethiopic .label,
+.ethiopic .text-field, .ethiopic .text-area, .ethiopic .list-cell {
+    -fx-font-family: "Noto Sans Ethiopic";
+}

@@ -42,7 +42,7 @@ final class TranslationsWorkspace extends VBox {
         var heading = new Label("Translations");
         heading.getStyleClass().add("heading");
         entry.setPromptText("Catalog entry");
-        language.getItems().setAll(new Language("am", "Amharic"), new Language("ar", "Arabic"));
+        language.getItems().setAll(new Language("am", "Amharic"), new Language("ar", "Arabic"), new Language("sw", "Kiswahili"));
         language.getSelectionModel().selectFirst();
         entry.setOnAction(event -> fill());
         language.setOnAction(event -> fill());

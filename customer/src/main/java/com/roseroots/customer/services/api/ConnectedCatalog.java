@@ -77,7 +77,7 @@ public final class ConnectedCatalog implements MenuService {
         for (var element : response.getAsJsonArray("translations")) {
             var row = element.getAsJsonObject();
             String locale = string(row, "locale");
-            if (!(locale.equals("am") || locale.equals("ar"))) continue;
+            if (!(locale.equals("am") || locale.equals("ar") || locale.equals("sw"))) continue;
             String key = string(row, "targetType") + "/" + id(row, "targetId");
             var entry = result.computeIfAbsent(key, ignored -> new Translation(new java.util.HashMap<>(), new java.util.HashMap<>()));
             String name = string(row, "name");

@@ -2399,8 +2399,13 @@ class OrderingPostgresTest {
             var visible = json(send(null, "GET", "/menu-translations", null, null), 200).path("translations");
             assertTrue(visible.valueStream().anyMatch(row -> row.path("targetId").asText().equals(menu.toString())
                     && row.path("name").asText().equals("شاي")));
+            var swahili = body.deepCopy().put("locale", "sw").put("name", "Chai").put("description", "Kinywaji cha moto");
+            assertEquals(1, configWrite(manager, csrf, "/translations", swahili, 200).path("version").asInt());
+            assertTrue(json(send(null, "GET", "/menu-translations", null, null), 200).path("translations").valueStream()
+                    .anyMatch(row -> row.path("targetId").asText().equals(menu.toString())
+                            && row.path("locale").asText().equals("sw") && row.path("name").asText().equals("Chai")));
             assertEquals("Test tea", db.sql("SELECT name FROM catalog_item WHERE id=:id").param("id", menu).query(String.class).single());
-            assertEquals(1L, db.sql("SELECT count(*) FROM catalog_translation_audit WHERE target_id=:id")
+            assertEquals(2L, db.sql("SELECT count(*) FROM catalog_translation_audit WHERE target_id=:id")
                     .param("id", menu).query(Long.class).single());
             assertEquals(401, send(STAFF_TOKEN, "GET", "/admin/translations", null, null).statusCode());
         }

@@ -66,7 +66,7 @@ class BrandingService {
     private Brand brand(RestaurantSettings row) {
         String logo = row.defaultLogo ? DEFAULT_LOGO : row.logoId == null ? null : LOGO_PATH + row.logoId;
         return new Brand(row.name, "Restaurant", row.tagline, row.description, row.telephone,
-                row.email, row.address, logo, row.theme.palette(), currency, List.of("en", "am", "ar", "pga"),
+                row.email, row.address, logo, row.theme.palette(), currency, List.of("en", "am", "ar", "sw"),
                 List.of("DINE_IN", "TAKEAWAY"));
     }
 

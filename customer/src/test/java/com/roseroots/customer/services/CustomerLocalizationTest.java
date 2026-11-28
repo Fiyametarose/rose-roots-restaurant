@@ -16,9 +16,9 @@ import javafx.scene.layout.StackPane;
 import org.junit.jupiter.api.Test;
 
 class CustomerLocalizationTest {
-    @Test void shippedAmharicAndArabicBundlesCoverEveryEnglishKey() throws Exception {
+    @Test void shippedLocalizedBundlesCoverEveryEnglishKey() throws Exception {
         var english = bundle("");
-        for (var language : new String[]{"am", "ar"}) {
+        for (var language : new String[]{"am", "ar", "sw"}) {
             var localized = bundle("_" + language);
             for (var key : english.stringPropertyNames()) {
                 assertNotNull(localized.getProperty(key), () -> language + " missing " + key);
@@ -30,6 +30,17 @@ class CustomerLocalizationTest {
                 assertNotEquals(english.getProperty(key), messages.text(key));
             }
         }
+    }
+
+    @Test void offersOnlyImplementedLanguagesAndFallsBackPerCatalogField() {
+        var settings = new LocalRestaurantSettings();
+        assertEquals(java.util.List.of("en", "am", "ar", "sw"),
+                settings.languages().stream().map(Locale::getLanguage).toList());
+        var name = new com.roseroots.customer.models.LocalizedText("Hot tea", java.util.Map.of("sw", "Chai"));
+        var description = new com.roseroots.customer.models.LocalizedText("Served hot");
+        var locale = Locale.forLanguageTag("sw-KE");
+        assertEquals("Chai", name.in(locale));
+        assertEquals("Served hot", description.in(locale));
     }
 
     @Test void ArabicDirectionDoesNotLeakWhenSwitchingLanguage() {

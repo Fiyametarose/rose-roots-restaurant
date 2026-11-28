@@ -48,7 +48,7 @@ class CatalogTranslations {
     @PatchMapping("/api/v1/admin/translations")
     @Transactional
     public ResponseEntity<Translation> save(@RequestBody Edit edit, Principal manager) {
-        if (edit.targetType() == null || edit.targetId() == null || !("am".equals(edit.locale()) || "ar".equals(edit.locale()))
+        if (edit.targetType() == null || edit.targetId() == null || !java.util.Set.of("am", "ar", "sw").contains(java.util.Objects.toString(edit.locale(), ""))
                 || edit.expectedVersion() == null || edit.expectedVersion() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a catalog entry, language and current version.");
         }

@@ -50,7 +50,7 @@ public final class MenuText {
             case "en" -> "English";
             case "am" -> "አማርኛ";
             case "ar" -> "العربية";
-            case "pga" -> "Juba Arabic";
+            case "sw" -> "Kiswahili";
             default -> locale.getDisplayLanguage(locale);
         };
     }
