@@ -182,3 +182,12 @@
 .review-stars { -fx-font-size: 17px; -fx-text-fill: #785118; }
 .review-comment { -fx-font-size: 13px; }
 .connection-state { -fx-font-size: 12px; }
+
+.navigation-button:hover { -fx-background-color: #215c42; -fx-text-fill: #fffaf1; }
+.navigation-button:selected:hover, .navigation-button:selected:focused {
+    -fx-background-color: #f5e7c8;
+    -fx-text-fill: #0f3d29;
+}
+.staff-duty { -fx-padding: 3 8; -fx-background-color: #f5e7c8; -fx-background-radius: 6; }
+.staff-identity, .staff-field { -fx-font-weight: bold; }
+.staff-error { -fx-text-fill: #8e2727; }

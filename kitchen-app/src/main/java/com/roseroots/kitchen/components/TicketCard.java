@@ -23,6 +23,7 @@ public final class TicketCard extends VBox {
     private static final DateTimeFormatter ORDERED = DateTimeFormatter.ofPattern("h:mm:ss a", Locale.ENGLISH);
     private final Ticket ticket;
     private final boolean delayed;
+    private final java.util.Map<Long, VBox> itemRows = new java.util.HashMap<>();
     private final Label elapsed = label("", "elapsed");
 
     public TicketCard(Card entry, OffsetDateTime now, Consumer<Status> advance, Consumer<Item> advanceItem,
@@ -48,7 +49,9 @@ public final class TicketCard extends VBox {
                 label(type + "  ·  Ordered " + ORDERED.format(ticket.orderedAt()), "metadata"));
         var activeItems = entry.items().stream().filter(item -> item.status() != Status.CANCELLED).toList();
         for (Item item : activeItems) {
-            getChildren().add(itemRow(item, advance == null || ticket.items().size() > 1 ? advanceItem : null));
+            VBox row = itemRow(item, advance == null || ticket.items().size() > 1 ? advanceItem : null);
+            itemRows.put(item.id(), row);
+            getChildren().add(row);
         }
         if (activeItems.stream().allMatch(item -> item.status() == Status.READY)) {
             String ready = ticket.status() != Status.READY ? "Station work ready"
@@ -74,6 +77,40 @@ public final class TicketCard extends VBox {
             getChildren().add(actions);
         }
         updateElapsed(now);
+    }
+
+    public void showPreparationActions(Card entry, com.roseroots.kitchen.service.http.SpringBootKitchenService service) {
+        for (Item item : entry.items()) {
+            if (item.status() == Status.CANCELLED) continue;
+            VBox row = itemRows.get(item.id());
+            var data = item.server();
+            if (data == null) continue;
+            row.getChildren().add(label(item.status().label + " | Chef: "
+                    + (data.chefName() == null ? "Unassigned" : data.chefName()), "metadata"));
+            if (!item.actionable()) {
+                if ("PENDING_ALLERGY_REVIEW".equals(data.allergyReviewStatus()))
+                    row.getChildren().add(label("Allergy hold. Review in Details.", "allergen"));
+                continue;
+            }
+            var chef = service.signedInStaff();
+            boolean claim = data.chefId() == null && item.status() == Status.RECEIVED;
+            boolean owner = chef != null && chef.id().equals(data.chefId());
+            if (!service.canPrepare(item) || !claim && !owner) {
+                if (chef != null && "CHEF".equals(chef.role()))
+                    row.getChildren().add(label("Requires duty, station qualification and ownership.", "metadata"));
+                continue;
+            }
+            String title = claim ? "Claim item" : item.status() == Status.RECEIVED ? "Start preparing" : "Mark ready";
+            Button action = new Button(title);
+            action.getStyleClass().add("item-action");
+            action.setAccessibleText(title + ": " + item.name());
+            action.setOnAction(event -> {
+                action.setDisable(true);
+                if (claim) service.ownership(item, "CLAIMED", null, null);
+                else service.advanceItem(ticket.id(), item);
+            });
+            row.getChildren().add(action);
+        }
     }
 
     public static HBox priorityBadges(Ticket ticket, boolean delayed) {

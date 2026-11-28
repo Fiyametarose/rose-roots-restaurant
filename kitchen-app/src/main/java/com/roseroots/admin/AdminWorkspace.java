@@ -162,7 +162,7 @@ public final class AdminWorkspace {
         sidebar.getStyleClass().add("admin-sidebar");
         ToggleGroup destinations = new ToggleGroup();
         destinationsBySection.clear();
-        for (AdminSection destination : AdminSection.values()) {
+        for (AdminSection destination : AdminSection.navigation()) {
             ToggleButton button = new ToggleButton(destination.label);
             button.getStyleClass().add("destination");
             button.setMaxWidth(Double.MAX_VALUE);
@@ -194,7 +194,7 @@ public final class AdminWorkspace {
 
     private void navigate(AdminSection destination, JsonObject dish) {
         section = destination;
-        destinationsBySection.get(destination).setSelected(true);
+        destinationsBySection.get(destination == AdminSection.DISH ? AdminSection.MENU : destination).setSelected(true);
         boolean catalog = destination == AdminSection.MENU || destination == AdminSection.CATEGORIES
                 || destination == AdminSection.DISH || destination == AdminSection.PRICES;
         if (root.getCenter() instanceof ScrollPane scroll) {

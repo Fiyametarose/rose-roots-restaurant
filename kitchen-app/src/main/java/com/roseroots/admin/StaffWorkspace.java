@@ -45,16 +45,38 @@ final class StaffWorkspace extends VBox {
         var heading = new Label("Staff & Security");
         heading.getStyleClass().add("heading");
         username.setPromptText("Username");
-        password.setPromptText("Staff password (12 characters minimum)");
+        password.setPromptText("At least 12 characters");
         role.getItems().addAll("CHEF", "SUPERVISOR", "WAITER", "MANAGER");
         role.getSelectionModel().selectFirst();
         create.setOnAction(event -> create());
         refresh.setOnAction(event -> load());
         var accounts = new TabPane(new Tab("Current accounts", accountList), new Tab("Archived accounts", archivedList));
         accounts.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
-        getChildren().addAll(heading, new FlowPane(8, 5, username, role, password, create),
-                refresh, status, accounts, new Label("Shared Kitchen workstations"),
+        var usernameLabel = new Label("Username");
+        usernameLabel.setLabelFor(username);
+        var roleLabel = new Label("Role");
+        roleLabel.setLabelFor(role);
+        var passwordLabel = new Label("Initial password");
+        passwordLabel.setLabelFor(password);
+        var form = new VBox(8, new Label("Create staff account"),
+                new FlowPane(12, 8, new VBox(4, usernameLabel, username), new VBox(4, roleLabel, role),
+                        new VBox(4, passwordLabel, password)), create);
+        form.getStyleClass().add("staff-panel");
+        var accountPanel = new VBox(12, form, refresh, accounts);
+        var access = new VBox(10, new Label("Chef: preparation and allergy review"),
+                new Label("Supervisor: priority and reassignment"), new Label("Waiter: table service and collection"),
+                new Label("Manager: restaurant administration and cash confirmation"));
+        access.getStyleClass().add("staff-panel");
+        var workstationPanel = new VBox(10, new Label("Shared Kitchen workstations"),
                 new FlowPane(8, 5, workstationLabel, issueWorkstation, copyWorkstation), workstationRows);
+        var areas = new TabPane(new Tab("Staff Accounts", accountPanel), new Tab("Roles & Access", access),
+                new Tab("Workstations", workstationPanel));
+        areas.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        areas.getSelectionModel().selectedItemProperty().addListener((observable, old, selected) -> {
+            if (selected != null && selected.getContent() != workstationPanel) clearWorkstationToken();
+        });
+        status.setWrapText(true);
+        getChildren().addAll(heading, status, areas);
         workstationLabel.setPromptText("Workstation label");
         issueWorkstation.setOnAction(event -> {
             clearWorkstationToken();
@@ -81,6 +103,11 @@ final class StaffWorkspace extends VBox {
     }
 
     private void create() {
+        if (username.getText().isBlank() || password.getText().length() < 12) {
+            status.setText("Enter a username and a staff password of at least 12 characters.");
+            (username.getText().isBlank() ? username : password).requestFocus();
+            return;
+        }
         var body = new JsonObject();
         body.addProperty("username", username.getText());
         body.addProperty("role", role.getValue());

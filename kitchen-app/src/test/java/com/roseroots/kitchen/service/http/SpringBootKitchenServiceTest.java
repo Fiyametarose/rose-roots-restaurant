@@ -17,6 +17,41 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SpringBootKitchenServiceTest {
     @Test
+    void livePreparationRequiresCurrentChefDutyAndStationQualification() throws Exception {
+        try (var fixture = new KitchenHttpFixture(exchange -> {
+            if (exchange.getRequestURI().getPath().endsWith("/staff-session")) {
+                reply(exchange, 201, """
+                        {"id":"b1b15c33-6603-4c5c-807b-52939ce60ac7","username":"fixture-chef",
+                        "role":"CHEF","allergyReviewer":true,"expiresAt":"2099-01-01T00:00:00Z","sessionToken":"fixture-personal"}
+                        """);
+            } else {
+                reply(exchange, 200, page(ticket("RECEIVED", 1, false), null));
+            }
+        })) {
+            var service = fixture.service(Duration.ofSeconds(4), Runnable::run);
+            try {
+                awaitOperation(service, service::refresh);
+                var original = service.activeTickets().getFirst().items().getFirst();
+                var hot = new Ticket.Item(original.id(), original.name(), original.quantity(), Ticket.Station.HOT,
+                        original.options(), original.instructions(), original.allergens(), original.crossContact(),
+                        original.status(), original.server());
+                assertFalse(service.canPrepare(hot));
+                var chef = service.signIn("fixture-chef", "fixture-password").get(5, TimeUnit.SECONDS);
+                service.displayDuty(chef, false, java.util.Set.of("HOT"));
+                assertFalse(service.canPrepare(hot));
+                service.displayDuty(chef, true, java.util.Set.of("COLD"));
+                assertFalse(service.canPrepare(hot));
+                service.displayDuty(chef, true, java.util.Set.of("HOT"));
+                assertTrue(service.canPrepare(hot));
+                service.lockStaff();
+                assertFalse(service.canPrepare(hot));
+            } finally {
+                service.stop();
+            }
+        }
+    }
+
+    @Test
     void automaticRefreshBacksOffRetainsCompleteDataAndRecoversWithoutRegressingVersions() throws Exception {
         var request = new AtomicInteger();
         var sentAt = new ConcurrentLinkedQueue<Long>();

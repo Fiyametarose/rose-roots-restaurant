@@ -275,7 +275,8 @@ final class KitchenShell extends BorderPane {
         var signIn = new Button("Staff sign-in");
         var lock = new Button("Lock / switch staff");
         var duty = new StaffDutyControls(service);
-        staffControls.getChildren().setAll(signIn, duty, lock);
+        var signedIn = label("", "staff-identity");
+        staffControls.getChildren().setAll(signIn, signedIn, duty, lock);
         Runnable showStaff = () -> {
             var staff = service.signedInStaff();
             staffHint.setVisible(staff == null && service.workstation());
@@ -284,7 +285,9 @@ final class KitchenShell extends BorderPane {
             signIn.setManaged(staff == null);
             lock.setVisible(staff != null);
             lock.setManaged(staff != null);
-            if (staff != null) lock.setText("Lock / switch · " + staff.username());
+            signedIn.setVisible(staff != null);
+            signedIn.setManaged(staff != null);
+            if (staff != null) signedIn.setText(staff.username() + " | " + staff.role());
             for (var destination : individualDestinations) {
                 boolean restricted = staff == null ? service.workstation()
                         : destination == priorityDestination && !staff.role().equals("SUPERVISOR")
@@ -296,41 +299,75 @@ final class KitchenShell extends BorderPane {
         showStaff.run();
         service.onOrdersChanged(showStaff);
         lock.setOnAction(event -> service.lockStaff());
-        signIn.setOnAction(event -> {
-            var dialog = new javafx.scene.control.Dialog<javafx.scene.control.ButtonType>();
-            dialog.initOwner(getScene().getWindow());
-            dialog.setTitle("Kitchen staff sign-in");
-            var username = new javafx.scene.control.TextField();
-            username.setPromptText("Staff username");
-            var password = new javafx.scene.control.PasswordField();
-            password.setPromptText("Kitchen password");
-            dialog.getDialogPane().setContent(new VBox(7, username, password));
-            var submit = new javafx.scene.control.ButtonType("Sign in", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
-            dialog.getDialogPane().getButtonTypes().addAll(submit, javafx.scene.control.ButtonType.CANCEL);
-            StaffDialogs.theme(dialog);
-            if (dialog.showAndWait().orElse(null) != submit) {
-                password.clear();
-                return;
-            }
-            signIn.setDisable(true);
-            service.signIn(username.getText(), password.getText()).whenComplete((session, error) ->
-                    javafx.application.Platform.runLater(() -> {
-                        signIn.setDisable(false);
-                        if (error != null) {
-                            var failure = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.WARNING,
-                                    "Check your credentials or wait before trying again.");
-                            failure.setTitle("Kitchen sign-in");
-                            failure.setHeaderText("Kitchen sign-in failed");
-                            failure.initOwner(getScene().getWindow());
-                            StaffDialogs.theme(failure);
-                            failure.show();
-                        }
-                    }));
-            password.clear();
-        });
+        signIn.setOnAction(event -> showStaffSignIn(service));
         connectedAssistance = new ConnectedAssistanceView(service,
                 count -> assistanceButton.setText(count == 0 ? "Assistance" : "Assistance (" + count + ")"));
         connectedReviews = new ConnectedReviewsView(service);
+    }
+
+    private void showStaffSignIn(SpringBootKitchenService service) {
+        var dialog = new javafx.scene.control.Dialog<javafx.scene.control.ButtonType>();
+        dialog.initOwner(getScene().getWindow());
+        dialog.setTitle("Kitchen staff sign-in");
+        dialog.setHeaderText("Sign in to your staff account");
+        var username = new javafx.scene.control.TextField();
+        username.setPromptText("Staff username");
+        var usernameLabel = label("Username", "staff-field");
+        usernameLabel.setLabelFor(username);
+        var password = new javafx.scene.control.PasswordField();
+        password.setPromptText("Staff password");
+        var revealed = new javafx.scene.control.TextField();
+        revealed.textProperty().bindBidirectional(password.textProperty());
+        var show = new javafx.scene.control.CheckBox("Show password");
+        var passwordLabel = label("Password", "staff-field");
+        passwordLabel.setLabelFor(password);
+        show.selectedProperty().addListener((observable, old, selected) -> {
+            passwordLabel.setLabelFor(selected ? revealed : password);
+            (selected ? revealed : password).requestFocus();
+        });
+        revealed.visibleProperty().bind(show.selectedProperty());
+        revealed.managedProperty().bind(revealed.visibleProperty());
+        password.visibleProperty().bind(show.selectedProperty().not());
+        password.managedProperty().bind(password.visibleProperty());
+        var error = label("", "staff-error");
+        error.setWrapText(true);
+        var form = new VBox(8, usernameLabel, username, passwordLabel, password, revealed, show, error);
+        form.setPrefWidth(340);
+        dialog.getDialogPane().setContent(form);
+        var submit = new javafx.scene.control.ButtonType("Sign in", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(submit, javafx.scene.control.ButtonType.CANCEL);
+        StaffDialogs.theme(dialog);
+        var button = dialog.getDialogPane().lookupButton(submit);
+        dialog.setOnShown(event -> username.requestFocus());
+        dialog.setOnHidden(event -> password.clear());
+        button.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+            event.consume();
+            if (username.getText().isBlank() || password.getText().isEmpty()) {
+                error.setText("Enter your username and password.");
+                (username.getText().isBlank() ? username : passwordLabel.getLabelFor()).requestFocus();
+                return;
+            }
+            form.setDisable(true);
+            button.setDisable(true);
+            dialog.getDialogPane().lookupButton(javafx.scene.control.ButtonType.CANCEL).setDisable(true);
+            dialog.setOnCloseRequest(close -> close.consume());
+            error.setText("");
+            service.signIn(username.getText().strip(), password.getText()).whenComplete((session, failure) ->
+                    javafx.application.Platform.runLater(() -> {
+                        dialog.setOnCloseRequest(null);
+                        dialog.getDialogPane().lookupButton(javafx.scene.control.ButtonType.CANCEL).setDisable(false);
+                        if (failure == null) {
+                            dialog.close();
+                        } else {
+                            form.setDisable(false);
+                            button.setDisable(false);
+                            password.clear();
+                            error.setText("Sign-in failed. Check your credentials and connection, then try again.");
+                            passwordLabel.getLabelFor().requestFocus();
+                        }
+                    }));
+        });
+        dialog.show();
     }
 
     private static Label label(String text, String style) {

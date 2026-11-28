@@ -25,4 +25,7 @@ enum AdminSection {
         this.label = label;
         this.heading = heading;
     }
+    static java.util.List<AdminSection> navigation() {
+        return java.util.Arrays.stream(values()).filter(section -> section != DISH).toList();
+    }
 }

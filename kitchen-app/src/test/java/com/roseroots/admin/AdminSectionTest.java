@@ -1,6 +1,5 @@
 package com.roseroots.admin;
 
-import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -9,11 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class AdminSectionTest {
     @Test
-    void sidebarUsesAllTwelveReferenceDestinationsInOrder() {
-        assertEquals(List.of("Dashboard", "Menu Management", "Categories & Drink Sections", "Add / Edit Dish",
+    void sidebarUsesMenuForDishEditing() {
+        assertEquals(List.of("Dashboard", "Menu Management", "Categories & Drink Sections",
                         "Prices & Availability", "Orders & Payments", "Reviews & Insights", "Restaurant Branding",
                         "Translations", "Staff & Security", "Kitchen Configuration", "Tables & Dining Sessions"),
-                Arrays.stream(AdminSection.values()).map(section -> section.label).toList());
+                AdminSection.navigation().stream().map(section -> section.label).toList());
     }
 
     @Test

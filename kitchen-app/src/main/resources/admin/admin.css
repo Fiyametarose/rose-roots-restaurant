@@ -113,3 +113,16 @@
 .operations-tab { -fx-background-radius: 8; -fx-padding: 9 15; -fx-background-color: #eee2cc; -fx-text-fill: #0f3d29; }
 .operations-tab:selected { -fx-background-color: #0f3d29; -fx-text-fill: #fffaf1; -fx-font-weight: bold; }
 .operations-record { -fx-background-color: #f7f2e8; -fx-background-radius: 8; -fx-padding: 12 14; }
+
+.destination:selected:hover, .destination:selected:focused {
+    -fx-background-color: #f5e4bd;
+    -fx-text-fill: #0f3d29;
+}
+.destination:disabled { -fx-opacity: 0.72; }
+.staff-panel {
+    -fx-padding: 14;
+    -fx-background-color: #fffaf1;
+    -fx-background-radius: 10;
+    -fx-border-color: #e2d3ba;
+    -fx-border-radius: 10;
+}

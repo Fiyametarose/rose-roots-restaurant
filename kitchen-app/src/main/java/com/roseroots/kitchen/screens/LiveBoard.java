@@ -93,21 +93,7 @@ public final class LiveBoard extends VBox {
         row.getStyleClass().add("filters");
         ToggleButton all = filter("All Orders", group, () -> select(null));
         row.getChildren().add(all);
-        boolean local = service.local();
-        String unavailable = "Station filters are unavailable in connected mode.";
-        for (Station value : Station.values()) {
-            ToggleButton stationFilter = filter(value.label, group, () -> select(value));
-            if (!local) {
-                stationFilter.setDisable(true);
-                stationFilter.setAccessibleHelp(unavailable);
-            }
-            row.getChildren().add(stationFilter);
-        }
-        if (!local) {
-            var explanation = label(unavailable, "metadata");
-            explanation.setWrapText(true);
-            row.getChildren().add(explanation);
-        }
+        for (Station value : Station.values()) row.getChildren().add(filter(value.label, group, () -> select(value)));
         all.setSelected(true);
         return row;
     }
@@ -194,6 +180,8 @@ public final class LiveBoard extends VBox {
                         redraw();
                     }
                 } : null, () -> openDetails.accept(entry.ticket().id()));
+                if (service instanceof com.roseroots.kitchen.service.http.SpringBootKitchenService remote)
+                    card.showPreparationActions(entry, remote);
                 cards.add(card);
                 list.getChildren().add(card);
             }

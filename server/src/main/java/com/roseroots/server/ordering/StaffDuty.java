@@ -125,6 +125,8 @@ class StaffDuty {
                   'onDuty',a.enabled AND NOT a.password_reset_required AND coalesce(a.available_until>now(),false),
                   'enabled',a.enabled,'archived',a.archived_at IS NOT NULL,
                   'shiftStartedAt',a.shift_started_at,'availableUntil',a.available_until,'serverTime',now(),
+                  'stationCodes',coalesce((SELECT jsonb_agg(s.code) FROM kitchen_station s
+                     JOIN kitchen_station_chef x ON x.station_id=s.id WHERE x.chef_id=a.id AND s.active),'[]'::jsonb),
                   'stations',coalesce((SELECT jsonb_agg(s.name ORDER BY s.name) FROM kitchen_station s
                      JOIN kitchen_station_chef x ON x.station_id=s.id WHERE x.chef_id=a.id AND s.active),'[]'::jsonb),
                   'tables',coalesce((SELECT jsonb_agg(t.display_number ORDER BY t.display_number) FROM ordering_table t

@@ -63,17 +63,26 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
     private volatile StaffSession staff;
     private volatile StaffSession dutyActor;
     private volatile boolean onDuty;
+    private volatile java.util.Set<String> dutyStations = java.util.Set.of();
 
     public boolean waiterOnDuty() {
         var actor = staff;
         return actor != null && actor == dutyActor && "WAITER".equals(actor.role()) && onDuty;
     }
 
-    public void displayDuty(StaffSession actor, boolean active) {
-        if (actor != staff || actor == dutyActor && active == onDuty) return;
+    public void displayDuty(StaffSession actor, boolean active, java.util.Set<String> stations) {
+        if (actor != staff || actor == dutyActor && active == onDuty && dutyStations.equals(stations)) return;
+        dutyStations = java.util.Set.copyOf(stations);
         onDuty = active;
         dutyActor = actor;
         notifyListeners();
+    }
+
+    public boolean canPrepare(Item item) {
+        var actor = staff;
+        return actor != null && actor == dutyActor && "CHEF".equals(actor.role()) && onDuty
+                && actor.expiresAt().isAfter(java.time.Instant.now()) && writesAvailable()
+                && item.server() != null && item.station() != null && dutyStations.contains(item.station().name());
     }
 
     public record StaffSession(UUID id, String username, String role, boolean allergyReviewer,

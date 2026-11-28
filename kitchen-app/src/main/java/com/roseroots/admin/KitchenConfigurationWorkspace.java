@@ -130,7 +130,7 @@ final class KitchenConfigurationWorkspace extends VBox {
             body.add("chefIds", ids);
             save("stations/" + station.id(), body, station.label() + " saved.", null);
         });
-        return new VBox(8, heading(station.label()), saved,
+        return configurationCard(heading(station.label()), saved,
                 new FlowPane(12, 8, enabled, slotsLabel, slots), new Label("Chef assignments"), assignments, save);
     }
 
@@ -165,7 +165,7 @@ final class KitchenConfigurationWorkspace extends VBox {
             save("chef-availability/" + chef.id(), body,
                     chef.label() + (ending ? " is off duty." : " is on duty."), focusId);
         });
-        return new VBox(7, heading(chef.label()), state, coverage, action);
+        return configurationCard(heading(chef.label()), state, coverage, action);
     }
 
     private Node waiter(Choice waiter, List<Choice> tables) {
@@ -209,9 +209,15 @@ final class KitchenConfigurationWorkspace extends VBox {
         });
         var choices = new FlowPane(10, 8);
         choices.getChildren().addAll(boxes.values());
-        return new VBox(8, heading(waiter.label()), state, end,
+        return configurationCard(heading(waiter.label()), state,
                 heading("Dine-In service"), allTables, choices,
-                heading("Takeaway collection"), takeaway, save);
+                heading("Takeaway collection"), takeaway, save, new javafx.scene.control.Separator(), end);
+    }
+
+    private static VBox configurationCard(javafx.scene.Node... content) {
+        var card = new VBox(9, content);
+        card.getStyleClass().add("staff-panel");
+        return card;
     }
 
     private boolean onDuty(Choice chef) {

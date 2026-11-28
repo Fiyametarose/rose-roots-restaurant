@@ -28,13 +28,18 @@ final class StaffDutyControls extends FlowPane {
     StaffDutyControls(SpringBootKitchenService service) {
         super(6, 4);
         this.service = service;
+        getStyleClass().add("staff-duty");
         status.setWrapText(true);
         status.setMaxWidth(290);
         hours.getItems().setAll(4, 8, 12);
         hours.setValue(8);
         hours.setAccessibleText("Shift duration in hours");
         change.setOnAction(event -> update());
-        getChildren().setAll(status, hours, change);
+        var durationLabel = new Label("Shift length (hours)");
+        durationLabel.setLabelFor(hours);
+        durationLabel.visibleProperty().bind(hours.visibleProperty());
+        durationLabel.managedProperty().bind(hours.managedProperty());
+        getChildren().setAll(status, durationLabel, hours, change);
         poll.setCycleCount(Timeline.INDEFINITE);
         sceneProperty().addListener((observable, previous, current) -> {
             if (current == null) poll.stop();
@@ -77,7 +82,10 @@ final class StaffDutyControls extends FlowPane {
         if (session != actor) return;
         busy = false;
         state = failure == null ? data : null;
-        service.displayDuty(actor, state != null && state.get("onDuty").getAsBoolean());
+        var codes = state == null ? null : state.getAsJsonArray("stationCodes");
+        var stations = codes == null ? java.util.Set.<String>of() : codes.asList().stream()
+                .map(com.google.gson.JsonElement::getAsString).collect(Collectors.toUnmodifiableSet());
+        service.displayDuty(actor, state != null && state.get("onDuty").getAsBoolean(), stations);
         render();
         if (failure != null) status.setText("Duty status unavailable. Reconnecting…");
     }
@@ -93,12 +101,17 @@ final class StaffDutyControls extends FlowPane {
         var assignment = state.getAsJsonArray(session.role().equals("CHEF") ? "stations" : "tables");
         String area = assignment.asList().stream().map(com.google.gson.JsonElement::getAsString)
                 .collect(Collectors.joining(", "));
-        if (area.isEmpty()) area = session.role().equals("CHEF") ? "No station assigned" : "Restaurant-wide";
-        else if (session.role().equals("WAITER")) area = "Tables " + area;
+        if (session.role().equals("WAITER")) {
+            area = state.has("allTables") && state.get("allTables").getAsBoolean() ? "All dine-in tables"
+                    : area.isEmpty() ? "No dine-in tables" : "Tables " + area;
+            if (state.has("takeawayAllowed") && state.get("takeawayAllowed").getAsBoolean()) area += " | Takeaway";
+        } else if (area.isEmpty()) area = "No station assigned";
         status.setText(area + "\n" + (on ? "On Duty" : "Off Duty") + time("shiftStartedAt", "Started")
                 + time("availableUntil", on ? "Ends" : "Last end"));
         change.setText(on ? "End Shift" : "Start Shift");
         hours.setDisable(on);
+        hours.setVisible(!on);
+        hours.setManaged(!on);
     }
 
     private String time(String field, String label) {
