@@ -201,7 +201,11 @@ public final class SpringBootOrderService implements OrderService, WaitEstimateS
     }
 
     static Problem responseProblem(int status, String media, String body, boolean submitting) {
-        String code = "INVALID_RESPONSE";
+        String code = switch (status) {
+            case 401 -> "UNAUTHENTICATED";
+            case 503 -> "SERVICE_UNAVAILABLE";
+            default -> "INVALID_RESPONSE";
+        };
         List<Violation> violations = List.of();
         if (media.equals("application/problem+json")) {
             try {
@@ -290,7 +294,7 @@ public final class SpringBootOrderService implements OrderService, WaitEstimateS
                         line.has("customerChangeAllowed") && bool(line, "customerChangeAllowed"),
                         line.has("customerChangeBlockedReason") && !line.get("customerChangeBlockedReason").isJsonNull()
                                 ? string(line, "customerChangeBlockedReason") : "", feedback(line))),
-                totals(json.getAsJsonObject("totals")), version(json), feedback(json));
+                totals(json.getAsJsonObject("totals")), version(json), feedback(json), json.has("orderNumber") ? string(json, "orderNumber") : null);
     }
 
     private static Ordering.Feedback feedback(JsonObject json) {

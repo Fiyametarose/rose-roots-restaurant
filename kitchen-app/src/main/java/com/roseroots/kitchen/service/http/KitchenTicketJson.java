@@ -63,7 +63,8 @@ final class KitchenTicketJson {
                 handoff.get("actor").isJsonNull() ? null : text(handoff, "actor"),
                 Status.valueOf(text(handoff, "status")), OffsetDateTime.parse(text(handoff, "completedAt")));
         var server = new ServerOrder(id, id(order, "sessionId"), version(order), status,
-                rush, bool(wrapper, "delayed"), declaration(order.getAsJsonObject("visitAllergy")), audit);
+                rush, bool(wrapper, "delayed"), declaration(order.getAsJsonObject("visitAllergy")), audit,
+                order.has("orderNumber") ? text(order, "orderNumber") : null);
         var completed = wrapper.get("completedAt");
         var completion = completed == null ? null : new OrderCompletion(OrderCompletion.Status.valueOf(status.name()),
                 completed.isJsonNull() ? null : OffsetDateTime.parse(completed.getAsString()));

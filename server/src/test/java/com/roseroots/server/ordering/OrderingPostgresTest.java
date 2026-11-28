@@ -178,6 +178,64 @@ class OrderingPostgresTest {
     }
 
     @Test
+    void migrationFromV26PreservesManagerClosureAndHistoricalReceipt() throws Exception {
+        String schema = "rr_v26_" + UUID.randomUUID().toString().replace("-", "");
+        String url = DATABASE + (DATABASE.contains("?") ? "&" : "?") + "currentSchema=" + schema;
+        try {
+            Flyway.configure().dataSource(url, USER, PASSWORD).schemas(schema).target("26").load().migrate();
+            try (var connection = DriverManager.getConnection(url, USER, PASSWORD);
+                 var statement = connection.createStatement()) {
+                statement.execute("""
+                        INSERT INTO ordering_restaurant(id) VALUES ('26000000-0000-0000-0000-000000000001');
+                        INSERT INTO ordering_terminal(id,restaurant_id)
+                        VALUES ('26000000-0000-0000-0000-000000000002','26000000-0000-0000-0000-000000000001');
+                        INSERT INTO dining_session(id,restaurant_id,terminal_id,mode,pickup_reference,created_at,expires_at,status,closed_at)
+                        VALUES ('26000000-0000-0000-0000-000000000003','26000000-0000-0000-0000-000000000001',
+                            '26000000-0000-0000-0000-000000000002','TAKEAWAY','V26 pickup',now(),now()+interval '1 hour','CLOSED',now());
+                        INSERT INTO ordering_quote(id,session_id,expires_at,draft,pricing)
+                        VALUES ('26000000-0000-0000-0000-000000000004','26000000-0000-0000-0000-000000000003',
+                            now()+interval '1 minute','{}','{}');
+                        INSERT INTO accepted_order(id,session_id,quote_id,accepted_at,status,visit_allergy,subtotal_minor,payable_minor,delay_at)
+                        VALUES ('26000000-0000-0000-0000-000000000005','26000000-0000-0000-0000-000000000003',
+                            '26000000-0000-0000-0000-000000000004',now(),'COLLECTED','{}',49000,49000,now());
+                        INSERT INTO payment_attempt(id,session_id,idempotency_key,method,status,bill_version,amount_minor,currency,snapshot)
+                        VALUES ('26000000-0000-0000-0000-000000000006','26000000-0000-0000-0000-000000000003',
+                            '26000000-0000-0000-0000-000000000007','CASH','SUCCEEDED',1,49000,'KES','{}');
+                        INSERT INTO payment_receipt(id,session_id,payment_id,verified_at,receipt)
+                        VALUES ('26000000-0000-0000-0000-000000000008','26000000-0000-0000-0000-000000000003',
+                            '26000000-0000-0000-0000-000000000006',now(),'{"historical":true}');
+                        INSERT INTO dining_session_closure(session_id,manager_username,bill_version,closed_at)
+                        VALUES ('26000000-0000-0000-0000-000000000003','historical-manager',1,now());
+                        """);
+            }
+            Flyway.configure().dataSource(url, USER, PASSWORD).schemas(schema).load().migrate();
+            try (var connection = DriverManager.getConnection(url, USER, PASSWORD);
+                 var statement = connection.createStatement();
+                 var result = statement.executeQuery("""
+                        SELECT c.manager_username, c.terminal_credential_id, p.amount_minor,
+                               r.receipt->>'historical', o.sequence, o.status
+                        FROM dining_session_closure c JOIN payment_attempt p USING (session_id)
+                        JOIN payment_receipt r USING (session_id)
+                        JOIN accepted_order o USING (session_id)
+                        """)) {
+                assertTrue(result.next());
+                assertEquals("historical-manager", result.getString(1));
+                assertNull(result.getObject(2));
+                assertEquals(49000, result.getLong(3));
+                assertEquals("true", result.getString(4));
+                assertEquals(1, result.getLong(5));
+                assertEquals("COLLECTED", result.getString(6));
+                assertFalse(result.next());
+            }
+        } finally {
+            try (var connection = DriverManager.getConnection(DATABASE, USER, PASSWORD);
+                 var statement = connection.createStatement()) {
+                statement.execute("DROP SCHEMA " + schema + " CASCADE");
+            }
+        }
+    }
+
+    @Test
     void migrationFromV8RetainsPreviouslyPersistedOrdersAndAssistance() throws Exception {
         String schema = "rr_v8_" + UUID.randomUUID().toString().replace("-", "");
         String url = DATABASE + (DATABASE.contains("?") ? "&" : "?") + "currentSchema=" + schema;
@@ -1347,8 +1405,6 @@ class OrderingPostgresTest {
         String session = session(terminal, "DINE_IN", 201);
         assertEquals(session, session(terminal, "DINE_IN", 200));
         assertEquals(session, get(terminal, "/sessions/" + session, 200).path("id").asText());
-        problem(send(terminal, "POST", "/sessions", object().put("mode", "TAKEAWAY"), null),
-                409, "SESSION_MODE_CONFLICT");
 
         ObjectNode draft = draft(session, dish);
         String group = legacyId(dish + "/group/", "sweetener");
@@ -1359,6 +1415,8 @@ class OrderingPostgresTest {
         ObjectNode body = submitBody(draft, quote);
         UUID key = UUID.randomUUID();
         JsonNode accepted = json(send(terminal, "POST", "/orders", body, key), 201);
+        problem(send(terminal, "POST", "/sessions", object().put("mode", "TAKEAWAY"), null),
+                409, "SESSION_MODE_CONFLICT");
         String order = accepted.path("id").asText();
         String item = accepted.at("/lines/0/id").asText();
         assertEquals("RECEIVED", accepted.path("status").asText());
@@ -1910,6 +1968,115 @@ class OrderingPostgresTest {
     }
 
     @Test
+    void quotesTwoTeasAt470ShillingsWithoutRecordingAnOrder() throws Exception {
+        String customer = terminal(true);
+        String visit = session(customer, "DINE_IN", 201);
+        UUID first = dish(), second = dish();
+        db.sql("UPDATE catalog_item SET name='Ginger Lemon Infusion',price=220 WHERE id=:id").param("id", first).update();
+        db.sql("UPDATE catalog_item SET name='Kenyan Masala Chai',price=250 WHERE id=:id").param("id", second).update();
+        var input = draft(visit, first);
+        input.withObject("/visitAllergy").put("kind", "UNREVIEWED");
+        input.withArray("lines").add(draft(visit, second).at("/lines/0"));
+        var quote = json(send(customer, "POST", "/order-quotes", input, null), 200);
+        assertEquals(47000, quote.at("/totals/totalMinor").asLong());
+        assertEquals(0, get(customer, "/sessions/" + visit + "/bill", 200).withArray("orders").size());
+    }
+
+    @Test
+    void expiredVisitsCanSettleButCannotBeReplacedOrAcceptNewOrders() throws Exception {
+        for (String stored : java.util.List.of("OPEN", "EXPIRED")) {
+            String terminal = terminal(true);
+            String visit = session(terminal, "DINE_IN", 201);
+            String prefix = "/sessions/" + visit;
+            UUID menu = dish();
+            String order = submitNew(terminal, visit, menu);
+            db.sql("""
+                    UPDATE dining_session SET status=:status, expires_at=created_at+interval '1 millisecond'
+                    WHERE id=CAST(:visit AS uuid)
+                    """).param("status", stored).param("visit", visit).update();
+            var resumed = json(send(terminal, "POST", "/sessions", object().put("mode", "DINE_IN"), null), 200);
+            assertEquals(visit, resumed.path("id").asText());
+            assertEquals("EXPIRED", resumed.path("status").asText());
+            problem(send(terminal, "POST", "/sessions", object().put("mode", "TAKEAWAY"), null),
+                    409, "SESSION_MODE_CONFLICT");
+            problem(send(terminal, "POST", "/order-quotes", draft(visit, menu), null), 409, "SESSION_EXPIRED");
+            long version = get(terminal, prefix + "/payable-balance", 200).path("billVersion").asLong();
+            var cash = object().put("method", "CASH").put("expectedBillVersion", version);
+            UUID key = UUID.randomUUID();
+            var pending = json(send(terminal, "POST", prefix + "/payments", cash, key), 201);
+            assertEquals(pending, json(send(terminal, "POST", prefix + "/payments", cash, key), 200));
+            problem(send(terminal(true), "POST", prefix + "/payments", cash, key), 404, "NOT_FOUND");
+            String item = get(terminal, "/orders/" + order, 200).at("/lines/0/id").asText();
+            patch(item, "PREPARING", 1, 200);
+            patch(item, "READY", 2, 200);
+            json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff", transition("SERVED", 3), null), 200);
+            try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
+                managerLogin(manager);
+                String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+                var call = managerPost("/staff/payments/" + pending.path("id").asText() + "/confirm-cash", csrf,
+                        object().put("expectedVersion", 1).put("expectedBillVersion", version));
+                assertEquals("SUCCEEDED", json(manager.send(call, HttpResponse.BodyHandlers.ofString()), 200).path("status").asText());
+            }
+            assertEquals("CLOSED", json(send(terminal, "POST", prefix + "/close",
+                    object().put("expectedBillVersion", version + 1), null), 200).path("status").asText());
+            assertNotEquals(visit, session(terminal, "TAKEAWAY", 201));
+        }
+    }
+
+    @Test
+    void switchesEmptyVisitsAndTracksDistinctOrdersAcrossModes() throws Exception {
+        String terminal = terminal(true);
+        String initial = session(terminal, "DINE_IN", 201);
+        String takeaway = session(terminal, "TAKEAWAY", 201);
+        assertEquals("CLOSED", get(terminal, "/sessions/" + initial, 200).path("status").asText());
+        String dineIn = session(terminal, "DINE_IN", 201);
+        assertEquals("CLOSED", get(terminal, "/sessions/" + takeaway, 200).path("status").asText());
+        UUID dish = dish();
+        String first = submitNew(terminal, dineIn, dish);
+        String second = submitNew(terminal, dineIn, dish);
+        String other = terminal(true);
+        String otherVisit = session(other, "TAKEAWAY", 201);
+        String third = submitNew(other, otherVisit, dish);
+        String thirdNumber = get(other, "/orders/" + third, 200).path("orderNumber").asText();
+        assertTrue(thirdNumber.matches("#[0-9]+"));
+        String firstNumber = get(terminal, "/orders/" + first, 200).path("orderNumber").asText();
+        String secondNumber = get(terminal, "/orders/" + second, 200).path("orderNumber").asText();
+        assertTrue(firstNumber.matches("#[0-9]+"));
+        assertTrue(secondNumber.matches("#[0-9]+"));
+        assertNotEquals(firstNumber, secondNumber);
+        assertNotEquals(firstNumber, thirdNumber);
+        assertNotEquals(secondNumber, thirdNumber);
+        var cash = object().put("method", "CASH");
+        String dineBase = "/sessions/" + dineIn;
+        String takeBase = "/sessions/" + otherVisit;
+        String pickup = get(other, takeBase, 200).path("pickupReference").asText();
+        var dinePayment = json(send(terminal, "POST", dineBase + "/payments", cash.deepCopy()
+                .put("expectedBillVersion", get(terminal, dineBase + "/payable-balance", 200).path("billVersion").asLong()),
+                UUID.randomUUID()), 201);
+        var takePayment = json(send(other, "POST", takeBase + "/payments", cash.deepCopy()
+                .put("expectedBillVersion", get(other, takeBase + "/payable-balance", 200).path("billVersion").asLong()),
+                UUID.randomUUID()), 201);
+        try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
+            managerLogin(manager);
+            var queue = json(manager.send(request("/admin/payments", null).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()), 200);
+            var payments = new java.util.HashMap<String, JsonNode>();
+            queue.forEach(entry -> payments.put(entry.path("id").asText(), entry));
+            var export = System.getenv("ROSE_TEST_PAYMENT_CONTRACT_DIR");
+            if (export != null) java.nio.file.Files.writeString(java.nio.file.Path.of(export, "cash-queue.json"), queue.toString());
+            var dineEntry = payments.get(dinePayment.path("id").asText());
+            assertEquals("07", dineEntry.at("/service/tableNumber").asText());
+            assertEquals(2, dineEntry.path("orders").size());
+            assertEquals(firstNumber, dineEntry.at("/orders/0/orderNumber").asText());
+            assertEquals(secondNumber, dineEntry.at("/orders/1/orderNumber").asText());
+            var takeEntry = payments.get(takePayment.path("id").asText());
+            assertFalse(pickup.isBlank());
+            assertEquals(pickup, takeEntry.at("/service/pickupReference").asText());
+            assertEquals(thirdNumber, takeEntry.at("/orders/0/orderNumber").asText());
+        }
+    }
+
+    @Test
     void settlesCashOnceWithImmutableReceiptAndKeepsReviewEligibilityAfterClosing() throws Exception {
         String terminal = terminal(true);
         String session = session(terminal, "DINE_IN", 201);
@@ -1937,6 +2104,14 @@ class OrderingPostgresTest {
         try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
             managerLogin(manager);
             String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+            var queue = json(manager.send(request("/admin/payments", null).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()), 200);
+            var listed = java.util.stream.StreamSupport.stream(queue.spliterator(), false)
+                    .filter(entry -> payment.equals(entry.path("id").asText())).findFirst().orElseThrow();
+            assertEquals("DINE_IN", listed.at("/service/mode").asText());
+            assertEquals("07", listed.at("/service/tableNumber").asText());
+            assertEquals(order, listed.at("/orders/0/orderId").asText());
+            assertEquals(get(terminal, "/orders/" + order, 200).path("orderNumber"), listed.at("/orders/0/orderNumber"));
             var call = managerPost(path, csrf, confirmation);
             var first = manager.sendAsync(call, HttpResponse.BodyHandlers.ofString());
             var second = manager.sendAsync(call, HttpResponse.BodyHandlers.ofString());
@@ -1945,6 +2120,8 @@ class OrderingPostgresTest {
             assertEquals("SUCCEEDED", paid.path("status").asText());
             String receipt = paid.path("receiptId").asText();
             var document = get(terminal, prefix + "/receipts/" + receipt, 200);
+            var export = System.getenv("ROSE_TEST_PAYMENT_CONTRACT_DIR");
+            if (export != null) java.nio.file.Files.writeString(java.nio.file.Path.of(export, "receipt.json"), document.toString());
             assertEquals(21025, document.path("amountMinor").asLong());
             assertEquals(order, document.at("/lines/0/orderId").asText());
             assertThrows(org.springframework.dao.DataAccessException.class, () -> db.sql("""
@@ -1958,10 +2135,15 @@ class OrderingPostgresTest {
             patch(item, "PREPARING", 1, 200);
             patch(item, "READY", 2, 200);
             json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff", transition("SERVED", 3), null), 200);
-            assertEquals("CLOSED", json(manager.send(managerPost(close, csrf, closeInput), HttpResponse.BodyHandlers.ofString()), 200)
-                    .path("status").asText());
+            String ownedClose = prefix + "/close";
+            problem(send(terminal(true), "POST", ownedClose, closeInput, null), 404, "NOT_FOUND");
+            var closed = json(send(terminal, "POST", ownedClose, closeInput, null), 200);
+            assertEquals("CLOSED", closed.path("status").asText());
+            assertEquals(closed, json(send(terminal, "POST", ownedClose, closeInput, null), 200));
             assertTrue(get(terminal, prefix + "/review", 200).path("eligible").asBoolean());
-            assertEquals(document, get(terminal, prefix + "/receipts/" + receipt, 200));
+            session(terminal, "DINE_IN", 201);
+            problem(send(terminal, "GET", prefix + "/receipts/" + receipt, null, null), 404, "NOT_FOUND");
+            problem(send(terminal, "GET", prefix + "/payments/" + payment, null, null), 404, "NOT_FOUND");
             assertEquals(payment, get(terminal, prefix + "/payable-balance", 200).path("settledAttemptId").asText());
             verifyReceiptRecovery(manager, csrf, session, receipt, document);
             var detail = json(manager.send(request("/admin/orders/" + order, null).GET().build(),
@@ -2093,7 +2275,7 @@ class OrderingPostgresTest {
             configWrite(manager, csrf, "/terminals/" + devices.get(2).path("id").asText(), object().put("label", "Showcase device 2")
                     .put("tableId", tables.getFirst()).put("enabled", true).put("expectedVersion", 1), 200);
             assertEquals(tables.getFirst(), get(third, "/device", 200).at("/table/id").asText());
-            get(first, prefix + "/receipts/" + receipt, 200);
+            problem(send(first, "GET", prefix + "/receipts/" + receipt, null, null), 404, "NOT_FOUND");
             for (String privateResource : java.util.List.of(prefix, prefix + "/payments/" + payment, prefix + "/receipts/" + receipt)) {
                 problem(send(third, "GET", privateResource, null, null), 404, "NOT_FOUND");
             }

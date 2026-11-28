@@ -138,12 +138,12 @@ class OrderFeedback {
         parameters.put("from", from == null ? null : from.atStartOfDay(zone).toOffsetDateTime());
         parameters.put("through", to == null ? null : to.plusDays(1).atStartOfDay(zone).toOffsetDateTime());
         var rows = jdbc.sql("""
-                SELECT f.rating, f.topics, f.comment, f.dish_name, f.submitted_at, o.id AS order_ref
+                SELECT f.rating, f.topics, f.comment, f.dish_name, f.submitted_at, o.sequence AS order_ref
                 """ + scope + " ORDER BY f.submitted_at DESC, f.id DESC OFFSET :offset LIMIT :limit")
                 .params(parameters).param("offset", offset).param("limit", limit + 1).query((r,n) -> {
                     String name = r.getString("dish_name");
                     var review = object().put("type", name == null ? "ORDER" : "DISH").put("dish", name)
-                            .put("orderReference", r.getString("order_ref").substring(0, 8).toUpperCase(java.util.Locale.ROOT))
+                            .put("orderReference", "#" + r.getLong("order_ref"))
                             .put("rating", r.getInt("rating")).put("comment", r.getString("comment"))
                             .put("submittedAt", r.getObject("submitted_at", OffsetDateTime.class).toInstant().toString());
                     review.set("topics", parse(r.getString("topics")));

@@ -22,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 class PostgresOperationsSource implements OperationsSource {
     private static final ZoneId RESTAURANT_ZONE = ZoneId.of("Africa/Nairobi");
     private static final String PROJECT = """
-            SELECT o.id, o.session_id, o.accepted_at, o.status AS order_status, o.payable_minor,
+            SELECT o.id, o.sequence, o.session_id, o.accepted_at, o.status AS order_status, o.payable_minor,
                 s.mode, coalesce('Table '||s.table_number,s.pickup_reference) AS service_reference,
                 coalesce((SELECT sum((i.pricing->>'quantity')::int) FROM accepted_order_item i WHERE i.order_id=o.id),0) AS item_count,
                 CASE WHEN o.payable_minor=0 THEN 'UNPAID' WHEN payment.status='SUCCEEDED' THEN 'SUCCESSFUL'
@@ -38,7 +38,7 @@ class PostgresOperationsSource implements OperationsSource {
                 AND (CAST(:toDate AS timestamptz) IS NULL OR accepted_at<CAST(:toDate AS timestamptz))
                 AND (:orderState='' OR order_status=:orderState) AND (:paymentState='' OR payment_status=:paymentState)
                 AND (:mode='' OR mode=:mode) AND (:method='' OR payment_method=:method)
-                AND (:term='' OR strpos(lower(id::text),:term)>0 OR strpos(lower(service_reference),:term)>0)
+                AND (:term='' OR strpos(lower(id::text),:term)>0 OR strpos(lower(service_reference),:term)>0 OR strpos('#' || sequence::text,:term)>0)
             )
             """;
     private final JdbcClient jdbc;
@@ -54,7 +54,7 @@ class PostgresOperationsSource implements OperationsSource {
             case OLDEST -> "accepted_at,id";
             case TOTAL_DESC -> "payable_minor DESC,accepted_at DESC,id";
             case TOTAL_ASC -> "payable_minor,accepted_at DESC,id";
-            case ORDER_NUMBER -> "id";
+            case ORDER_NUMBER -> "sequence";
         };
         var rows = bind(FILTER + "SELECT * FROM selected ORDER BY " + sort + " OFFSET :offset LIMIT :limit", query)
                 .param("offset", offset).param("limit", query.limit() + 1).query(PostgresOperationsSource::row).list();
@@ -134,7 +134,7 @@ class PostgresOperationsSource implements OperationsSource {
 
     private static Row row(ResultSet record, int index) throws SQLException {
         UUID id = record.getObject("id", UUID.class);
-        return new Row(id, id.toString(), record.getObject("accepted_at", OffsetDateTime.class).toInstant(),
+        return new Row(id, "#" + record.getLong("sequence"), record.getObject("accepted_at", OffsetDateTime.class).toInstant(),
                 record.getString("service_reference"), ServiceType.valueOf(record.getString("mode")), record.getInt("item_count"),
                 record.getLong("payable_minor"), OrderStatus.valueOf(record.getString("order_status")),
                 PaymentStatus.valueOf(record.getString("payment_status")));

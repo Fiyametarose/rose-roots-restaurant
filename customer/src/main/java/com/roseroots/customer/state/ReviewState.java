@@ -43,6 +43,8 @@ public final class ReviewState {
     public static final class NotEligible extends RuntimeException {}
 
     private final Map<String, Visit> visits = new HashMap<>();
+
+    void clearVisits() { visits.clear(); }
     private final Submission service;
     private final Executor ui;
 

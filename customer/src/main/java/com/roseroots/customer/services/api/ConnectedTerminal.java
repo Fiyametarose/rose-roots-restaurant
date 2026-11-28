@@ -33,8 +33,10 @@ public final class ConnectedTerminal implements DiningSessionService {
     }
 
     private TerminalSession readSession(JsonObject response, TerminalDevice device, ServiceMode mode) {
-        if (!mode.name().equals(response.get("mode").getAsString()) || !"OPEN".equals(response.get("status").getAsString())
-                || !Instant.parse(response.get("expiresAt").getAsString()).isAfter(clock.instant())
+        var status = TerminalSession.Status.valueOf(response.get("status").getAsString());
+        if (!mode.name().equals(response.get("mode").getAsString())
+                || status != TerminalSession.Status.OPEN && status != TerminalSession.Status.EXPIRED
+                || status == TerminalSession.Status.OPEN && !Instant.parse(response.get("expiresAt").getAsString()).isAfter(clock.instant())
                 || !response.get("closedAt").isJsonNull()) throw new OrderService.Problem("INVALID_RESPONSE", false);
         String pickup = null;
         if (mode == ServiceMode.DINE_IN) {
@@ -44,7 +46,7 @@ public final class ConnectedTerminal implements DiningSessionService {
         } else {
             pickup = response.get("pickupReference").getAsString();
         }
-        return new TerminalSession(id(response, "id"), device, mode, TerminalSession.Status.OPEN, pickup, List.of());
+        return new TerminalSession(id(response, "id"), device, mode, status, pickup, List.of());
     }
 
     private static TerminalDevice.TableAssignment readTable(JsonObject table) {

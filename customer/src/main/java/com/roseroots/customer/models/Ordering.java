@@ -63,7 +63,15 @@ public final class Ordering {
 
     public record Accepted(UUID id, UUID sessionId, ServiceMode mode, Status status, Instant acceptedAt,
                            AllergyDeclaration visitAllergy, List<AcceptedLine> lines, Totals totals, long version,
-                           Feedback feedback) {
+                           Feedback feedback, String orderNumber) {
+        public Accepted(UUID id, UUID sessionId, ServiceMode mode, Status status, Instant acceptedAt,
+                        AllergyDeclaration visitAllergy, List<AcceptedLine> lines, Totals totals, long version,
+                        Feedback feedback) {
+            this(id, sessionId, mode, status, acceptedAt, visitAllergy, lines, totals, version, feedback, null);
+        }
+        public String displayReference() {
+            return orderNumber != null ? orderNumber : "#" + id.toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT);
+        }
         public Accepted(UUID id, UUID sessionId, ServiceMode mode, Status status, Instant acceptedAt,
                         AllergyDeclaration visitAllergy, List<AcceptedLine> lines, Totals totals) {
             this(id, sessionId, mode, status, acceptedAt, visitAllergy, lines, totals, 0, new Feedback(false, null));

@@ -916,10 +916,10 @@
       ],
       "post": {
         "operationId": "closeSession",
-        "summary": "Close a session after order and bill checks",
+        "summary": "Close an owned session after verified settlement and handoff",
         "security": [
           {
-            "staffBearer": []
+            "terminalBearer": []
           }
         ],
         "requestBody": {
@@ -930,7 +930,7 @@
                 "$ref": "#/components/schemas/CloseSession"
               },
               "example": {
-                "reason": "Visit ended"
+                "expectedBillVersion": 2
               }
             }
           }
@@ -941,7 +941,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Session"
+                  "$ref": "#/components/schemas/ClosedSession"
                 }
               }
             }
@@ -4073,15 +4073,19 @@
       "CloseSession": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "reason"
-        ],
+        "required": ["expectedBillVersion"],
         "properties": {
-          "reason": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 180
-          }
+          "expectedBillVersion": {"type": "integer", "minimum": 1}
+        }
+      },
+      "ClosedSession": {
+        "type": "object",
+        "required": ["sessionId", "status", "billVersion", "closedAt"],
+        "properties": {
+          "sessionId": {"$ref": "#/components/schemas/Id"},
+          "status": {"const": "CLOSED"},
+          "billVersion": {"type": "integer", "minimum": 1},
+          "closedAt": {"type": "string", "format": "date-time"}
         }
       },
       "Session": {
@@ -4757,6 +4761,11 @@
           },
           "status": {
             "$ref": "#/components/schemas/OrderStatus"
+          },
+          "orderNumber": {
+            "type": "string",
+            "pattern": "^#[0-9]+$",
+            "description": "Permanent server-issued display reference for this accepted order."
           },
           "acceptedAt": {
             "$ref": "#/components/schemas/Timestamp"

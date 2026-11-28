@@ -346,10 +346,13 @@ public final class CartScreen extends StackPane {
         if (confirmation.unresolved() || !confirmation.problem().isEmpty()) {
             String message = confirmation.unresolved() ? "confirm.uncertain" : switch (confirmation.problem()) {
                 case "QUOTE_EXPIRED", "PRICE_CHANGED" -> "confirm.requote";
-                case "INVALID_SELECTION", "ITEM_UNAVAILABLE" -> "confirm.invalid";
+                case "INVALID_SELECTION", "ITEM_UNAVAILABLE", "BAD_REQUEST" -> "confirm.invalid";
                 case "IDEMPOTENCY_CONFLICT" -> "confirm.conflict";
+                case "INVALID_ALLERGY_DECLARATION" -> "confirm.invalidAllergy";
                 case "ALLERGEN_CONFLICT" -> "confirm.allergyBlocked";
                 case "SESSION_CLOSED", "SESSION_EXPIRED", "UNAUTHENTICATED" -> "confirm.session";
+                case "CONNECTION_INTERRUPTED", "SERVICE_UNAVAILABLE" -> "confirm.connection";
+                case "PAYMENT_PENDING", "ALREADY_SETTLED" -> "confirm.paymentLocked";
                 case "REVIEW_REQUIRED" -> "confirm.reviewRequired";
                 default -> "confirm.failure";
             };

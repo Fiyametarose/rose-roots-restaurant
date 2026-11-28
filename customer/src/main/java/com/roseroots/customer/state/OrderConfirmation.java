@@ -47,6 +47,18 @@ public final class OrderConfirmation {
         this.ui = ui;
     }
 
+    public void clearVisit() {
+        quotedDraft = null;
+        quote = null;
+        accepted = null;
+        unresolvedAttempts.clear();
+        conflicts.clear();
+        problem = "";
+        problemContext = null;
+        diagnostics = List.of();
+        phase = Phase.IDLE;
+    }
+
     public Phase phase() { return phase; }
     public String problem() {
         return Objects.equals(problemContext, context()) ? problem : "";

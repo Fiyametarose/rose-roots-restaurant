@@ -83,13 +83,7 @@ public final class PaymentDialog extends Dialog<Void> {
         cancel = CustomerShell.action(messages.text("pay.cancel"), false, () -> perform(() -> checkout.cancel(current.attempt()), false));
         cancel.setId("payment-cancel");
         var actions = new FlowPane(8, 8, start, cancel, retry);
-        var visit = new TextField(checkout.sessionId().toString());
-        visit.setEditable(false);
-        visit.setNodeOrientation(javafx.geometry.NodeOrientation.LEFT_TO_RIGHT);
-        var visitLabel = label("recovery.visit", "catalog-muted");
-        visitLabel.setLabelFor(visit);
         var body = new VBox(10, title, FoodCard.label(context, "catalog-muted"), balance, status, notice,
-                visitLabel, visit,
                 cash, actions, receipt);
         body.getStyleClass().add("assistance-body");
         var scroll = new ScrollPane(body);

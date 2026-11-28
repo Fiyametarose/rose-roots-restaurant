@@ -608,7 +608,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Attempt"
+                    "$ref": "#/components/schemas/CashQueueEntry"
                   }
                 }
               }
@@ -1562,7 +1562,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Verified successful cash attempt for this owned visit, including a closed visit. Read its attempt and receipt resources to verify the settlement."
+            "description": "Verified successful cash attempt for this owned visit, including a closed visit. Direct receipt retrieval is available only during the current visit. Historical receipt recovery requires a Manager-authorized grant."
           }
         },
         "additionalProperties": false
@@ -1578,10 +1578,143 @@
             "type": "string",
             "format": "uuid"
           },
+          "orderNumber": {
+            "type": "string",
+            "pattern": "^#[0-9]+$"
+          },
           "amountMinor": {
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "CashQueueEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "sessionId",
+          "method",
+          "status",
+          "billVersion",
+          "version",
+          "amountMinor",
+          "currency",
+          "createdAt",
+          "updatedAt",
+          "cancellationRequested",
+          "receiptId",
+          "service",
+          "orders"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "method": {
+            "$ref": "#/components/schemas/Method"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "billVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "amountMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "currency": {
+            "const": "KES"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cancellationRequested": {
+            "type": "boolean"
+          },
+          "receiptId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "mode",
+                  "tableNumber",
+                  "pickupReference"
+                ],
+                "properties": {
+                  "mode": {
+                    "const": "DINE_IN"
+                  },
+                  "tableNumber": {
+                    "type": "string"
+                  },
+                  "pickupReference": {
+                    "type": "null"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "mode",
+                  "tableNumber",
+                  "pickupReference"
+                ],
+                "properties": {
+                  "mode": {
+                    "const": "TAKEAWAY"
+                  },
+                  "tableNumber": {
+                    "type": "null"
+                  },
+                  "pickupReference": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PayableOrder",
+              "required": [
+                "orderNumber"
+              ]
+            }
           }
         },
         "additionalProperties": false

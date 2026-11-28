@@ -69,18 +69,32 @@ class OrderingService {
     public Result start(Actor actor, String mode) {
         Device device = device(actor, true);
         Instant now = now();
-        jdbc.sql("""
-                UPDATE dining_session SET status = 'EXPIRED'
-                WHERE terminal_id = :terminal AND status = 'OPEN' AND expires_at <= :now
-                """).param("terminal", device.id()).param("now", utc(now)).update();
-        var existing = jdbc.sql("SELECT * FROM dining_session WHERE terminal_id = :terminal AND status = 'OPEN'")
+        var existing = jdbc.sql("""
+                SELECT s.* FROM dining_session s WHERE terminal_id = :terminal AND
+                    (status = 'OPEN' OR status = 'EXPIRED' AND
+                        EXISTS(SELECT 1 FROM accepted_order WHERE session_id = s.id))
+                ORDER BY created_at, id LIMIT 1 FOR UPDATE OF s
+                """)
                 .param("terminal", device.id()).query(OrderingService::sessionRow).optional();
         if (existing.isPresent()) {
             var session = existing.get();
-            if (!session.mode().equals(mode)) {
-                throw conflict("SESSION_MODE_CONFLICT", "This terminal already has an open session in another mode.");
+            boolean expired = session.currentStatus(now).equals("EXPIRED");
+            boolean sameMode = session.mode().equals(mode);
+            if (sameMode && !expired) return new Result(200, sessionJson(session, now));
+            boolean hasWork = jdbc.sql("""
+                    SELECT EXISTS(SELECT 1 FROM accepted_order WHERE session_id=:id)
+                        OR EXISTS(SELECT 1 FROM payment_attempt WHERE session_id=:id)
+                        OR EXISTS(SELECT 1 FROM assistance_request WHERE session_id=:id AND status <> 'COMPLETED')
+                    """).param("id", session.id()).query(Boolean.class).single();
+            if (hasWork && sameMode) return new Result(200, sessionJson(session, now));
+            if (hasWork) throw conflict("SESSION_MODE_CONFLICT",
+                    "Ask a Manager to help finish this visit before starting another.");
+            if (expired) {
+                jdbc.sql("UPDATE dining_session SET status='EXPIRED' WHERE id=:id")
+                        .param("id", session.id()).update();
+            } else {
+                Payments.recordClosure(jdbc, session.id(), null, actor.credentialId());
             }
-            return new Result(200, sessionJson(session, now));
         }
         UUID id = UUID.randomUUID();
         boolean dineIn = mode.equals("DINE_IN");
@@ -134,10 +148,11 @@ class OrderingService {
             throw conflict("IDEMPOTENCY_IN_PROGRESS", "This submission is still being committed.");
         }
         var previous = jdbc.sql("""
-                SELECT request_fingerprint, accepted_response FROM ordering_submission
-                WHERE session_id = :session AND idempotency_key = :key
+                SELECT sub.request_fingerprint, sub.accepted_response, o.sequence FROM ordering_submission sub
+                JOIN accepted_order o ON o.id=sub.order_id
+                WHERE sub.session_id = :session AND sub.idempotency_key = :key
                 """).param("session", sessionId).param("key", key)
-                .query((row, index) -> new Submission(row.getBytes(1), parse(row.getString(2)))).optional();
+                .query((row, index) -> new Submission(row.getBytes(1), ((ObjectNode) parse(row.getString(2))).put("orderNumber", "#" + row.getLong(3)))).optional();
         if (previous.isPresent()) {
             if (!MessageDigest.isEqual(previous.get().fingerprint(), fingerprint)) {
                 throw conflict("IDEMPOTENCY_CONFLICT", "This key has already accepted a different request.");
@@ -860,7 +875,7 @@ class OrderingService {
                 LEFT JOIN order_handoff h ON h.order_id = o.id
                 LEFT JOIN staff_account waiter ON waiter.id = h.actor_staff_id
                 """ + clause).params(parameters).query((row, index) -> {
-            ObjectNode order = object().put("id", row.getString("id")).put("sessionId", row.getString("session_id"))
+            ObjectNode order = object().put("orderNumber", "#"+row.getLong("sequence")).put("id", row.getString("id")).put("sessionId", row.getString("session_id"))
                     .put("mode", row.getString("mode")).put("status", row.getString("status"))
                     .put("acceptedAt", instant(row, "accepted_at").toString()).put("version", row.getLong("version"));
             order.put("feedbackEligible", row.getBoolean("feedback_eligible"))

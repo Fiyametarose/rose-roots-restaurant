@@ -22,7 +22,11 @@ public record Ticket(long id, Type type, String destination, OffsetDateTime orde
     }
 
     public record ServerOrder(UUID id, UUID sessionId, long version, Status status, boolean rush, boolean delayed,
-                              String visitAllergy, HandoffAudit handoff) {
+                              String visitAllergy, HandoffAudit handoff, String orderNumber) {
+        public ServerOrder(UUID id, UUID sessionId, long version, Status status, boolean rush, boolean delayed,
+                           String visitAllergy, HandoffAudit handoff) {
+            this(id, sessionId, version, status, rush, delayed, visitAllergy, handoff, null);
+        }
         public ServerOrder(UUID id, UUID sessionId, long version, Status status, boolean rush, boolean delayed,
                            String visitAllergy) {
             this(id, sessionId, version, status, rush, delayed, visitAllergy, null);
@@ -150,7 +154,9 @@ public record Ticket(long id, Type type, String destination, OffsetDateTime orde
     }
 
     public String displayReference() {
-        return server == null ? reference() : "#" + reference().substring(0, 8).toUpperCase(java.util.Locale.ROOT);
+        if (server == null) return reference();
+        return server.orderNumber() == null ? "#" + reference().substring(0, 8).toUpperCase(java.util.Locale.ROOT)
+                : server.orderNumber();
     }
 
     public Status status() {

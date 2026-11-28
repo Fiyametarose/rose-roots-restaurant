@@ -28,7 +28,7 @@ public final class OrderAcceptedScreen extends StackPane {
         if (order != null) {
             card.getChildren().addAll(FoodCard.label(text.text("confirm.accepted"), "catalog-heading"),
                     FoodCard.label(CustomerShell.sessionContext(state, text), "catalog-muted"),
-                    FoodCard.label(text.text("orders.number") + " " + order.id(), "dish-section-heading"),
+                    FoodCard.label(text.text("orders.number") + " " + order.displayReference(), "dish-section-heading"),
                     FoodCard.label(text.text("custom.visitAllergies") + ": "
                             + (order.visitAllergy().none() ? text.text("confirm.noAllergiesDeclared")
                                     : MenuText.allergyDisclosure(order.visitAllergy(), text)), "dish-description"));

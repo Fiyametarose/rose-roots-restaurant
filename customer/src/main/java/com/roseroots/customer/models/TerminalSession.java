@@ -29,7 +29,7 @@ public record TerminalSession(String sessionId, TerminalDevice device, ServiceMo
         }
     }
 
-    public enum Status { OPEN, LOCAL_DRAFT, CLOSED, UNASSIGNED, UNAVAILABLE }
+    public enum Status { OPEN, EXPIRED, LOCAL_DRAFT, CLOSED, UNASSIGNED, UNAVAILABLE }
 
     public boolean allowsCart() {
         return isOpen() || status == Status.LOCAL_DRAFT;

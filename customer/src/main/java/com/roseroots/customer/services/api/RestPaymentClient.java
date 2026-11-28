@@ -29,6 +29,20 @@ public final class RestPaymentClient implements PaymentService {
         });
     }
 
+    public CompletionStage<Boolean> finishVisit(UUID session) {
+        return balance(session).thenCompose(bill -> {
+            if (bill.outstanding() != 0 || bill.openAttempt() != null || bill.settledAttempt() == null) {
+                throw new com.roseroots.customer.services.OrderService.Problem("VISIT_NOT_COMPLETE", false);
+            }
+            var body = new JsonObject();
+            body.addProperty("expectedBillVersion", bill.billVersion());
+            return rest.call(path(session) + "close", body, null, result -> {
+                if (!session.equals(id(result, "sessionId")) || !"CLOSED".equals(result.get("status").getAsString())) throw invalid();
+                return true;
+            });
+        });
+    }
+
     @Override public CompletionStage<Payment.Attempt> start(UUID session, long version, UUID key) {
         var body = new JsonObject();
         body.addProperty("expectedBillVersion", version);

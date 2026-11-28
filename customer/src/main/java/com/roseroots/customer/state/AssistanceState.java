@@ -20,6 +20,8 @@ public final class AssistanceState {
     private final Executor ui;
     private final Map<Context, Visit> visits = new HashMap<>();
 
+    void clearVisits() { visits.clear(); }
+
     public AssistanceState(AssistanceService service, Clock clock, Executor ui) {
         this.service = service;
         this.clock = clock;

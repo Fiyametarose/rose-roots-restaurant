@@ -39,8 +39,6 @@ final class CashPaymentsWorkspace extends VBox {
     }
 
     private VBox row(JsonObject request) {
-        String id = request.get("id").getAsString();
-        String session = request.get("sessionId").getAsString();
         String amount = "KSh " + BigDecimal.valueOf(request.get("amountMinor").getAsLong(), 2).toPlainString();
         boolean cancellation = request.get("cancellationRequested").getAsBoolean();
         var confirm = new Button("Confirm collected cash");
@@ -48,14 +46,39 @@ final class CashPaymentsWorkspace extends VBox {
         var failed = new Button(cancellation ? "Resolve cancellation" : "Record failed collection");
         failed.setOnAction(event -> resolve(request, cancellation));
         var info = new Label(cancellation ? "Cancellation requested. Verify whether cash was collected." : "Awaiting cash collection");
-        return new VBox(5, new Label(amount + " · Payment " + id), new Label("Visit " + session), info,
-                new FlowPane(8, 5, confirm, failed));
+        var heading = new Label(location(request) + " · " + amount);
+        var orders = new Label(orderNumbers(request));
+        orders.setWrapText(true);
+        info.setWrapText(true);
+        return new VBox(5, heading, orders, info, new FlowPane(8, 5, confirm, failed));
+    }
+
+    private static String location(JsonObject request) {
+        var service = request.getAsJsonObject("service");
+        if (service == null) return "Visit " + request.get("sessionId").getAsString();
+        return service.get("mode").getAsString().equals("DINE_IN")
+                ? "DINE-IN · Table " + service.get("tableNumber").getAsString()
+                : "TAKEAWAY · Pickup " + service.get("pickupReference").getAsString();
+    }
+
+    private static String orderNumbers(JsonObject request) {
+        var orders = request.getAsJsonArray("orders");
+        if (orders == null || orders.isEmpty()) return "Order numbers unavailable";
+        return "Orders " + java.util.stream.StreamSupport.stream(orders.spliterator(), false)
+                .map(row -> row.getAsJsonObject().get("orderNumber").getAsString())
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     private void confirm(JsonObject request, String amount) {
-        var prompt = new Alert(Alert.AlertType.CONFIRMATION,
-                "Confirm only after you collected " + amount + " for this exact payment and returned any change.",
+        var prompt = new Alert(Alert.AlertType.CONFIRMATION, "",
                 ButtonType.CANCEL, ButtonType.OK);
+        var summary = new Label(location(request) + "\n" + orderNumbers(request) + "\n"
+                + amount + " · " + (request.get("cancellationRequested").getAsBoolean()
+                        ? "Cancellation requested" : "Awaiting cash collection")
+                + "\nConfirm only after collecting this exact payment and returning any change.");
+        summary.setWrapText(true);
+        prompt.getDialogPane().setContent(summary);
+        ((Button) prompt.getDialogPane().lookupButton(ButtonType.OK)).setText("Confirm collected cash");
         prompt.initOwner(getScene().getWindow());
         prompt.setHeaderText("Confirm collected cash");
         StaffDialogs.theme(prompt);

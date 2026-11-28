@@ -114,6 +114,13 @@ class PaymentController {
                 choice(input, "status", "FAILED", "CANCELLED"), reason, manager.getName()));
     }
 
+    @PostMapping(path = "/sessions/{id}/close", consumes = JSON)
+    ResponseEntity<String> closeOwned(@AuthenticationPrincipal Actor actor, @PathVariable("id") String session,
+                                      HttpServletRequest request) {
+        var input = fields(body(request), "expectedBillVersion");
+        return response(200, payments.closeOwned(actor, id(session), integer(input, "expectedBillVersion", 1, MAX_SAFE)));
+    }
+
     @PostMapping(path = "/admin/sessions/{id}/close", consumes = JSON)
     ResponseEntity<String> close(@PathVariable("id") String session, Principal manager, HttpServletRequest request) {
         var input = fields(body(request), "expectedBillVersion");

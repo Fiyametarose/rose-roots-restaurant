@@ -66,6 +66,13 @@ class OrderWireContractTest {
         assertEquals(Ordering.Review.PENDING_ALLERGY_REVIEW, original.lines().getFirst().review());
     }
 
+    @Test void quoteFailuresClassifyGatewayAndStructuredResponses() {
+        assertEquals("UNAUTHENTICATED", SpringBootOrderService.responseProblem(401, "text/html", "", false).code());
+        assertEquals("SERVICE_UNAVAILABLE", SpringBootOrderService.responseProblem(503, "text/html", "", false).code());
+        assertEquals("INVALID_ALLERGY_DECLARATION", SpringBootOrderService.responseProblem(400, "application/problem+json",
+                "{\"status\":400,\"code\":\"INVALID_ALLERGY_DECLARATION\"}", false).code());
+    }
+
     @Test void ambiguousResponsesKeepTheSubmissionKey() {
         assertFalse(SpringBootOrderService.responseProblem(409, "application/problem+json",
                 "{\"status\":409,\"code\":\"PRICE_CHANGED\"}", true).retrySameKey());

@@ -97,8 +97,10 @@ final class FoodFeedbackWorkspace extends VBox {
                 boolean isDish = "DISH".equals(text(row, "type"));
                 var heading = label((isDish ? text(row, "dish") : "Order feedback") + " · ★ "
                         + row.get("rating").getAsInt() + " / 5", "field-label");
-                var card = new VBox(4, heading, label((isDish ? "Dish" : "Order") + " · Order #"
-                        + text(row, "orderReference") + " · " + timestamp(row, "submittedAt"), "muted"));
+                String reference = text(row, "orderReference");
+                if (!reference.startsWith("#")) reference = "#" + reference;
+                var card = new VBox(4, heading, label((isDish ? "Dish" : "Order") + " · Order "
+                        + reference + " · " + timestamp(row, "submittedAt"), "muted"));
                 String comment = text(row, "comment");
                 if (!comment.isBlank()) card.getChildren().add(label(comment, "muted"));
                 var tags = row.getAsJsonArray("topics");

@@ -36,7 +36,7 @@ class Payments {
         var blocked = array();
         if (facts.held()) blocked.add("CHEF_DECISION_PENDING");
         if (facts.pending() != null) blocked.add("PAYMENT_PENDING");
-        if (!visit.currentStatus(Instant.now()).equals("OPEN")) blocked.add("SESSION_NOT_OPEN");
+        if (visit.status().equals("CLOSED")) blocked.add("SESSION_NOT_OPEN");
         if (facts.paid() > 0) blocked.add("ALREADY_SETTLED");
         else if (facts.payable() == 0) blocked.add("NOTHING_DUE");
         var result = object().put("sessionId", sessionId.toString()).put("billVersion", facts.version()).put("currency", "KES")
@@ -58,6 +58,7 @@ class Payments {
     @Transactional
     public OrderingService.Result start(Actor actor, UUID session, UUID key, String method, long expected) {
         var visit = ordering.ownedSession(actor, session, true);
+        requireCurrentPaymentVisit(visit);
         var replay = jdbc.sql(ATTEMPTS + " WHERE p.session_id=:session AND p.idempotency_key=:key")
                 .param("session", session).param("key", key).query(Payments::attemptRow).optional();
         if (replay.isPresent()) {
@@ -68,7 +69,6 @@ class Payments {
             return new OrderingService.Result(200, saved.json());
         }
         if (!method.equals("CASH")) throw new OrderingProblem(422, "PAYMENT_METHOD_UNAVAILABLE", "The payment method is not enabled.");
-        visit.requireOpen(Instant.now());
         var facts = facts(session);
         checkBill(facts, expected);
         if (facts.held()) throw conflict("CHEF_DECISION_PENDING", "A Chef decision is still outstanding.");
@@ -89,13 +89,13 @@ class Payments {
     }
 
     ObjectNode read(Actor actor, UUID session, UUID id) {
-        ordering.ownedSession(actor, session, false);
+        requireCurrentPaymentVisit(ordering.ownedSession(actor, session, false));
         return attempt(session, id).json();
     }
 
     @Transactional
     public ObjectNode cancel(Actor actor, UUID session, UUID id, long expected) {
-        ordering.ownedSession(actor, session, true);
+        requireCurrentPaymentVisit(ordering.ownedSession(actor, session, true));
         var payment = attempt(session, id);
         if (payment.cancellationRequested() && payment.status().equals("PENDING") && payment.version() == expected + 1) {
             return payment.json();
@@ -109,16 +109,36 @@ class Payments {
     }
 
     JsonNode receipt(Actor actor, UUID session, UUID id) {
-        ordering.ownedSession(actor, session, false);
-        return jdbc.sql("SELECT receipt::text FROM payment_receipt WHERE id=:id AND session_id=:session")
+        return jdbc.sql("""
+                SELECT r.receipt::text FROM payment_receipt r JOIN dining_session s ON s.id=r.session_id
+                WHERE r.id=:id AND r.session_id=:session AND s.terminal_id=:terminal
+                  AND s.restaurant_id=:restaurant AND s.status<>'CLOSED'
+                  AND NOT EXISTS (SELECT 1 FROM dining_session newer WHERE newer.terminal_id=s.terminal_id
+                      AND (newer.created_at, newer.id) > (s.created_at, s.id))
+                """).param("terminal", actor.terminalId()).param("restaurant", actor.restaurantId())
                 .param("id", id).param("session", session).query(String.class).optional().map(OrderingJson::parse)
                 .orElseThrow(OrderingProblem::missing);
     }
 
+    private static void requireCurrentPaymentVisit(OrderingService.Session visit) {
+        if (visit.status().equals("CLOSED")) throw OrderingProblem.missing();
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     JsonNode staffQueue() {
         var result = array();
         jdbc.sql(ATTEMPTS + " WHERE p.status='PENDING' AND p.method='CASH' ORDER BY p.created_at,p.id LIMIT 200")
-                .query(Payments::attemptRow).list().forEach(payment -> result.add(payment.json()));
+                .query(Payments::attemptRow).list().forEach(payment -> {
+                    var entry = payment.json();
+                    var session = UUID.fromString(payment.sessionId());
+                    var location = jdbc.sql("""
+                            SELECT jsonb_build_object('mode',mode,'tableNumber',table_number,
+                                'pickupReference',pickup_reference)::text FROM dining_session WHERE id=:session
+                            """).param("session", session).query(String.class).single();
+                    entry.set("service", parse(location));
+                    entry.set("orders", orders(session));
+                    result.add(entry);
+                });
         return result;
     }
 
@@ -170,6 +190,16 @@ class Payments {
 
     @Transactional
     public ObjectNode close(UUID session, long expected, String manager) {
+        return close(session, expected, manager, null);
+    }
+
+    @Transactional
+    public ObjectNode closeOwned(Actor actor, UUID session, long expected) {
+        ordering.ownedSession(actor, session, true);
+        return close(session, expected, null, actor.credentialId());
+    }
+
+    private ObjectNode close(UUID session, long expected, String manager, UUID credential) {
         String status = jdbc.sql("SELECT status FROM dining_session WHERE id=:id FOR UPDATE")
                 .param("id", session).query(String.class).optional().orElseThrow(OrderingProblem::missing);
         var facts = facts(session);
@@ -179,15 +209,25 @@ class Payments {
         if (facts.payable() != facts.paid()) throw conflict("OUTSTANDING_BALANCE", "Settle the outstanding balance before closing.");
         if (facts.awaitingHandoff()) throw conflict("HANDOFF_REQUIRED", "Payable food must be served or collected before closing.");
         if (!status.equals("CLOSED")) {
-            jdbc.sql("UPDATE dining_session SET status='CLOSED',closed_at=now() WHERE id=:id").param("id", session).update();
-            jdbc.sql("""
-                    INSERT INTO dining_session_closure(session_id,manager_username,bill_version,closed_at)
-                    SELECT id,:manager,bill_version,closed_at FROM dining_session WHERE id=:id
-                    """).param("id", session).param("manager", manager).update();
+            if (credential != null && (facts.paid() <= 0 || jdbc.sql("""
+                    SELECT EXISTS(SELECT 1 FROM assistance_request WHERE session_id=:id AND status <> 'COMPLETED')
+                    """).param("id",session).query(Boolean.class).single())) {
+                throw conflict("VISIT_NOT_COMPLETE", "A verified settlement and completed assistance are required.");
+            }
+            recordClosure(jdbc, session, manager, credential);
         }
         var closed = jdbc.sql("SELECT closed_at FROM dining_session WHERE id=:id").param("id", session).query(OffsetDateTime.class).single();
         return object().put("sessionId", session.toString()).put("status", "CLOSED").put("billVersion", expected)
                 .put("closedAt", closed.toInstant().toString());
+    }
+
+    static void recordClosure(JdbcClient jdbc, UUID session, String manager, UUID credential) {
+        jdbc.sql("UPDATE dining_session SET status='CLOSED',closed_at=now() WHERE id=:id")
+                .param("id", session).update();
+        jdbc.sql("""
+                INSERT INTO dining_session_closure(session_id,manager_username,terminal_credential_id,bill_version,closed_at)
+                SELECT id,:manager,:credential,bill_version,closed_at FROM dining_session WHERE id=:id
+                """).param("id", session).param("manager", manager).param("credential", credential).update();
     }
 
     static void requireMutable(JdbcClient jdbc, UUID session) {
@@ -227,7 +267,7 @@ class Payments {
 
     private JsonNode orders(UUID session) {
         return parse(jdbc.sql("""
-                SELECT coalesce(jsonb_agg(jsonb_build_object('orderId',id,'amountMinor',payable_minor) ORDER BY sequence),'[]'::jsonb)::text
+                SELECT coalesce(jsonb_agg(jsonb_build_object('orderId',id,'orderNumber','#'||sequence,'amountMinor',payable_minor) ORDER BY sequence),'[]'::jsonb)::text
                 FROM accepted_order WHERE session_id=:session AND payable_minor > 0
                 """).param("session", session).query(String.class).single());
     }

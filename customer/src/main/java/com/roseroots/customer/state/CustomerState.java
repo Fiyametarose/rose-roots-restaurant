@@ -64,7 +64,7 @@ public final class CustomerState {
     public TerminalSession terminalSession() { return terminalSession; }
 
     public boolean wouldDiscardCart(TerminalSession next) {
-        return cart.count() > 0 && (!next.allowsCart() || terminalSession == null
+        return cart.count() > 0 && ((!next.allowsCart() && next.status() != TerminalSession.Status.EXPIRED) || terminalSession == null
                 || next.mode() != terminalSession.mode()
                 || !Objects.equals(next.cartContextId(), terminalSession.cartContextId()));
     }
@@ -79,6 +79,18 @@ public final class CustomerState {
         terminalSession = Objects.requireNonNull(next);
         serviceMode = next.mode();
         return true;
+    }
+
+    public void finishVisit() {
+        cart.clear();
+        declarations.clear();
+        assistance.clearVisits();
+        reviews.clearVisits();
+        terminalSession = null;
+        serviceMode = ServiceMode.DINE_IN;
+        menu.resetFilters();
+        menu.selectItem(null);
+        menu.rememberScroll(0);
     }
 
     public CartDraft cart() { return cart; }

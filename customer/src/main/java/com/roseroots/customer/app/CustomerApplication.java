@@ -16,6 +16,7 @@ import com.roseroots.customer.services.mock.LocalTakeawaySessionService;
 import com.roseroots.customer.services.LocalDeviceConfiguration;
 import com.roseroots.customer.services.LocalDraftSessionService;
 import com.roseroots.customer.models.TerminalDevice;
+import com.roseroots.customer.models.TerminalSession;
 import com.roseroots.customer.services.TakeawaySessionService;
 import com.roseroots.customer.models.ServiceMode;
 import com.roseroots.customer.components.CustomerShell;
@@ -98,6 +99,8 @@ public final class CustomerApplication extends Application {
         var content = new StackPane();
         var navigator = new Navigator(content);
         var payments = backend == null ? null : new com.roseroots.customer.services.api.RestPaymentClient(backend);
+        var orders = backend == null ? OrderService.unavailable() : backend;
+        var confirmation = new OrderConfirmation(state, orders, Clock.systemUTC(), Platform::runLater);
         navigator.register(Route.WELCOME, () -> {
             var welcome = new WelcomeScreen(settings, state, mode -> {
                 var messages = new Messages(state.locale());
@@ -121,9 +124,7 @@ public final class CustomerApplication extends Application {
             goMenu.run();
         };
         WaitEstimateService estimates = backend == null ? WaitEstimateService.unavailable() : backend;
-        var orders = backend == null ? OrderService.unavailable() : backend;
         var tracking = backend == null ? OrderTrackingService.unavailable() : new RestOrderTracking(backend, orderExecutor);
-        var confirmation = new OrderConfirmation(state, orders, Clock.systemUTC(), Platform::runLater);
         Runnable goOrders = () -> navigator.show(Route.ORDERS);
         var paymentJournal = backend == null ? null : com.roseroots.customer.state.PaymentCheckout.persistent(
                 address.base().toString());
@@ -132,7 +133,13 @@ public final class CustomerApplication extends Application {
             goOrders.run();
         }, goHome, goMenu, goCart, chooseCategory, false).withPayments(payments, paymentJournal)
                 .withItemChanges(backend == null ? null : new com.roseroots.customer.services.api.RestAcceptedItemChanges(backend), menuService)
-                .withFeedback(backend == null ? null : new com.roseroots.customer.services.api.RestOrderFeedback(backend)));
+                .withFeedback(backend == null ? null : new com.roseroots.customer.services.api.RestOrderFeedback(backend))
+                .withVisitFinish(payments, () -> state.cart().count() > 0 || confirmation.unresolved() || confirmation.busy(), () -> {
+                    state.finishVisit();
+                    confirmation.clearVisit();
+                    editing.set(null);
+                    goHome.run();
+                }));
         Runnable goAccepted = () -> navigator.show(Route.ORDER_ACCEPTED);
         navigator.register(Route.ORDER_ACCEPTED, () -> new OrderAcceptedScreen(settings, state, confirmation.accepted(),
                 locale -> { state.setLocale(locale); goAccepted.run(); }, goHome, goMenu, goCart, goOrders, chooseCategory));
@@ -250,8 +257,13 @@ public final class CustomerApplication extends Application {
             content.setDisable(false);
             if (error != null || session == null || (state.wouldDiscardCart(session) && !session.allowsCart())) {
                 var welcome = content.getChildren().getFirst();
-                var message = new javafx.scene.control.Label(messages.text(mode == ServiceMode.TAKEAWAY
-                        ? "session.takeawayRetry" : "session.connectionFailed"));
+                Throwable reason = error;
+                while (reason instanceof java.util.concurrent.CompletionException && reason.getCause() != null) reason = reason.getCause();
+                var code = reason instanceof OrderService.Problem problem ? problem.code() : "";
+                var message = new javafx.scene.control.Label(messages.text(switch (code) {
+                    case "SESSION_MODE_CONFLICT", "SESSION_EXPIRED" -> "session.finishBeforeSwitching";
+                    default -> mode == ServiceMode.TAKEAWAY ? "session.takeawayRetry" : "session.connectionFailed";
+                }));
                 message.setWrapText(true);
                 var overlay = new StackPane();
                 overlay.getStyleClass().add("filter-overlay");
@@ -285,7 +297,7 @@ public final class CustomerApplication extends Application {
             }
             if (state.activateSession(session, discardConfirmed)
                     || (confirmDiscard(stage, messages) && state.activateSession(session, true))) {
-                navigator.show(Route.MENU);
+                navigator.show(session.status() == TerminalSession.Status.EXPIRED ? Route.ORDERS : Route.MENU);
             }
         }));
     }

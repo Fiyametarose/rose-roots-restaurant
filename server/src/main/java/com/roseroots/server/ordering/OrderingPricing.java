@@ -170,18 +170,23 @@ class OrderingPricing {
     }
 
     private static JsonNode declaration(JsonNode node) {
-        fields(node, "kind", "allergens", "other");
-        String kind = choice(node, "kind", "UNREVIEWED", "NONE", "DISCLOSED");
-        var seen = new HashSet<String>();
-        JsonNode allergens = list(node, "allergens", 0, 9);
-        String other = text(node, "other", 240);
-        for (JsonNode tag : allergens) {
-            if (!ALLERGENS.contains(tag.asText()) || !seen.add(tag.asText())) {
-                throw OrderingProblem.bad("Invalid allergen declaration.");
+        try {
+            fields(node, "kind", "allergens", "other");
+            String kind = choice(node, "kind", "UNREVIEWED", "NONE", "DISCLOSED");
+            var seen = new HashSet<String>();
+            JsonNode allergens = list(node, "allergens", 0, 9);
+            String other = text(node, "other", 240);
+            for (JsonNode tag : allergens) {
+                if (!ALLERGENS.contains(tag.asText()) || !seen.add(tag.asText())) {
+                    throw new OrderingProblem(400, "INVALID_ALLERGY_DECLARATION", "Invalid allergen declaration.");
+                }
             }
-        }
-        if (kind.equals("DISCLOSED") ? seen.isEmpty() && other.isBlank() : !seen.isEmpty() || !other.isEmpty()) {
-            throw OrderingProblem.bad("The allergy declaration is inconsistent.");
+            if (kind.equals("DISCLOSED") ? seen.isEmpty() && other.isBlank() : !seen.isEmpty() || !other.isEmpty()) {
+                throw new OrderingProblem(400, "INVALID_ALLERGY_DECLARATION", "The allergy declaration is inconsistent.");
+            }
+        } catch (OrderingProblem problem) {
+            if (!"BAD_REQUEST".equals(problem.code)) throw problem;
+            throw new OrderingProblem(400, "INVALID_ALLERGY_DECLARATION", problem.getMessage());
         }
         return node;
     }

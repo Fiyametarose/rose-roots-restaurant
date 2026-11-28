@@ -252,6 +252,45 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         return this;
     }
 
+    public OrdersScreen withVisitFinish(com.roseroots.customer.services.api.RestPaymentClient service,
+                                       java.util.function.BooleanSupplier localWork, Runnable finished) {
+        if (service == null || session == null || session.sessionId() == null || session.device().demo()) return this;
+        var notice = FoodCard.label("", "catalog-muted");
+        notice.setWrapText(true);
+        var finish = CustomerShell.action(messages.text("orders.finishVisit"), false, () -> {});
+        finish.setId("finish-visit");
+        finish.visibleProperty().bind(backToOrders.visibleProperty());
+        finish.managedProperty().bind(finish.visibleProperty());
+        notice.visibleProperty().bind(finish.visibleProperty().and(notice.textProperty().isNotEmpty()));
+        notice.managedProperty().bind(notice.visibleProperty());
+        finish.setOnAction(event -> {
+            if (localWork.getAsBoolean()) {
+                notice.setText(messages.text("orders.finishLocalWork"));
+                return;
+            }
+            finish.setDisable(true);
+            service.finishVisit(Ordering.canonicalId(session.sessionId())).whenComplete((done, failure) ->
+                javafx.application.Platform.runLater(() -> {
+                    if (customer.terminalSession() != session) return;
+                    if (failure == null && Boolean.TRUE.equals(done)) {
+                        finished.run();
+                        return;
+                    }
+                    finish.setDisable(false);
+                    Throwable reason = failure;
+                    while (reason instanceof java.util.concurrent.CompletionException && reason.getCause() != null) reason = reason.getCause();
+                    String code = reason instanceof com.roseroots.customer.services.OrderService.Problem problem ? problem.code() : "";
+                    notice.setText(messages.text(switch (code) {
+                        case "HANDOFF_REQUIRED" -> "orders.finishHandoff";
+                        case "VISIT_NOT_COMPLETE", "PAYMENT_PENDING", "OUTSTANDING_BALANCE", "CHEF_DECISION_PENDING" -> "orders.finishBlocked";
+                        default -> "orders.finishRetry";
+                    }));
+                }));
+        });
+        billPanel.getChildren().addAll(finish, notice);
+        return this;
+    }
+
     private void showBill(boolean value) {
         showingBill = value;
         heading.setText(messages.text(value ? "orders.billTitle" : "orders.title"));
@@ -488,7 +527,7 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
     }
 
     private String number(Ordering.Accepted order) {
-        return messages.text("orders.number") + " #" + order.id().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+        return messages.text("orders.number") + " " + order.displayReference();
     }
 
     private String money(long minor) {

@@ -1,6 +1,5 @@
 package com.roseroots.customer.components;
 
-import com.roseroots.customer.models.Ordering;
 import com.roseroots.customer.models.Payment;
 import com.roseroots.customer.services.OrderService.Problem;
 import com.roseroots.customer.services.api.RestPaymentClient;
@@ -34,21 +33,6 @@ public final class ReceiptRecoveryDialog extends Dialog<Void> {
         if ("am".equals(messages.language())) pane.getStyleClass().add("ethiopic");
         messages.applyDirection(pane);
         pane.getButtonTypes().add(new ButtonType(messages.text("pay.close"), ButtonBar.ButtonData.CANCEL_CLOSE));
-        var visit = new TextField();
-        visit.setNodeOrientation(NodeOrientation.LEFT_TO_RIGHT);
-        var visitLabel = new Label(messages.text("recovery.visit"));
-        visitLabel.setLabelFor(visit);
-        var lookup = new Button(messages.text("recovery.lookup"));
-        lookup.setOnAction(event -> {
-            UUID session;
-            try {
-                session = Ordering.canonicalId(visit.getText().strip());
-            } catch (RuntimeException invalid) {
-                status.setText(messages.text("recovery.unavailable"));
-                return;
-            }
-            run(() -> PaymentCheckout.discoverReceipt(client, session), () -> {});
-        });
         var code = new PasswordField();
         code.setNodeOrientation(NodeOrientation.LEFT_TO_RIGHT);
         var codeLabel = new Label(messages.text("recovery.code"));
@@ -69,14 +53,14 @@ public final class ReceiptRecoveryDialog extends Dialog<Void> {
             });
         });
         status.setWrapText(true);
-        var content = new VBox(8, visitLabel, visit, lookup, new Separator(), codeLabel, code, redeem, status, result);
+        var content = new VBox(8, codeLabel, code, redeem, status, result);
         content.setPadding(new Insets(12));
         var scroll = new ScrollPane(content);
         scroll.setFitToWidth(true);
         scroll.setPrefViewportWidth(470);
         scroll.setPrefViewportHeight(460);
         pane.setContent(scroll);
-        this.inputs = new Control[]{visit, lookup, code, redeem};
+        this.inputs = new Control[]{code, redeem};
     }
 
     private final Control[] inputs;
