@@ -37,6 +37,7 @@ class SpringBootKitchenServiceTest {
                         original.status(), original.server());
                 assertFalse(service.canPrepare(hot));
                 var chef = service.signIn("fixture-chef", "fixture-password").get(5, TimeUnit.SECONDS);
+                await(() -> service.status() == KitchenSync.Status.CONNECTED);
                 service.displayDuty(chef, false, java.util.Set.of("HOT"));
                 assertFalse(service.canPrepare(hot));
                 service.displayDuty(chef, true, java.util.Set.of("COLD"));

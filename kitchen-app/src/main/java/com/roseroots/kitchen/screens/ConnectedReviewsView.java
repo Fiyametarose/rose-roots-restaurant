@@ -57,8 +57,18 @@ public final class ConnectedReviewsView extends VBox {
         getChildren().addAll(new FlowPane(8, 8, source, topic, rating, refresh, previous, next), status, summary, scroll);
     }
 
+    public void clearWorkspace() {
+        snapshot = List.of();
+        cards.getChildren().clear();
+        status.setText("");
+        summary.setText("");
+        refresh.setDisable(false);
+        source.setDisable(false);
+    }
+
     public void refresh() {
         if (stopped || refresh.isDisabled()) return;
+        var scope = rest.signedInStaff();
         refresh.setDisable(true);
         source.setDisable(true);
         previous.setDisable(true);
@@ -75,7 +85,7 @@ public final class ConnectedReviewsView extends VBox {
         status.setText("Loading customer reviews…");
         if (food) {
             rest.foodFeedback(offset).whenComplete((page, failure) -> Platform.runLater(() -> {
-                if (stopped) return;
+                if (stopped || scope != rest.signedInStaff()) return;
                 refresh.setDisable(false);
                 source.setDisable(false);
                 previous.setDisable(offset == 0);
@@ -104,7 +114,7 @@ public final class ConnectedReviewsView extends VBox {
             return;
         }
         rest.reviews().whenComplete((reviews, failure) -> Platform.runLater(() -> {
-            if (stopped) return;
+            if (stopped || scope != rest.signedInStaff()) return;
             refresh.setDisable(false);
             source.setDisable(false);
             snapshot = failure == null ? reviews : List.of();

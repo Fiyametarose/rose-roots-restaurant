@@ -267,12 +267,12 @@ class OrderingService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ObjectNode kitchen(Actor actor, String cursor, int limit) {
-        return page(actor.restaurantId(), null, cursor, limit, false);
+        return page(actor.restaurantId(), null, cursor, limit, false, actor);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ObjectNode kitchenHistory(Actor actor, String cursor, int limit) {
-        return page(actor.restaurantId(), null, cursor, limit, true);
+        return page(actor.restaurantId(), null, cursor, limit, true, actor);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -767,7 +767,7 @@ class OrderingService {
 
     private record OrderView(ObjectNode order, String destination, Instant delayAt, long sequence, String completedAt,
                              boolean rush, Boolean delayedOverride, JsonNode stationCodes, JsonNode itemChefs,
-                             JsonNode handoff) {
+                             JsonNode handoff, Instant readyAt) {
         ObjectNode ticket(Instant now) {
             String status = order.path("status").asText();
             boolean active = status.equals("RECEIVED") || status.equals("PREPARING");
@@ -776,6 +776,7 @@ class OrderingService {
             if (!stationCodes.isEmpty()) ticket.set("stationCodes", stationCodes);
             if (!itemChefs.isEmpty()) ticket.set("itemChefs", itemChefs);
             if (handoff != null) ticket.set("handoff", handoff);
+            if (readyAt != null) ticket.put("readyAt", readyAt.toString());
             return ticket.set("order", order);
         }
     }
@@ -798,32 +799,66 @@ class OrderingService {
     }
 
     private ObjectNode page(UUID restaurant, UUID sessionId, String rawCursor, int limit, boolean history) {
+        return page(restaurant, sessionId, rawCursor, limit, history, null);
+    }
+
+    private ObjectNode page(UUID restaurant, UUID sessionId, String rawCursor, int limit, boolean history, Actor actor) {
         boolean kitchen = sessionId == null;
         UUID scope = kitchen ? restaurant : sessionId;
-        String cursorScope = (history ? "h:" : kitchen ? "k:" : "s:") + scope;
+        boolean waiter = actor != null && "WAITER".equals(actor.staffRole());
+        boolean limited = waiter || actor != null && "KITCHEN_WORKSTATION".equals(actor.scope());
+        String cursorScope = (history ? "h:" : kitchen ? "k:" : "s:") + scope
+                + (waiter ? "/" + actor.staffId() : limited ? "/shared" : "");
+        Map<String, Object> parameters = new java.util.HashMap<>();
+        parameters.put("scope", scope);
+        if (waiter) parameters.put("staff", actor.staffId());
         String clause = !kitchen ? "o.session_id = :scope" : "s.restaurant_id = :scope AND "
                 + (history ? "o.status IN ('READY', 'SERVED', 'COLLECTED', 'CANCELLED')"
-                           : "o.status IN ('RECEIVED', 'PREPARING', 'READY')");
+                           : "o.status IN ('RECEIVED', 'PREPARING', 'READY')")
+                + (waiter ? " AND EXISTS (SELECT 1 FROM staff_account a WHERE a.id=:staff AND "
+                        + StaffDuty.VISIT_COVERAGE + ")" : "");
         Cursor cursor = rawCursor == null
                 ? new Cursor(0, jdbc.sql("""
                         SELECT COALESCE(max(o.sequence), 0) FROM accepted_order o
                         JOIN dining_session s ON s.id = o.session_id WHERE
-                        """ + clause).param("scope", scope).query(Long.class).single())
+                        """ + clause).params(parameters).query(Long.class).single())
                 : decodeCursor(rawCursor, cursorScope);
+        parameters.put("after", cursor.after());
+        parameters.put("through", cursor.through());
+        parameters.put("limit", limit + 1);
         var rows = readOrders("WHERE " + clause + " " + """
                 AND o.sequence > :after AND o.sequence <= :through ORDER BY o.sequence LIMIT :limit
-                """, Map.of("scope", scope, "after", cursor.after(), "through", cursor.through(), "limit", limit + 1));
+                """, parameters);
         Instant now = now();
         ArrayNode list = array();
         rows.stream().limit(limit).forEach(row -> {
             ObjectNode entry = kitchen ? row.ticket(now) : row.order();
+            if (limited) redactOperationsTicket(entry);
             if (history) entry.put("completedAt", row.completedAt());
             list.add(entry);
         });
         ObjectNode result = object();
         result.set(kitchen ? "tickets" : "orders", list);
+        if (kitchen) result.put("asOf", now.toString());
         return result.put("nextCursor", rows.size() > limit
                 ? encodeCursor(cursorScope, rows.get(limit - 1).sequence(), cursor.through()) : null);
+    }
+
+    private static void redactOperationsTicket(ObjectNode ticket) {
+        var order = (ObjectNode) ticket.path("order");
+        order.retain("id", "sessionId", "version", "status", "mode", "acceptedAt", "orderNumber", "lines");
+        order.putObject("visitAllergy").put("other", "").putArray("allergens");
+        ticket.remove("itemChefs");
+        order.path("lines").forEach(value -> {
+            var line = (ObjectNode) value;
+            line.retain("id", "version", "preparationStatus", "pricing");
+            ((ObjectNode) line.path("pricing")).retain("name", "quantity").putArray("options");
+            line.put("preparationInstructions", "").put("allergyReviewStatus", "NOT_REQUIRED");
+            line.putObject("allergy").put("other", "").putArray("allergens");
+            var risk = line.putObject("allergyRisk").put("unresolved", false);
+            risk.putArray("ingredientMatches");
+            risk.putArray("crossContactMatches");
+        });
     }
 
     static String encodeCursor(String scope, long after, long through) {
@@ -854,6 +889,8 @@ class OrderingService {
         return jdbc.sql("""
                 SELECT o.id, o.session_id, o.accepted_at, o.status, o.version, o.visit_allergy,
                     o.payable_minor, o.delay_at, o.sequence, s.mode, s.table_number, s.pickup_reference, h.completed_at,
+                    CASE WHEN o.status='READY' THEN (SELECT event.occurred_at FROM ordering_outbox event
+                        WHERE event.order_id=o.id AND event.order_version=o.version) END AS ready_at,
                     o.rush, o.delayed_override, h.actor_staff_id, h.actor_role, h.previous_status AS handoff_previous_status,
                     h.status AS handoff_status, h.previous_version AS handoff_previous_version, h.version AS handoff_version,
                     waiter.username AS handoff_actor,
@@ -920,10 +957,11 @@ class OrderingService {
                     .put("completedAt", completed.toInstant().toString());
             String stationCodes = row.getString("station_codes");
             String itemChefs = row.getString("item_chefs");
+            var readyAt = row.getObject("ready_at", OffsetDateTime.class);
             return new OrderView(order, destination, row.getObject("delay_at", OffsetDateTime.class) == null ? null : instant(row, "delay_at"), row.getLong("sequence"),
                     completed == null ? null : completed.toInstant().toString(), row.getBoolean("rush"),
                     row.getObject("delayed_override", Boolean.class), stationCodes == null ? object() : parse(stationCodes),
-                    itemChefs == null ? object() : parse(itemChefs), handoff);
+                    itemChefs == null ? object() : parse(itemChefs), handoff, readyAt == null ? null : readyAt.toInstant());
         }).list();
     }
 

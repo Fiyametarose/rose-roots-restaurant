@@ -39,6 +39,24 @@ class StaffDuty {
                 actor.staffId().toString(), hours == 0 ? "END" : "START"));
     }
 
+    @GetMapping("/kitchen/chef-coverage")
+    ResponseEntity<String> chefCoverage(@AuthenticationPrincipal Actor actor) {
+        var rows = array();
+        jdbc.sql("""
+                SELECT a.username, coalesce(a.available_until > now(),false), s.name
+                FROM staff_account a JOIN ordering_credential c ON c.id=a.credential_id
+                LEFT JOIN kitchen_station_chef x ON x.chef_id=a.id
+                LEFT JOIN kitchen_station s ON s.id=x.station_id AND s.active
+                WHERE a.staff_role='CHEF' AND a.enabled AND a.archived_at IS NULL
+                  AND NOT a.password_reset_required AND c.restaurant_id=:restaurant
+                  AND c.revoked_at IS NULL AND c.expires_at>now()
+                ORDER BY a.username,s.name
+                """).param("restaurant", actor.restaurantId())
+                .query((r,i) -> object().put("chef",r.getString(1)).put("onDuty",r.getBoolean(2))
+                        .put("station",r.getString(3))).list().forEach(rows::add);
+        return response(200, object().set("coverage", rows));
+    }
+
     @GetMapping("/admin/service-duty")
     ResponseEntity<String> overview() {
         var rows = array();

@@ -2190,6 +2190,7 @@
       ],
       "get": {
         "operationId": "listKitchenOrders",
+        "description": "Workstation and Waiter credentials receive operational projections with payment, private preparation notes, and allergy details stripped. Waiter tickets are limited to authorized table or takeaway coverage. asOf and readyAt support READY notifications.",
         "summary": "Load outstanding tickets, including allergy holds, for sync and reconnect",
         "security": [
           {
@@ -2565,7 +2566,7 @@
                     "priority": { "type": "string", "enum": ["NORMAL", "RUSH"] },
                     "delayed": { "type": "boolean" },
                     "stationCodes": { "$ref": "#/components/schemas/KitchenStationCodes" },
-                    "order": { "$ref": "#/components/schemas/Order" },
+                    "order": { "oneOf": [{"$ref": "#/components/schemas/Order"}, {"$ref": "#/components/schemas/OperationsOrder"}] },
                     "completedAt": { "type": ["string", "null"], "format": "date-time" }
                   }
                 } },
@@ -4864,6 +4865,250 @@
         }
       },
       "KitchenStationCodes": { "type": "object", "additionalProperties": { "type": "string", "enum": ["HOT", "COLD", "BEVERAGES"] } },
+      "RedactedAllergy": {
+        "type": "object",
+        "required": [
+          "other",
+          "allergens"
+        ],
+        "properties": {
+          "other": {
+            "const": ""
+          },
+          "allergens": {
+            "type": "array",
+            "maxItems": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "OperationsLine": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "preparationStatus",
+          "pricing",
+          "preparationInstructions",
+          "allergyReviewStatus",
+          "allergy",
+          "allergyRisk"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "preparationStatus": {
+            "$ref": "#/components/schemas/OrderStatus"
+          },
+          "pricing": {
+            "type": "object",
+            "required": [
+              "name",
+              "quantity",
+              "options"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "options": {
+                "type": "array",
+                "maxItems": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          "preparationInstructions": {
+            "const": ""
+          },
+          "allergyReviewStatus": {
+            "const": "NOT_REQUIRED"
+          },
+          "allergy": {
+            "$ref": "#/components/schemas/RedactedAllergy"
+          },
+          "allergyRisk": {
+            "type": "object",
+            "required": [
+              "unresolved",
+              "ingredientMatches",
+              "crossContactMatches"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "unresolved": {
+                "const": false
+              },
+              "ingredientMatches": {
+                "type": "array",
+                "maxItems": 0
+              },
+              "crossContactMatches": {
+                "type": "array",
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      },
+      "OperationsOrder": {
+        "type": "object",
+        "required": [
+          "id",
+          "sessionId",
+          "version",
+          "status",
+          "mode",
+          "acceptedAt",
+          "visitAllergy",
+          "lines"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "sessionId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "status": {
+            "$ref": "#/components/schemas/OrderStatus"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ServiceMode"
+          },
+          "acceptedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "orderNumber": {
+            "type": "string",
+            "pattern": "^#[0-9]+$",
+            "description": "Permanent server-issued display reference for this accepted order."
+          },
+          "visitAllergy": {
+            "$ref": "#/components/schemas/RedactedAllergy"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperationsLine"
+            }
+          }
+        }
+      },
+      "OperationsTicket": {
+        "type": "object",
+        "required": [
+          "order",
+          "serviceDestination",
+          "priority",
+          "delayed"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "readyAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Committed order event time when the current order version is READY."
+          },
+          "handoff": {
+            "type": "object",
+            "description": "Persisted service audit. Actor fields are null for legacy records.",
+            "required": [
+              "actorStaffId",
+              "actorRole",
+              "actor",
+              "previousStatus",
+              "status",
+              "previousVersion",
+              "version",
+              "completedAt"
+            ],
+            "properties": {
+              "actorStaffId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "actorRole": {
+                "enum": [
+                  "WAITER",
+                  null
+                ]
+              },
+              "actor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "previousStatus": {
+                "enum": [
+                  "READY",
+                  null
+                ]
+              },
+              "status": {
+                "enum": [
+                  "SERVED",
+                  "COLLECTED"
+                ]
+              },
+              "previousVersion": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 2
+              },
+              "completedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "stationCodes": {
+            "$ref": "#/components/schemas/KitchenStationCodes"
+          },
+          "order": {
+            "$ref": "#/components/schemas/OperationsOrder"
+          },
+          "serviceDestination": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "NORMAL",
+              "RUSH"
+            ]
+          },
+          "delayed": {
+            "type": "boolean"
+          }
+        }
+      },
       "KitchenTicket": {
         "type": "object",
         "additionalProperties": false,
@@ -4874,6 +5119,7 @@
           "delayed"
         ],
         "properties": {
+          "readyAt": {"type": "string", "format": "date-time", "description": "Committed order event time when the current order version is READY."},
           "itemChefs": {"type": "object", "additionalProperties": {"type": "object", "required": ["id", "username"], "properties": {"id": {"type": "string", "format": "uuid"}, "username": {"type": "string"}, "onDuty": {"type": "boolean"}}}},
           "handoff": {
             "type": "object",
@@ -4919,10 +5165,11 @@
           "nextCursor"
         ],
         "properties": {
+          "asOf": {"type": "string", "format": "date-time"},
           "tickets": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/KitchenTicket"
+              "oneOf": [{"$ref": "#/components/schemas/KitchenTicket"}, {"$ref": "#/components/schemas/OperationsTicket"}]
             },
             "minItems": 0,
             "maxItems": 200

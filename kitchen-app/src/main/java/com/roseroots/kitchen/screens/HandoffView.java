@@ -47,7 +47,9 @@ public final class HandoffView extends VBox {
         var groups = KitchenBoard.handoff(service.activeTickets());
         List<Ticket> tables = groups.get(Type.DINE_IN);
         List<Ticket> pickups = groups.get(Type.TAKEAWAY);
-        total.setText((tables.size() + pickups.size()) + " ready");
+        long waiting = service.activeTickets().stream()
+                .filter(ticket -> ticket.status() == Status.RECEIVED || ticket.status() == Status.PREPARING).count();
+        total.setText((tables.size() + pickups.size()) + " ready | " + waiting + " in preparation queue");
         populate(dineIn, tables, "No table orders ready");
         populate(takeaway, pickups, "No takeaway orders ready");
     }

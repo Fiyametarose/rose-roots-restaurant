@@ -114,12 +114,22 @@ public final class HistoryView extends VBox {
         }
     }
 
+    public void clearWorkspace() {
+        connectedTickets = List.of();
+        search.clear();
+        historyStatus.setText("");
+        reload.setDisable(false);
+        refresh();
+    }
+
     public void loadHistory() {
         if (!(service instanceof SpringBootKitchenService rest) || reload.isDisabled()) return;
         reload.setDisable(true);
         historyStatus.setText("Reading order history from the server…");
         refresh();
+        var scope = rest.signedInStaff();
         rest.loadHistory().whenComplete((tickets, error) -> Platform.runLater(() -> {
+            if (scope != rest.signedInStaff()) return;
             reload.setDisable(false);
             if (error == null) {
                 connectedTickets = tickets;

@@ -95,6 +95,12 @@ public final class ConnectedAssistanceView extends VBox {
         read();
     }
 
+    public void clearWorkspace() {
+        queued = null;
+        snapshot = List.of();
+        render();
+    }
+
     public void stop() {
         stopped = true;
         next.stop();

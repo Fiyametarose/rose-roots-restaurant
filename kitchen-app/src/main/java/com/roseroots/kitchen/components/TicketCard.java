@@ -41,7 +41,7 @@ public final class TicketCard extends VBox {
         details.getStyleClass().addAll("item-action", "view-details");
         details.setAccessibleText("View details for " + ticket.displayReference());
         details.setOnAction(event -> openDetails.run());
-        heading.getChildren().add(details);
+        if (openDetails != null) heading.getChildren().add(details);
         heading.setAlignment(Pos.CENTER_LEFT);
         String type = ticket.type() == Type.DINE_IN ? "Dine-in" : "Takeaway · Pack for pickup";
         FlowPane badges = new FlowPane(5, 3, priorityBadges(ticket, delayed), elapsed);

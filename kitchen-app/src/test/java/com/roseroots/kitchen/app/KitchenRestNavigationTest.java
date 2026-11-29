@@ -139,6 +139,9 @@ class KitchenRestNavigationTest {
                 });
                 release.countDown();
                 assertTrue(finished.await(5, TimeUnit.SECONDS));
+                long uiDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (!fx(() -> hasLabel(shell, "Order: Preparing")) && System.nanoTime() < uiDeadline)
+                    Thread.sleep(20);
                 fx(() -> {
                     assertTrue(hasLabel(shell, "Order: Preparing"));
                     assertTrue(hasLabel(shell, "Table 07"));

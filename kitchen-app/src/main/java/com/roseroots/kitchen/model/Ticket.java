@@ -22,7 +22,11 @@ public record Ticket(long id, Type type, String destination, OffsetDateTime orde
     }
 
     public record ServerOrder(UUID id, UUID sessionId, long version, Status status, boolean rush, boolean delayed,
-                              String visitAllergy, HandoffAudit handoff, String orderNumber) {
+                              String visitAllergy, HandoffAudit handoff, String orderNumber, java.time.Instant readyAt) {
+        public ServerOrder(UUID id, UUID sessionId, long version, Status status, boolean rush, boolean delayed,
+                           String visitAllergy, HandoffAudit handoff, String orderNumber) {
+            this(id, sessionId, version, status, rush, delayed, visitAllergy, handoff, orderNumber, null);
+        }
         public ServerOrder(UUID id, UUID sessionId, long version, Status status, boolean rush, boolean delayed,
                            String visitAllergy, HandoffAudit handoff) {
             this(id, sessionId, version, status, rush, delayed, visitAllergy, handoff, null);

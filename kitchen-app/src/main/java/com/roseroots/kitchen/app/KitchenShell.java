@@ -48,10 +48,15 @@ final class KitchenShell extends BorderPane {
     private final PriorityQueueView priority;
     private final StationsView stations;
     private final AssistanceView assistance;
+    private ToggleButton stationsDestination;
+    private ToggleButton handoffDestination;
+    private ToggleButton historyDestination;
+    private Runnable managerSignIn;
+    private ReadyAlerts readyAlerts;
+    private final Label readyNotice = label("", "ready-note");
     private ConnectedAssistanceView connectedAssistance;
     private ConnectedReviewsView connectedReviews;
     private ToggleButton assistanceButton;
-    private final List<ToggleButton> individualDestinations = new java.util.ArrayList<>();
     private ToggleButton liveDestination;
     private ToggleButton priorityDestination;
     private ToggleButton reviewsButtonForStaff;
@@ -100,6 +105,9 @@ final class KitchenShell extends BorderPane {
             tools.setAlignment(Pos.CENTER_LEFT);
             heading.getChildren().add(1, tools);
         }
+        readyNotice.visibleProperty().bind(readyNotice.textProperty().isNotEmpty());
+        readyNotice.managedProperty().bind(readyNotice.visibleProperty());
+        heading.getChildren().add(readyNotice);
         workspace.getChildren().addAll(heading, live);
         VBox.setVgrow(live, Priority.ALWAYS);
         setCenter(workspace);
@@ -158,6 +166,13 @@ final class KitchenShell extends BorderPane {
         ToggleButton liveButton = destination("Live Orders", group, () -> showLive(workspace));
         liveButton.setSelected(true);
         liveDestination = liveButton;
+        managerSignIn = () -> {
+            if (readyAlerts != null) {
+                readyAlerts.switchWorkspace();
+                readyNotice.setText("");
+            }
+            openAdmin.run();
+        };
         ToggleButton priorityButton = destination("Priority Queue", group, () -> {
             priority.tick();
             show(workspace, priority, "Priority Management");
@@ -196,8 +211,10 @@ final class KitchenShell extends BorderPane {
             history.loadHistory();
             show(workspace, history, "History & Sync");
         });
+        stationsDestination = stationsButton;
+        handoffDestination = handoffButton;
+        historyDestination = historyButton;
         reviewsButtonForStaff = reviewsButton;
-        individualDestinations.addAll(List.of(priorityButton, reviewsButton, historyButton));
         Region spring = new Region();
         VBox.setVgrow(spring, Priority.ALWAYS);
         connection.setWrapText(true);
@@ -211,7 +228,8 @@ final class KitchenShell extends BorderPane {
         admin.setOnAction(event -> openAdmin.run());
         VBox menu = new VBox(6, brand, liveButton, priorityButton, stationsButton,
                 assistanceButton, reviewsButton, handoffButton, historyButton,
-                spring, connection, staffHint, fullScreen, admin);
+                spring, connection, staffHint, fullScreen);
+        if (local) menu.getChildren().add(admin);
         staffHint.setVisible(false);
         staffHint.managedProperty().bind(staffHint.visibleProperty());
         menu.getStyleClass().add("sidebar");
@@ -235,11 +253,32 @@ final class KitchenShell extends BorderPane {
     private void showStations(VBox workspace) {
         stations.refresh();
         show(workspace, stations, "Kitchen Station Queues");
+        if (sync instanceof SpringBootKitchenService remote) {
+            var actor = remote.signedInStaff();
+            if (actor != null && "SUPERVISOR".equals(actor.role())) {
+                stations.showChefCoverage("Checking Chef availability...");
+                remote.chefCoverage().whenComplete((response, failure) -> javafx.application.Platform.runLater(() -> {
+                    if (actor != remote.signedInStaff()) return;
+                    if (failure != null) {
+                        stations.showChefCoverage("Chef availability could not be loaded.");
+                        return;
+                    }
+                    var lines = new java.util.ArrayList<String>();
+                    response.getAsJsonArray("coverage").forEach(value -> {
+                        var row = value.getAsJsonObject();
+                        lines.add(row.get("chef").getAsString() + " | "
+                                + (row.get("onDuty").getAsBoolean() ? "On Duty" : "Off Duty") + " | "
+                                + (row.get("station").isJsonNull() ? "Unassigned" : row.get("station").getAsString()));
+                    });
+                    stations.showChefCoverage(lines.isEmpty() ? "No active Chefs" : String.join("  /  ", lines));
+                }));
+            }
+        }
     }
 
     private void showLive(VBox workspace) {
         live.redraw();
-        show(workspace, live, "Kitchen Display Board");
+        show(workspace, live, readyAlerts == null ? "Kitchen Display Board" : liveDestination.getText());
     }
 
     private void show(VBox workspace, Node screen, String heading) {
@@ -263,6 +302,7 @@ final class KitchenShell extends BorderPane {
     }
 
     void stop() {
+        if (readyAlerts != null) readyAlerts.close();
         unsubscribeSync.run();
         if (connectedAssistance != null) connectedAssistance.stop();
         if (connectedReviews != null) connectedReviews.stop();
@@ -276,7 +316,12 @@ final class KitchenShell extends BorderPane {
         var lock = new Button("Lock / switch staff");
         var duty = new StaffDutyControls(service);
         var signedIn = label("", "staff-identity");
-        staffControls.getChildren().setAll(signIn, signedIn, duty, lock);
+        readyAlerts = new ReadyAlerts(service.notificationProfile());
+        var notifications = new Button("Notifications");
+        notifications.setOnAction(event -> readyAlerts.settings(getScene().getWindow()));
+        staffControls.getChildren().setAll(signIn, signedIn, duty, lock, notifications);
+        var previous = new SpringBootKitchenService.StaffSession[1];
+        boolean[] initialized = {false};
         Runnable showStaff = () -> {
             var staff = service.signedInStaff();
             staffHint.setVisible(staff == null && service.workstation());
@@ -288,13 +333,40 @@ final class KitchenShell extends BorderPane {
             signedIn.setVisible(staff != null);
             signedIn.setManaged(staff != null);
             if (staff != null) signedIn.setText(staff.username() + " | " + staff.role());
-            for (var destination : individualDestinations) {
-                boolean restricted = staff == null ? service.workstation()
-                        : destination == priorityDestination && !staff.role().equals("SUPERVISOR")
-                            || destination == reviewsButtonForStaff && staff.role().equals("WAITER");
-                if (restricted && destination.isSelected()) liveDestination.fire();
-                destination.setDisable(restricted);
+            if (previous[0] == staff && initialized[0]) {
+                if (service.status() == KitchenSync.Status.CONNECTED) {
+                    readyAlerts.observe(service.activeTickets(), service.boardAsOf(), (staff == null || !"CHEF".equals(staff.role()))
+                                    && getScene() != null
+                                    && !com.roseroots.admin.AdminWorkspace.isOpenFor(getScene().getWindow()),
+                            staff != null && "WAITER".equals(staff.role()), readyNotice);
+                }
+                return;
             }
+            readyAlerts.switchWorkspace();
+            readyNotice.setText("");
+            history.clearWorkspace();
+            stations.showChefCoverage("");
+            if (connectedAssistance != null) connectedAssistance.clearWorkspace();
+            if (connectedReviews != null) connectedReviews.clearWorkspace();
+            initialized[0] = true;
+            previous[0] = staff;
+            String role = staff == null ? "" : staff.role();
+            boolean shared = staff == null;
+            boolean chef = role.equals("CHEF");
+            boolean waiter = role.equals("WAITER");
+            boolean supervisor = role.equals("SUPERVISOR");
+            live.sharedOverview(shared);
+            liveDestination.setText(shared ? "Operations Dashboard" : supervisor ? "Kitchen Overview" : "Live Orders");
+            handoffDestination.setText("Ready for Service");
+            stationsDestination.setText(supervisor ? "Station Workload" : "Stations");
+            visible(liveDestination, !waiter);
+            visible(stationsDestination, chef || supervisor);
+            visible(handoffDestination, waiter);
+            visible(assistanceButton, shared || waiter || supervisor);
+            visible(priorityDestination, supervisor);
+            visible(reviewsButtonForStaff, supervisor);
+            visible(historyDestination, waiter || supervisor);
+            if (waiter) handoffDestination.fire(); else liveDestination.fire();
         };
         showStaff.run();
         service.onOrdersChanged(showStaff);
@@ -303,6 +375,11 @@ final class KitchenShell extends BorderPane {
         connectedAssistance = new ConnectedAssistanceView(service,
                 count -> assistanceButton.setText(count == 0 ? "Assistance" : "Assistance (" + count + ")"));
         connectedReviews = new ConnectedReviewsView(service);
+    }
+
+    private static void visible(Node node, boolean visible) {
+        node.setVisible(visible);
+        node.setManaged(visible);
     }
 
     private void showStaffSignIn(SpringBootKitchenService service) {
@@ -331,7 +408,12 @@ final class KitchenShell extends BorderPane {
         password.managedProperty().bind(password.visibleProperty());
         var error = label("", "staff-error");
         error.setWrapText(true);
-        var form = new VBox(8, usernameLabel, username, passwordLabel, password, revealed, show, error);
+        Button manager = new Button("Manager sign-in");
+        manager.setOnAction(event -> {
+            dialog.close();
+            managerSignIn.run();
+        });
+        var form = new VBox(8, usernameLabel, username, passwordLabel, password, revealed, show, error, manager);
         form.setPrefWidth(340);
         dialog.getDialogPane().setContent(form);
         var submit = new javafx.scene.control.ButtonType("Sign in", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);

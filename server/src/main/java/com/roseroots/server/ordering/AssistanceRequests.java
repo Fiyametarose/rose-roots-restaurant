@@ -86,10 +86,9 @@ class AssistanceRequests {
                         JOIN dining_session s ON s.id = a.session_id WHERE
                         """ + condition).param("scope", scope).query(Long.class).single())
                 : OrderingService.decodeCursor(cursor, cursorScope);
-        String area = waiter ? """
-                AND (a.owner_staff_id=:staff OR NOT EXISTS(SELECT 1 FROM waiter_table_assignment WHERE staff_id=:staff)
-                    OR EXISTS(SELECT 1 FROM waiter_table_assignment WHERE staff_id=:staff AND table_id=s.table_id))
-                """ : "";
+        String area = waiter ? " AND EXISTS (SELECT 1 FROM staff_account w WHERE w.id=:staff AND "
+                + StaffDuty.VISIT_COVERAGE.replace("a.", "w.")
+                + ")" : "";
         var query = jdbc.sql(ROWS + "WHERE " + condition + " " + area + """
                  AND a.sequence > :after AND a.sequence <= :through ORDER BY a.sequence LIMIT :limit
                 """).param("scope", scope).param("after", bounds.after()).param("through", bounds.through())
@@ -97,7 +96,11 @@ class AssistanceRequests {
         if (waiter) query.param("staff", actor.staffId());
         var rows = query.query(AssistanceRequests::row).list();
         var entries = array();
-        rows.stream().limit(limit).forEach(row -> entries.add(kitchen ? row.staffJson() : row.json()));
+        rows.stream().limit(limit).forEach(row -> {
+            var entry = kitchen ? row.staffJson() : row.json();
+            if (kitchen && "KITCHEN_WORKSTATION".equals(actor.scope())) entry.put("note", "");
+            entries.add(entry);
+        });
         return object().put("nextCursor", rows.size() > limit
                         ? OrderingService.encodeCursor(cursorScope, rows.get(limit - 1).sequence(), bounds.through()) : null)
                 .set("requests", entries);

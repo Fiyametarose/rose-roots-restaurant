@@ -21,12 +21,18 @@ public final class KitchenBoard {
 
     public static Map<Status, List<Card>> columns(List<Ticket> tickets, Station station,
                                                   OffsetDateTime now) {
+        return columns(tickets, station, now, item -> true);
+    }
+
+    public static Map<Status, List<Card>> columns(List<Ticket> tickets, Station station, OffsetDateTime now,
+                                                  java.util.function.Predicate<Item> visible) {
         var columns = new EnumMap<Status, List<Card>>(Status.class);
         for (Status status : Status.LANES) {
             columns.put(status, new ArrayList<>());
         }
         for (Ticket ticket : tickets) {
             List<Item> items = ticket.items().stream()
+                    .filter(visible)
                     .filter(item -> station == null || item.station() == station)
                     .toList();
             if (!items.isEmpty()) {

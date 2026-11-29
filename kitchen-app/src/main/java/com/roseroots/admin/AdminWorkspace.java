@@ -58,6 +58,7 @@ public final class AdminWorkspace {
     public AdminWorkspace(Stage kitchen) {
         window.initOwner(kitchen);
         window.initModality(Modality.WINDOW_MODAL);
+        window.getProperties().put(AdminWorkspace.class, true);
         window.setTitle("Rose & Roots | Admin Panel");
         window.setMinWidth(760);
         window.setMinHeight(420);
@@ -75,6 +76,11 @@ public final class AdminWorkspace {
         window.setOnHidden(event -> terminateSession());
         loginScreen("");
         window.show();
+    }
+
+    public static boolean isOpenFor(javafx.stage.Window owner) {
+        return javafx.stage.Window.getWindows().stream().anyMatch(window -> window instanceof Stage stage
+                && stage.getOwner() == owner && stage.isShowing() && stage.getProperties().containsKey(AdminWorkspace.class));
     }
 
     private void loginScreen(String message) {

@@ -78,6 +78,26 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         notifyListeners();
     }
 
+    private volatile java.time.Instant boardAsOf;
+
+    public String notificationProfile() {
+        return UUID.nameUUIDFromBytes(origin.toASCIIString().getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    }
+
+    public java.time.Instant boardAsOf() { return boardAsOf; }
+
+    public boolean preparationVisible(Item item) {
+        var actor = staff;
+        if (actor == null || !"CHEF".equals(actor.role())) return true;
+        return item.server() != null && (actor.id().equals(item.server().chefId())
+                || actor == dutyActor && item.station() != null && dutyStations.contains(item.station().name()));
+    }
+
+    public CompletableFuture<JsonObject> chefCoverage() {
+        return exchange("/api/v1/kitchen/chef-coverage", null, "GET", staff, 200)
+                .thenApply(KitchenTicketJson::object);
+    }
+
     public boolean canPrepare(Item item) {
         var actor = staff;
         return actor != null && actor == dutyActor && "CHEF".equals(actor.role()) && onDuty
@@ -145,6 +165,9 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
             synchronized (this) {
                 if (stopped) return session;
                 staff = session;
+                tickets = List.of();
+                pendingAdvance = null;
+                if (!busy) read(false);
                 long delay = Math.max(0, java.time.Duration.between(java.time.Instant.now(), session.expiresAt()).toMillis());
                 scheduler.schedule(() -> lockIfCurrent(session), delay, TimeUnit.MILLISECONDS);
                 notifyListeners();
@@ -160,7 +183,9 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
     private synchronized void lockIfCurrent(StaffSession session) {
         if (session == null || staff != session) return;
         staff = null;
+        tickets = List.of();
         pendingAdvance = null;
+        if (!busy && !stopped) read(false);
         exchange("/api/v1/kitchen/staff-session", null, "DELETE", session, 204);
         notifyListeners();
     }
@@ -248,11 +273,17 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         } else {
             begin(Status.LOADING, "Loading the active ticket snapshot…");
         }
-        fetchSnapshot().whenComplete((snapshot, error) -> completeRead(background, snapshot, error));
+        var scope = staff;
+        fetchSnapshot().whenComplete((snapshot, error) -> completeRead(scope, background, snapshot, error));
     }
 
-    private synchronized void completeRead(boolean background, List<Ticket> snapshot, Throwable error) {
+    private synchronized void completeRead(StaffSession scope, boolean background, List<Ticket> snapshot, Throwable error) {
         if (stopped) {
+            return;
+        }
+        if (scope != staff) {
+            busy = false;
+            read(false);
             return;
         }
         boolean wasQuiet = quietRead;
@@ -703,6 +734,10 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                                                       HashSet<String> cursors, HashSet<UUID> ids) {
         String suffix = cursor == null ? "" : "&cursor=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8);
         return send(endpoint + suffix, null).thenCompose(raw -> {
+            if (cursor == null && endpoint.equals(ORDERS)) {
+                JsonObject response = KitchenTicketJson.object(raw);
+                boardAsOf = response.has("asOf") ? java.time.Instant.parse(response.get("asOf").getAsString()) : null;
+            }
             KitchenTicketJson.Page page = parse(() -> json.readPage(raw));
             for (Ticket ticket : page.tickets()) {
                 if (!ids.add(ticket.server().id()) || (endpoint.equals(ORDERS)
@@ -732,7 +767,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         boolean dutyRead = path.equals("/api/v1/kitchen/staff-duty") || path.endsWith("/eligible-waiters");
         boolean waiterQueue = path.startsWith("/api/v1/kitchen/assistance?") && staff != null
                 && "WAITER".equals(staff.role());
-        var session = personalRead || dutyRead || waiterQueue || body != null ? staff : null;
+        var session = personalRead || dutyRead || waiterQueue || path.startsWith(ORDERS) || body != null ? staff : null;
         return exchange(path, body, body == null ? "GET" : method, session, 200);
     }
 
@@ -741,6 +776,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         if (stopped) {
             return CompletableFuture.failedFuture(new Failure(0, ""));
         }
+        StaffSession scope = staff;
         try {
             String token = personal == null ? credentials.bearerToken().orElse("") : personal.token();
             if (token.isBlank() || !token.matches("[A-Za-z0-9._~+/\\-]+=*")) {
@@ -757,6 +793,8 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
             }
             return client.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString())
                     .handle((response, error) -> {
+                        if (scope != staff && expectedStatus != 204)
+                            throw new Failure(409, "STAFF_SESSION_CHANGED");
                         if (error != null) {
                             throw new Failure(0, "");
                         }

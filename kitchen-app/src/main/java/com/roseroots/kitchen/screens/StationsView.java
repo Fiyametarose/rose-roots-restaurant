@@ -57,6 +57,16 @@ public final class StationsView extends VBox {
         getChildren().addAll(banner, scroller);
     }
 
+    private final Label chefCoverage = label("", "metadata");
+
+    public void showChefCoverage(String summary) {
+        chefCoverage.setText(summary);
+        chefCoverage.setWrapText(true);
+        if (!getChildren().contains(chefCoverage)) getChildren().add(1, chefCoverage);
+        chefCoverage.setVisible(!summary.isBlank());
+        chefCoverage.setManaged(chefCoverage.isVisible());
+    }
+
     public void refresh() {
         OffsetDateTime now = OffsetDateTime.now(clock);
         List<Ticket> tickets = service.activeTickets();

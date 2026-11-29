@@ -59,6 +59,7 @@ class OrderingSecurity {
                         .hasAnyAuthority("KITCHEN", "KITCHEN_WORKSTATION", "PERSONAL_WAITER")
                         .requestMatchers(HttpMethod.GET, "/api/v1/kitchen/history")
                         .hasAnyAuthority("KITCHEN", "PERSONAL_WAITER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/kitchen/chef-coverage").hasAuthority("PERSONAL_SUPERVISOR")
                         .requestMatchers("/api/v1/kitchen/staff-duty").hasAnyAuthority("PERSONAL_CHEF", "PERSONAL_WAITER")
                         .requestMatchers(HttpMethod.GET, "/api/v1/kitchen/assistance/{id}/eligible-waiters").hasAuthority("PERSONAL_SUPERVISOR")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kitchen/assistance/{id}/reassign").hasAuthority("PERSONAL_SUPERVISOR")

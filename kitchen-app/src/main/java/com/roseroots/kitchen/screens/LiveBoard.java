@@ -72,6 +72,7 @@ public final class LiveBoard extends VBox {
             summaryCounts.put(status, count);
             row.getChildren().add(metric(status.label, count));
         }
+        row.getChildren().add(metric("Delayed", delayedTotal));
         row.getChildren().add(metric("Total Active", active));
         return row;
     }
@@ -145,13 +146,24 @@ public final class LiveBoard extends VBox {
         return lane;
     }
 
+    private boolean sharedOverview;
+    private final Label delayedTotal = label("0", "summary-number");
+
+    public void sharedOverview(boolean shared) {
+        sharedOverview = shared;
+        redraw();
+    }
+
     public void redraw() {
         OffsetDateTime now = OffsetDateTime.now(clock);
         List<Ticket> tickets = service.activeTickets();
-        var columns = KitchenBoard.columns(tickets, station, now);
+        var columns = KitchenBoard.columns(tickets, station, now, item ->
+                !(service instanceof com.roseroots.kitchen.service.http.SpringBootKitchenService remote)
+                        || remote.preparationVisible(item));
         KitchenBoard.summary(tickets).forEach((status, count) ->
                 summaryCounts.get(status).setText(Long.toString(count)));
         active.setText(Integer.toString(tickets.size()));
+        delayedTotal.setText(Long.toString(tickets.stream().filter(ticket -> ticket.delayedAt(now)).count()));
         readyCaption.setText(station == null ? "All order items ready" : "Station items ready");
         cards.clear();
         for (Status status : Status.LANES) {
@@ -179,7 +191,7 @@ public final class LiveBoard extends VBox {
                     if (service.local()) {
                         redraw();
                     }
-                } : null, () -> openDetails.accept(entry.ticket().id()));
+                } : null, sharedOverview ? null : () -> openDetails.accept(entry.ticket().id()));
                 if (service instanceof com.roseroots.kitchen.service.http.SpringBootKitchenService remote)
                     card.showPreparationActions(entry, remote);
                 cards.add(card);

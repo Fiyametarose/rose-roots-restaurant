@@ -813,7 +813,12 @@ class OrderingPostgresTest {
             patch(item, "READY", 2, 200);
             assertEquals("READY", get(customer, "/orders/" + order, 200).path("status").asText());
             assertFalse(get(customer, "/sessions/" + session + "/review", 200).path("eligible").asBoolean());
-            assertTrue(get(workstation, "/kitchen/orders", 200).path("tickets").toString().contains(order));
+            var shared = get(workstation, "/kitchen/orders", 200).path("tickets").valueStream()
+                    .filter(entry -> order.equals(entry.at("/order/id").asText())).findFirst().orElseThrow();
+            assertFalse(shared.has("itemChefs"));
+            assertFalse(shared.path("order").has("totals"));
+            assertFalse(shared.at("/order/lines/0/pricing").has("baseUnitMinor"));
+            assertEquals("", shared.at("/order/lines/0/preparationInstructions").asText());
             problem(send(workstation, "POST", path, transition("SERVED", 3), null), 403, "FORBIDDEN");
             problem(send(PREP_TOKEN, "POST", path, transition("SERVED", 3), null), 403, "FORBIDDEN");
             problem(send(STAFF_TOKEN, "POST", path, transition("SERVED", 3), null), 403, "FORBIDDEN");
@@ -2010,6 +2015,8 @@ class OrderingPostgresTest {
             area.putArray("tableIds").add(TABLE.toString());
             configWrite(manager, csrf, "/service-duty/" + waiter, area, 200);
             String handoff = "/kitchen/orders/" + order + "/handoff";
+            assertFalse(get(personal, "/kitchen/orders", 200).path("tickets").valueStream()
+                    .anyMatch(entry -> order.equals(entry.at("/order/id").asText())));
             problem(send(personal, "POST", handoff, transition("COLLECTED", 3), null), 409, "WAITER_NOT_AVAILABLE");
             duty(personal, 8, 2);
             problem(send(personal, "POST", handoff, transition("COLLECTED", 3), null), 409, "WAITER_NOT_AVAILABLE");
@@ -2024,6 +2031,8 @@ class OrderingPostgresTest {
                     + "/confirm-cash", csrf, object().put("expectedVersion", 1).put("expectedBillVersion", billVersion)),
                     HttpResponse.BodyHandlers.ofString()), 200);
             assertEquals("OPEN", get(terminal, prefix, 200).path("status").asText());
+            assertTrue(get(personal, "/kitchen/orders", 200).path("tickets").valueStream()
+                    .anyMatch(entry -> order.equals(entry.at("/order/id").asText())));
             var collected = json(send(personal, "POST", handoff, transition("COLLECTED", 3), null), 200);
             assertEquals(waiter, collected.at("/handoff/actorStaffId").asText());
             assertEquals("pickup-waiter", collected.at("/handoff/actor").asText());
