@@ -165,12 +165,12 @@ public final class AdminWorkspace {
                 label("RESTAURANT", "brand-caption"));
         identity.setAlignment(Pos.CENTER);
         VBox sidebar = new VBox(5, identity);
-        sidebar.getStyleClass().add("admin-sidebar");
+        sidebar.getStyleClass().addAll("admin-sidebar", "rr-sidebar");
         ToggleGroup destinations = new ToggleGroup();
         destinationsBySection.clear();
         for (AdminSection destination : AdminSection.navigation()) {
             ToggleButton button = new ToggleButton(destination.label);
-            button.getStyleClass().add("destination");
+            button.getStyleClass().add("rr-sidebar-item");
             button.setMaxWidth(Double.MAX_VALUE);
             button.setToggleGroup(destinations);
             button.setSelected(destination == AdminSection.DASHBOARD);
@@ -182,7 +182,7 @@ public final class AdminWorkspace {
             destinationsBySection.put(destination, button);
         }
         ScrollPane navigation = scroll(sidebar);
-        navigation.getStyleClass().add("navigation");
+        navigation.getStyleClass().add("rr-sidebar-scroll");
         navigation.setPrefWidth(220);
         root.setLeft(navigation);
         page.getStyleClass().add("admin-page");

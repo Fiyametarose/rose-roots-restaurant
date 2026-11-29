@@ -29,6 +29,7 @@ final class StaffDutyControls extends FlowPane {
         super(6, 4);
         this.service = service;
         getStyleClass().add("staff-duty");
+        change.getStyleClass().add("staff-navigation-button");
         status.setWrapText(true);
         status.setMaxWidth(290);
         hours.getItems().setAll(4, 8, 12);

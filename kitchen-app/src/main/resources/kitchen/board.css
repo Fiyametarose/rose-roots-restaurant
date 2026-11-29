@@ -1,4 +1,5 @@
 @import "../styles/components.css";
+@import "../styles/sidebar.css";
 
 .board {
     forest: #0f3d29;
@@ -22,7 +23,7 @@
 .wall-clock { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #4f6256; }
 .filters { -fx-padding: 3 0; }
 .filter-label { -fx-text-fill: forest; -fx-padding: 0 7 0 0; }
-.filter, .utility {
+.filter {
     -fx-background-color: #1c513a;
     -fx-text-fill: ivory;
     -fx-border-color: #69806b;
@@ -76,10 +77,8 @@
     -fx-padding: 9 13 12;
 }
 .sidebar {
-    -fx-background-color: deep-forest;
-    -fx-padding: 12 9;
+    -fx-padding: 12 10;
 }
-.sidebar-scroll, .sidebar-scroll > .viewport { -fx-background-color: deep-forest; }
 .sidebar-scroll { -fx-border-width: 0; -fx-padding: 0; }
 .brand {
     -fx-padding: 3 0 12;
@@ -88,17 +87,6 @@
 }
 .brand-name, .brand-caption { -fx-text-fill: ivory; }
 .brand-caption { -fx-text-fill: gold; }
-.navigation-button {
-    -fx-alignment: CENTER_LEFT;
-    -fx-background-color: transparent;
-    -fx-border-color: transparent;
-    -fx-background-radius: 6;
-    -fx-text-fill: ivory;
-    -fx-padding: 8 9;
-}
-.navigation-button:focused { -fx-border-color: gold; }
-.navigation-button:selected { -fx-background-color: #f5e7c8; -fx-text-fill: forest; -fx-font-weight: bold; }
-.navigation-button:disabled { -fx-opacity: 0.58; }
 .connection {
     -fx-text-fill: #f2d289;
     -fx-padding: 5 4;
@@ -183,11 +171,17 @@
 .review-comment { -fx-font-size: 13px; }
 .connection-state { -fx-font-size: 12px; }
 
-.navigation-button:hover { -fx-background-color: #215c42; -fx-text-fill: #fffaf1; }
-.navigation-button:selected:hover, .navigation-button:selected:focused {
-    -fx-background-color: #f5e7c8;
-    -fx-text-fill: #0f3d29;
+.staff-navigation-button.button {
+    -fx-background-color: forest;
+    -fx-background-radius: 4;
+    -fx-border-color: transparent;
+    -fx-border-width: 2;
+    -fx-border-radius: 4;
+    -fx-effect: null;
+    -fx-text-fill: ivory;
 }
+.staff-navigation-button.button:hover { -fx-background-color: #092d1e; }
+.staff-navigation-button.button:focused { -fx-border-color: #a77c24; }
 .staff-duty { -fx-padding: 3 8; -fx-background-color: #f5e7c8; -fx-background-radius: 6; }
 .staff-identity, .staff-field { -fx-font-weight: bold; }
 .staff-error { -fx-text-fill: #8e2727; }

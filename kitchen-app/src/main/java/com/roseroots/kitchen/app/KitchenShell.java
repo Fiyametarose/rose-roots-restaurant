@@ -112,7 +112,7 @@ final class KitchenShell extends BorderPane {
         VBox.setVgrow(live, Priority.ALWAYS);
         setCenter(workspace);
         var navigation = new javafx.scene.control.ScrollPane(navigation(workspace, toggleFullScreen, openAdmin, service.local()));
-        navigation.getStyleClass().add("sidebar-scroll");
+        navigation.getStyleClass().addAll("sidebar-scroll", "rr-sidebar-scroll");
         navigation.setFitToHeight(true);
         navigation.setFitToWidth(true);
         navigation.setHbarPolicy(javafx.scene.control.ScrollPane.ScrollBarPolicy.NEVER);
@@ -218,23 +218,24 @@ final class KitchenShell extends BorderPane {
         Region spring = new Region();
         VBox.setVgrow(spring, Priority.ALWAYS);
         connection.setWrapText(true);
+        staffHint.setWrapText(true);
         Button fullScreen = new Button("Toggle full screen");
-        fullScreen.getStyleClass().addAll("utility", "navigation-button");
+        fullScreen.getStyleClass().add("rr-sidebar-item");
         fullScreen.setMaxWidth(Double.MAX_VALUE);
         fullScreen.setOnAction(event -> toggleFullScreen.run());
         Button admin = new Button("Manager sign-in");
-        admin.getStyleClass().addAll("utility", "navigation-button");
+        admin.getStyleClass().add("rr-sidebar-item");
         admin.setMaxWidth(Double.MAX_VALUE);
         admin.setOnAction(event -> openAdmin.run());
-        VBox menu = new VBox(6, brand, liveButton, priorityButton, stationsButton,
+        VBox menu = new VBox(5, brand, liveButton, priorityButton, stationsButton,
                 assistanceButton, reviewsButton, handoffButton, historyButton,
                 spring, connection, staffHint, fullScreen);
         if (local) menu.getChildren().add(admin);
         staffHint.setVisible(false);
         staffHint.managedProperty().bind(staffHint.visibleProperty());
-        menu.getStyleClass().add("sidebar");
+        menu.getStyleClass().addAll("sidebar", "rr-sidebar");
         menu.setMinWidth(145);
-        menu.setPrefWidth(152);
+        menu.setPrefWidth(174);
         return menu;
     }
 
@@ -291,7 +292,7 @@ final class KitchenShell extends BorderPane {
 
     private static ToggleButton destination(String text, ToggleGroup group, Runnable action) {
         ToggleButton button = new ToggleButton(text);
-        button.getStyleClass().add("navigation-button");
+        button.getStyleClass().add("rr-sidebar-item");
         button.setMaxWidth(Double.MAX_VALUE);
         button.setToggleGroup(group);
         button.setOnAction(event -> {
@@ -314,6 +315,8 @@ final class KitchenShell extends BorderPane {
     void connectStaffWorkspaces(SpringBootKitchenService service) {
         var signIn = new Button("Staff sign-in");
         var lock = new Button("Lock / switch staff");
+        signIn.getStyleClass().add("staff-navigation-button");
+        lock.getStyleClass().add("staff-navigation-button");
         var duty = new StaffDutyControls(service);
         var signedIn = label("", "staff-identity");
         readyAlerts = new ReadyAlerts(service.notificationProfile());

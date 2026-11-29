@@ -1,0 +1,39 @@
+.rr-sidebar, .rr-sidebar-scroll, .rr-sidebar-scroll > .viewport {
+    -fx-background-color: #0f3d29;
+}
+
+.rr-sidebar .rr-sidebar-item {
+    -fx-alignment: center-left;
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-background-radius: 4;
+    -fx-border-color: transparent;
+    -fx-border-width: 0 0 0 3;
+    -fx-border-radius: 0;
+    -fx-effect: null;
+    -fx-font-size: 14px;
+    -fx-font-weight: normal;
+    -fx-min-height: 36;
+    -fx-padding: 8 10;
+    -fx-text-fill: #fffaf1;
+    -fx-wrap-text: true;
+}
+
+.rr-sidebar .rr-sidebar-item:hover {
+    -fx-background-color: #092d1e;
+}
+
+.rr-sidebar .rr-sidebar-item:selected,
+.rr-sidebar .rr-sidebar-item:selected:hover {
+    -fx-background-color: #f5e4bd;
+    -fx-font-weight: bold;
+    -fx-text-fill: #0f3d29;
+}
+
+.rr-sidebar .rr-sidebar-item:focused {
+    -fx-border-color: transparent transparent transparent #e7cb82;
+}
+
+.rr-sidebar .rr-sidebar-item:selected:focused {
+    -fx-border-color: transparent transparent transparent #0f3d29;
+}

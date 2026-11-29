@@ -1,4 +1,5 @@
 @import "../styles/components.css";
+@import "../styles/sidebar.css";
 
 
 .root {
@@ -17,8 +18,7 @@
 }
 .header-title, .field-label { -fx-font-weight: bold; }
 .header-title { -fx-font-size: 17px; }
-.admin-sidebar, .navigation, .navigation > .viewport { -fx-background-color: #0f3d29; }
-.admin-sidebar { -fx-padding: 22 10; }
+.admin-sidebar { -fx-padding: 20 12; }
 .brand, .login-brand { -fx-font-family: "Georgia"; -fx-font-size: 28px; }
 .brand { -fx-text-fill: #fffaf1; -fx-padding: 0 8; }
 .brand-caption { -fx-text-fill: #e6ca92; -fx-font-size: 11px; -fx-padding: 0 9 18 9; }
@@ -35,20 +35,9 @@
     -fx-cursor: hand;
 }
 .button:hover { -fx-background-color: #215c42; }
-.button:focused, .destination:focused { -fx-border-color: #bd9553; -fx-border-radius: 8; }
+.button:focused { -fx-border-color: #bd9553; -fx-border-radius: 8; }
 .secondary { -fx-background-color: #eee2cc; -fx-text-fill: #0f3d29; }
 .secondary:hover { -fx-background-color: #e8d4b2; }
-.destination {
-    -fx-background-color: transparent;
-    -fx-background-radius: 8;
-    -fx-text-fill: #fffaef;
-    -fx-alignment: center-left;
-    -fx-wrap-text: true;
-    -fx-padding: 9 10;
-    -fx-cursor: hand;
-}
-.destination:hover { -fx-background-color: #215c42; }
-.destination:selected { -fx-background-color: #f5e4bd; -fx-text-fill: #0f3d29; -fx-font-weight: bold; }
 .muted, .panel-message { -fx-text-fill: #526359; }
 .feedback { -fx-text-fill: #85432c; }
 .login-card, .metric, .panel {
@@ -114,11 +103,6 @@
 .operations-tab:selected { -fx-background-color: #0f3d29; -fx-text-fill: #fffaf1; -fx-font-weight: bold; }
 .operations-record { -fx-background-color: #f7f2e8; -fx-background-radius: 8; -fx-padding: 12 14; }
 
-.destination:selected:hover, .destination:selected:focused {
-    -fx-background-color: #f5e4bd;
-    -fx-text-fill: #0f3d29;
-}
-.destination:disabled { -fx-opacity: 0.72; }
 .staff-panel {
     -fx-padding: 14;
     -fx-background-color: #fffaf1;
