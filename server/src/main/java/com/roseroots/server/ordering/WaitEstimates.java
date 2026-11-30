@@ -52,7 +52,11 @@ class WaitEstimates {
             var profile = profiles.get(line.menuItemId());
             var seconds = profile == null ? null : profile.workload(line);
             if (seconds == null) return unavailable(now, "MISSING_PREP_PROFILE");
-            requested.add(new Job(profile.station(), seconds.lower(), seconds.upper(), null, true));
+            int units = line.pricing().path("quantity").asInt();
+            for (int unit = 0; unit < units; unit++) {
+                requested.add(new Job(profile.station(), allocationWork(seconds.lower(), units, 1),
+                        allocationWork(seconds.upper(), units, 1), null, null, true));
+            }
         }
         return estimate(now, session.expiresAt(), actor.restaurantId(), null, requested);
     }
@@ -75,22 +79,52 @@ class WaitEstimates {
     private ObjectNode estimate(Instant now, Instant expiration, UUID restaurant, UUID target, List<Job> requested) {
         var jobs = new ArrayList<>(jdbc.sql("""
                 SELECT i.order_id, i.station_id, i.estimated_lower_seconds, i.estimated_upper_seconds,
-                    i.preparation_started_at, i.preparation_status
+                    work.started_at, work.preparing, work.chef_id, work.units, work.segmented,
+                    (i.pricing->>'quantity')::int AS purchased
                 FROM accepted_order_item i JOIN accepted_order o ON o.id = i.order_id
                 JOIN dining_session s ON s.id = o.session_id
+                CROSS JOIN LATERAL (
+                    SELECT a.started_at, a.status='PREPARING' AS preparing, a.chef_id,
+                        a.quantity AS units, true AS segmented, a.id AS allocation
+                    FROM order_item_allocation a
+                    WHERE a.item_id=i.id AND a.status IN ('CLAIMED','PREPARING')
+                    UNION ALL
+                    SELECT NULL, false, NULL, 1, true, NULL
+                    FROM (
+                        SELECT (i.pricing->>'quantity')::int
+                            - coalesce(sum(a.quantity) FILTER (WHERE a.status<>'RELEASED'),0) AS units
+                        FROM order_item_allocation a WHERE a.item_id=i.id HAVING count(*)>0
+                    ) remainder CROSS JOIN LATERAL generate_series(1, remainder.units) unit
+                    UNION ALL
+                    SELECT i.preparation_started_at,i.preparation_status='PREPARING',i.claimed_by,
+                        CASE WHEN i.preparation_status='RECEIVED' AND i.claimed_by IS NULL THEN 1
+                            ELSE (i.pricing->>'quantity')::int END,
+                        i.preparation_status='RECEIVED' AND i.claimed_by IS NULL,NULL
+                    FROM generate_series(1, CASE WHEN i.preparation_status='RECEIVED' AND i.claimed_by IS NULL
+                        THEN (i.pricing->>'quantity')::int ELSE 1 END)
+                    WHERE NOT EXISTS (SELECT 1 FROM order_item_allocation a WHERE a.item_id=i.id)
+                ) work
                 WHERE s.restaurant_id = :restaurant AND i.preparation_status IN ('RECEIVED','PREPARING')
                     AND i.allergy_review_status IN ('NOT_REQUIRED','APPROVED_FOR_PREPARATION')
-                ORDER BY (i.preparation_status = 'PREPARING') DESC, o.rush DESC, o.sequence, i.position
+                ORDER BY work.preparing DESC, o.rush DESC, o.sequence, i.position, work.allocation
                 LIMIT :limit
                 """).param("restaurant", restaurant).param("limit", MAX_WORK + 1).query((row, index) -> {
-                    var started = row.getObject("preparation_started_at", OffsetDateTime.class);
-                    var elapsed = !row.getString("preparation_status").equals("PREPARING") ? null
+                    var started = row.getObject("started_at", OffsetDateTime.class);
+                    var elapsed = !row.getBoolean("preparing") ? null
                             : started == null ? -1L : Duration.between(started.toInstant(), now).getSeconds();
-                    return new Job(row.getObject("station_id", UUID.class), row.getObject("estimated_lower_seconds", Long.class),
-                            row.getObject("estimated_upper_seconds", Long.class), elapsed,
+                    Long lower = row.getObject("estimated_lower_seconds", Long.class);
+                    Long upper = row.getObject("estimated_upper_seconds", Long.class);
+                    if (row.getBoolean("segmented")) {
+                        int purchased = row.getInt("purchased");
+                        int units = row.getInt("units");
+                        lower = allocationWork(lower, purchased, units);
+                        upper = allocationWork(upper, purchased, units);
+                    }
+                    return new Job(row.getObject("station_id", UUID.class), lower, upper, elapsed,
+                            row.getObject("chef_id", UUID.class),
                             row.getObject("order_id", UUID.class).equals(target));
                 }).list());
-        if (jobs.size() > MAX_WORK) return unavailable(now, "STALE_WORKLOAD");
+        if (jobs.size() + requested.size() > MAX_WORK) return unavailable(now, "STALE_WORKLOAD");
         jobs.addAll(requested);
         int lastTarget = jobs.size() - 1;
         while (lastTarget >= 0 && !jobs.get(lastTarget).target() && jobs.get(lastTarget).elapsed() == null) lastTarget--;
@@ -110,9 +144,10 @@ class WaitEstimates {
                 LEFT JOIN staff_account c ON c.id=a.chef_id AND c.enabled AND c.staff_role='CHEF'
                     AND NOT c.password_reset_required AND c.available_until > :now
                     AND EXISTS(SELECT 1 FROM ordering_credential auth WHERE auth.id=c.credential_id
+                        AND auth.restaurant_id=:restaurant
                         AND auth.revoked_at IS NULL AND auth.expires_at > :now)
                 WHERE s.active AND s.parallel_slots > 0
-                """).param("now", OffsetDateTime.ofInstant(now, java.time.ZoneOffset.UTC)).query((row, index) -> {
+                """).param("restaurant", restaurant).param("now", OffsetDateTime.ofInstant(now, java.time.ZoneOffset.UTC)).query((row, index) -> {
                     UUID station = row.getObject("station", UUID.class);
                     UUID chef = row.getObject("chef", UUID.class);
                     stations.put(station, row.getInt("parallel_slots"));
@@ -123,7 +158,8 @@ class WaitEstimates {
                     return station;
                 }).list();
         if (jobs.stream().anyMatch(job -> job.target() && (!stations.containsKey(job.station())
-                || chefs.values().stream().noneMatch(chef -> chef.stations().contains(job.station()))))) {
+                || chefs.values().stream().noneMatch(chef -> chef.stations().contains(job.station())
+                    && (job.chefId() == null || job.chefId().equals(chef.id())))))) {
             return unavailable(now, "NO_CAPACITY");
         }
         var low = schedule(now, jobs, stations, chefs.values().stream().toList(), false);
@@ -136,7 +172,12 @@ class WaitEstimates {
         return available(now, expiry, Math.min(low, high), Math.max(low, high));
     }
 
-    private record Job(UUID station, Long lower, Long upper, Long elapsed, boolean target) {
+    private static Long allocationWork(Long snapshot, int purchased, int units) {
+        if (snapshot == null || purchased <= 0 || units <= 0 || units > purchased || snapshot % purchased != 0) return null;
+        return snapshot / purchased * units;
+    }
+
+    private record Job(UUID station, Long lower, Long upper, Long elapsed, UUID chefId, boolean target) {
         boolean hasProfile() { return station != null && lower != null && upper != null; }
     }
     private record Chef(UUID id, Instant until, Set<UUID> stations) {}
@@ -159,6 +200,7 @@ class WaitEstimates {
             for (int i = 1; i < station.length; i++) if (station[i] < station[lane]) lane = i;
             int bestLane = lane;
             var slot = chefs.stream().filter(chef -> chef.stations().contains(job.station()))
+                    .filter(chef -> job.chefId() == null || job.chefId().equals(chef.id()))
                     .map(chef -> new Slot(chef, bestLane, Math.max(station[bestLane], lastChefUse.getOrDefault(chef.id(), 0L))))
                     .filter(choice -> job.elapsed() == null || choice.start() == 0)
                     .filter(choice -> choice.start() + seconds <= HORIZON

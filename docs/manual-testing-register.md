@@ -42,7 +42,7 @@ Status is provisional where a workflow has yet to be checked against its full ac
 | 36 | Service-mode warning localization | Unverified | Check all four locales and preservation of open orders and payments. |
 | 37 | Mixed service and Takeaway fees | Blocked in part | Separate workflow design and transparent pricing. Billing-dependent changes wait for item 18. |
 | 38 | Takeaway handoff confirmation | Partial | V29 packaged collection verified with pickup reference. Confirm the complete dialog contents. |
-| 39 | Dynamic waiting-time calculation | Partial | V14 schedules one job per outstanding line. The mixed-station progress slice preserves this behavior. Allocation-aware remaining work stays open until item 1 lands. |
+| 39 | Dynamic waiting-time calculation | Partial | The estimator schedules unclaimed units and outstanding Chef allocations from accepted workload snapshots, respects station capacity and Chef shifts, and omits completed units. Java 21 with disposable PostgreSQL 17 passed 195 tests, including concurrent allocations, started work, RUSH and missing profiles. Packaged run `30536321` showed the remaining estimate alongside partial progress and confirmed it disappears at READY. The three-Chef timing baseline and a dedicated network interruption walkthrough remain open. |
 
 ## Delivery order
 

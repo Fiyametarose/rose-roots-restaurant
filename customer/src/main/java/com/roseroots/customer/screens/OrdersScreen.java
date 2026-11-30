@@ -367,7 +367,7 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
                         + digits.format(ready) + " / " + digits.format(required), "orders-review"));
             }
         }
-        if (OrderHistory.current(order)) {
+        if (order.status() == Ordering.Status.RECEIVED || order.status() == Ordering.Status.PREPARING) {
             var eta = new Label();
             eta.getStyleClass().add("orders-estimate");
             visibility(eta, false);

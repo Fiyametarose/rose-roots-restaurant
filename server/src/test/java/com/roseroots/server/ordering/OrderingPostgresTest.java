@@ -2253,8 +2253,31 @@ class OrderingPostgresTest {
                     .put("role", "CHEF").put("password", specialistPassword), 201).at("/account/id").asText();
             db.sql("INSERT INTO kitchen_station_chef(station_id,chef_id) VALUES (:station,CAST(:chef AS uuid))")
                     .param("station", secondStation).param("chef", secondChef).update();
-            duty(kitchenSignIn(STAFF_TOKEN, "estimate-specialist", specialistPassword), 4, 1);
+            String specialistToken = kitchenSignIn(STAFF_TOKEN, "estimate-specialist", specialistPassword);
+            duty(specialistToken, 4, 1);
             assertEquals(6, json(send(terminalToken, "POST", "/wait-estimates", both, null), 200).path("maximumMinutes").asInt());
+            db.sql("INSERT INTO kitchen_station_chef(station_id,chef_id) VALUES (:station,CAST(:chef AS uuid))")
+                    .param("station", station).param("chef", secondChef).update();
+            var allocated = json(send(terminalToken, "POST", "/orders", submitBody(input,
+                    json(send(terminalToken, "POST", "/order-quotes", input, null), 200)), UUID.randomUUID()), 201);
+            String allocatedEstimate = "/orders/" + allocated.path("id").asText() + "/wait-estimate";
+            String allocations = "/kitchen/items/" + allocated.at("/lines/0/id").asText() + "/allocations";
+            json(send(estimateToken, "POST", allocations, object().put("quantity", 1).put("expectedVersion", 1), null), 200);
+            json(send(specialistToken, "POST", allocations, object().put("quantity", 1).put("expectedVersion", 2), null), 200);
+            assertEquals(3, get(terminalToken, allocatedEstimate, 200).path("maximumMinutes").asInt());
+            for (String personal : java.util.List.of(estimateToken, specialistToken)) {
+                String allocation = get(personal, allocations, 200).at("/allocations/0/id").asText();
+                String route = allocations + "/" + allocation;
+                json(send(personal, "PATCH", route, object().put("action", "STARTED").put("expectedVersion", 1), null), 200);
+                if (personal.equals(specialistToken)) {
+                    db.sql("UPDATE order_item_allocation SET started_at=now()-interval '75 seconds' WHERE id=CAST(:id AS uuid)")
+                            .param("id", allocation).update();
+                    assertEquals(2, get(terminalToken, allocatedEstimate, 200).path("maximumMinutes").asInt());
+                }
+                json(send(personal, "PATCH", route, object().put("action", "READY").put("expectedVersion", 2), null), 200);
+            }
+            db.sql("DELETE FROM kitchen_station_chef WHERE station_id=:station AND chef_id=CAST(:chef AS uuid)")
+                    .param("station", station).param("chef", secondChef).update();
             var quote = json(send(terminalToken, "POST", "/order-quotes", input, null), 200);
             var accepted = json(send(terminalToken, "POST", "/orders", submitBody(input, quote), UUID.randomUUID()), 201);
             String path = "/orders/" + accepted.path("id").asText() + "/wait-estimate";
@@ -2268,6 +2291,8 @@ class OrderingPostgresTest {
             json(manager.send(managerPost("/admin/orders/" + later + "/rush", csrf, rush), HttpResponse.BodyHandlers.ofString()), 200);
             assertEquals(3, get(terminalToken, laterEstimate, 200).path("maximumMinutes").asInt());
             patch(item, "PREPARING", 1, 200);
+            db.sql("UPDATE staff_account SET available_until=now()+interval '1 hour' WHERE id=:chef")
+                    .param("chef", PREP_CHEF).update();
             db.sql("UPDATE accepted_order_item SET preparation_started_at=now() - interval '2 minutes' WHERE id=CAST(:id AS uuid)")
                     .param("id", item).update();
             assertEquals(4, get(terminalToken, path, 200).path("maximumMinutes").asInt());
