@@ -1522,6 +1522,32 @@ class OrderingPostgresTest {
     }
 
     @Test
+    void catalogCrossContactRemainsAdvisoryAndAcceptedSafetyEvidenceDoesNotChange() throws Exception {
+        String customer = terminal(true);
+        String visit = session(customer, "DINE_IN", 201);
+        UUID menu = dish();
+        db.sql("""
+                UPDATE catalog_item SET safety_review='{"ingredientsReviewed":true,"allergensReviewed":true,
+                  "crossContactReviewed":true,"optionsReviewed":true,"crossContact":["SOY"],
+                  "verifiedBy":"manager-fixture","verifiedAt":"2026-01-01T00:00:00Z","verifiedVersion":1,"stale":false}'
+                WHERE id=:id
+                """).param("id", menu).update();
+        var draft = draft(visit, menu);
+        draft.withObject("/visitAllergy").put("kind", "DISCLOSED").putArray("allergens").add("SOY");
+        var quote = json(send(customer, "POST", "/order-quotes", draft, null), 200);
+        var order = json(send(customer, "POST", "/orders", submitBody(draft, quote), UUID.randomUUID()), 201);
+        assertEquals("VERIFIED", order.at("/lines/0/allergyRisk/catalogSafety/status").asText());
+        assertEquals("SOY", order.at("/lines/0/allergyRisk/crossContactMatches/0").asText());
+        assertEquals("PENDING_ALLERGY_REVIEW", order.at("/lines/0/allergyReviewStatus").asText());
+        db.sql("UPDATE catalog_item SET allergens='[\"SOY\"]',edit_version=2 WHERE id=:id")
+                .param("id", menu).update();
+        problem(send(customer, "POST", "/order-quotes", draft, null), 422, "ALLERGEN_CONFLICT");
+        var retained = get(customer, "/orders/" + order.path("id").asText(), 200);
+        assertEquals(order.at("/lines/0/allergyRisk"), retained.at("/lines/0/allergyRisk"));
+        assertEquals("PENDING_ALLERGY_REVIEW", retained.at("/lines/0/allergyReviewStatus").asText());
+    }
+
+    @Test
     void rejectsIngredientAndSelectedOptionAllergensOnQuoteAndRevalidatesAtSubmission() throws Exception {
         String terminal = terminal(true);
         String session = session(terminal, "DINE_IN", 201);

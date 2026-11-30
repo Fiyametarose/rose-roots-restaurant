@@ -85,7 +85,10 @@ public final class DishDetailsScreen extends StackPane {
                     section(messages, "catalog.dietary", labels(safety.dietaryLabels(), Diet.values(), messages)),
                     allergenSection(messages, "catalog.contains", safety.contains()),
                     allergenSection(messages, "catalog.crossContact", safety.possibleCrossContact()));
-            if (!safety.allergenDataComplete()) {
+            if (safety.status() != null) {
+                info.getChildren().add(FoodCard.label(messages.text("catalog.safety." + safety.status().name()),
+                        "dish-description"));
+            } else if (!safety.allergenDataComplete()) {
                 info.getChildren().add(FoodCard.label(messages.text("catalog.incompleteAllergens"), "dish-description"));
             }
             if (item.spice() != null) {

@@ -23,13 +23,19 @@ public record MenuItem(String id, String categoryId, Cuisine cuisine, LocalizedT
     public enum Availability { AVAILABLE, SOLD_OUT, UNKNOWN }
     public enum Highlight { POPULAR, CHEFS_CHOICE }
 
-    /** Production providers supply only verified dietary labels and declared allergen metadata. */
+    public enum SafetyStatus { INCOMPLETE, NEEDS_REVIEW, VERIFIED, REVIEW_REQUIRED }
+
+    /** Recorded restaurant information and its separate verification status. */
     public record FoodSafety(Set<Diet> dietaryLabels, Set<Allergen> contains,
-                             Set<Allergen> possibleCrossContact, boolean allergenDataComplete) {
+                             Set<Allergen> possibleCrossContact, boolean allergenDataComplete, SafetyStatus status) {
         public FoodSafety {
             dietaryLabels = Set.copyOf(dietaryLabels);
             contains = Set.copyOf(contains);
             possibleCrossContact = Set.copyOf(possibleCrossContact);
+        }
+        public FoodSafety(Set<Diet> dietaryLabels, Set<Allergen> contains,
+                          Set<Allergen> possibleCrossContact, boolean allergenDataComplete) {
+            this(dietaryLabels, contains, possibleCrossContact, allergenDataComplete, null);
         }
     }
 

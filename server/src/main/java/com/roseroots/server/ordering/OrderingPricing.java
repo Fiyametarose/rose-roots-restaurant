@@ -226,8 +226,14 @@ class OrderingPricing {
             }
         }
         risk.set("ingredientMatches", matches(disclosed, known));
-        risk.set("crossContactMatches", matches(disclosed,
-                dish.sourceDetails() == null ? List.of() : dish.sourceDetails().reportedCrossContact()));
+        var crossContact = new ArrayList<>(dish.safety().crossContact());
+        if (dish.sourceDetails() != null && dish.sourceDetails().reportedCrossContact() != null) {
+            crossContact.addAll(dish.sourceDetails().reportedCrossContact());
+        }
+        risk.set("crossContactMatches", matches(disclosed, crossContact));
+        var evidence = risk.putObject("catalogSafety").put("status", dish.safety().status().name())
+                .put("dishVersion", dish.version());
+        if (dish.safety().verifiedVersion() != null) evidence.put("verifiedVersion", dish.safety().verifiedVersion());
         // The current catalog does not verify cross-contact and choice safety for every dish.
         return risk.put("unresolved", visit.path("kind").asText().equals("DISCLOSED")
                 || line.path("kind").asText().equals("DISCLOSED"));

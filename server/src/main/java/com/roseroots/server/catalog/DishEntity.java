@@ -29,6 +29,7 @@ class DishEntity {
     int displayOrder;
     String customerSourceId;
     @JdbcTypeCode(SqlTypes.JSON) SourceDetails sourceDetails;
+    @JdbcTypeCode(SqlTypes.JSON) SafetyReview safetyReview;
 
     protected DishEntity() {}
 
@@ -57,7 +58,8 @@ class DishEntity {
         return new Dish(id, categoryId, name, description, cuisine, price, servingSize, ingredients, allergens,
                 dietaryTags, preparation == null ? null : (preparation.durationSeconds() + 59) / 60,
                 preparation == null ? null : preparation.stationName(), availability, archived, customizationGroups,
-                imageReference, displayOrder, customerSourceId, sourceDetails, editVersion, includeProfile ? preparation : null);
+                imageReference, displayOrder, customerSourceId, sourceDetails, editVersion, includeProfile ? preparation : null,
+                DishSafety.view(this, includeProfile));
     }
 
     private static String optional(String value) {

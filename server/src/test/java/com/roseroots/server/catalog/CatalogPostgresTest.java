@@ -106,6 +106,72 @@ class CatalogPostgresTest {
     }
 
     @Test
+    void verifiesCatalogSafetyWithManagerVersioningAndRetainsItsHistory() throws Exception {
+        try (var connection = DriverManager.getConnection(schemaUrl(), DB_USER, DB_PASSWORD);
+             var statement = connection.prepareStatement("""
+                     INSERT INTO staff_account(id,username,staff_role,password_hash)
+                     VALUES (?,'safety-second-manager','MANAGER',?)
+                     """)) {
+            statement.setObject(1, UUID.randomUUID());
+            statement.setString(2, HASH);
+            statement.executeUpdate();
+        }
+        try (var manager = client(); var other = client(); var anonymous = client()) {
+            login(manager, "manager-test", 204);
+            login(other, "safety-second-manager", 204);
+            var input = dish().put("name", "Safety review fixture");
+            var created = write(manager, 201, "POST", "/admin/menu-items", input);
+            assertEquals("NEEDS_REVIEW", created.at("/safety/status").asText());
+            String path = "/admin/menu-items/" + created.path("id").asText();
+            input.remove("preparation");
+            input.put("expectedVersion", 1);
+            var verify = input.putObject("safetyUpdate").put("ingredientsReviewed", true).put("allergensReviewed", true)
+                    .put("crossContactReviewed", true).put("verify", true).put("verifiedBy", "client-supplied");
+            verify.putArray("crossContact").add("SOY");
+            login(anonymous, "kitchen-test", 403);
+            assertEquals(401, request(server, anonymous, "PATCH", path, input, true).statusCode());
+            write(manager, 400, "PATCH", path, input);
+            verify.put("optionsReviewed", true);
+            var incomplete = input.deepCopy();
+            incomplete.withArray("ingredients").removeAll();
+            write(manager, 400, "PATCH", path, incomplete);
+            var verified = write(manager, 200, "PATCH", path, input);
+            assertEquals("VERIFIED", verified.at("/safety/status").asText());
+            assertEquals("manager-test", verified.at("/safety/verifiedBy").asText());
+            assertEquals(2L, verified.at("/safety/verifiedVersion").asLong());
+            assertFalse(verified.at("/safety/verifiedAt").asText().isBlank());
+            var published = publicMenu(anonymous).path("items").valueStream()
+                    .filter(menu -> menu.path("id").equals(created.path("id"))).findFirst().orElseThrow();
+            assertEquals("VERIFIED", published.at("/safety/status").asText());
+            assertEquals("SOY", published.at("/safety/crossContact/0").asText());
+            assertFalse(published.path("safety").hasNonNull("verifiedBy"));
+            write(other, 409, "PATCH", path, input);
+            input.put("expectedVersion", 2);
+            verify.put("verify", false);
+            input.put("price", 220.25);
+            assertEquals("VERIFIED", write(manager, 200, "PATCH", path, input).at("/safety/status").asText());
+            input.put("expectedVersion", 3);
+            ((ObjectNode) input.at("/customizationGroups/0/choices/0")).putArray("allergens").add("MILK");
+            var changed = write(manager, 200, "PATCH", path, input);
+            assertEquals("REVIEW_REQUIRED", changed.at("/safety/status").asText());
+            assertEquals(2L, changed.at("/safety/verifiedVersion").asLong());
+            try (var connection = DriverManager.getConnection(schemaUrl(), DB_USER, DB_PASSWORD);
+                 var statement = connection.prepareStatement("""
+                         SELECT previous_data->'review'->>'status', resulting_data->'review'->>'status', changed_by
+                         FROM catalog_safety_audit WHERE item_id=? AND dish_version=4
+                         """)) {
+                statement.setObject(1, UUID.fromString(created.path("id").asText()));
+                try (var result = statement.executeQuery()) {
+                    assertTrue(result.next());
+                    assertEquals("VERIFIED", result.getString(1));
+                    assertEquals("REVIEW_REQUIRED", result.getString(2));
+                    assertEquals("manager-test", result.getString(3));
+                }
+            }
+        }
+    }
+
+    @Test
     void persistsDishesAuditAndOptionsAcrossSpringBootRestart() throws Exception {
         String itemId;
         try (var client = client()) {

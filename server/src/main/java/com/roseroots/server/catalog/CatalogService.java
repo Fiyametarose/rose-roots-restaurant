@@ -27,15 +27,20 @@ public class CatalogService {
     private final String currency;
     private final MenuImageService images;
     private final DishPreparation preparation;
+    private final org.springframework.jdbc.core.simple.JdbcClient jdbc;
+    private final tools.jackson.databind.json.JsonMapper json;
 
     CatalogService(CategoryRepository categories, DishRepository dishes, DishAuditRepository audit, MenuImageService images,
-                   DishPreparation preparation,
+                   DishPreparation preparation, org.springframework.jdbc.core.simple.JdbcClient jdbc,
+                   tools.jackson.databind.json.JsonMapper json,
                    @Value("${rose.catalog.currency}") String currency) {
         this.categories = categories;
         this.dishes = dishes;
         this.audit = audit;
         this.images = images;
         this.preparation = preparation;
+        this.jdbc = jdbc;
+        this.json = json;
         this.currency = Currency.getInstance(currency).getCurrencyCode();
     }
 
@@ -107,8 +112,9 @@ public class CatalogService {
         boolean create = id == null || sourceId != null;
         var dish = create ? new DishEntity() : findDish(id);
         if (!create && (input.expectedVersion() != null && input.expectedVersion() != dish.editVersion
-                || input.preparation() != null && input.expectedVersion() == null)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Reload this dish before saving its preparation settings.");
+                || (input.preparation() != null || input.safetyUpdate() != null || dish.safetyReview != null)
+                    && input.expectedVersion() == null)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Reload this dish before saving changes.");
         }
         if (sourceId == null && dish.customerSourceId == null
                 && (input.servingSize() == null || input.servingSize().isBlank())) {
@@ -128,6 +134,7 @@ public class CatalogService {
         validateCustomizations(input.customizationGroups());
         images.validateReference(input.imageReference(), dish.imageReference);
         Dish before = create ? null : dish.toView();
+        var beforeSafety = create ? null : DishSafety.evidence(dish.toView(null, true));
         var current = create ? null : preparation.read(List.of(dish.id), true).get(dish.id);
         dish.id = id == null ? UUID.randomUUID() : id;
         dish.apply(input);
@@ -136,7 +143,18 @@ public class CatalogService {
             dish.customerSourceId = sourceId;
             dish.sourceDetails = sourceDetails;
         }
+        boolean recipeChanged = DishSafety.recipeChanged(beforeSafety, DishSafety.evidence(dish.toView(null, true)));
+        DishSafety.apply(dish, input.safetyUpdate(), recipeChanged, actor);
         dishes.saveAndFlush(dish);
+        var afterSafety = DishSafety.evidence(dish.toView(null, true));
+        if (!afterSafety.equals(beforeSafety)) {
+            jdbc.sql("""
+                    INSERT INTO catalog_safety_audit (item_id, dish_version, changed_by, previous_data, resulting_data)
+                    VALUES (:id, :version, :actor, CAST(:before AS jsonb), CAST(:after AS jsonb))
+                    """).param("id", dish.id).param("version", dish.editVersion).param("actor", actor)
+                    .param("before", beforeSafety == null ? null : json.writeValueAsString(beforeSafety))
+                    .param("after", json.writeValueAsString(afterSafety)).update();
+        }
         var profile = preparation.save(dish.id, input.preparation(), dish.customizationGroups, current, actor);
         if (before != null) {
             recordChange(before, dish, actor, null);

@@ -56,9 +56,13 @@ public final class ConnectedCatalog implements MenuService {
         var dishId = id(item, "id");
         var description = localized(item, "description", "DISH/" + dishId, translations);
         var name = localized(item, "name", "DISH/" + dishId, translations);
+        var review = item.get("safety") instanceof JsonObject value ? value : null;
+        var status = review == null ? null : MenuItem.SafetyStatus.valueOf(string(review, "status"));
         var safety = new MenuItem.FoodSafety(
                 enums(item, "dietaryTags", MenuItem.Diet::valueOf),
-                enums(item, "allergens", MenuItem.Allergen::valueOf), Set.of(), false);
+                enums(item, "allergens", MenuItem.Allergen::valueOf),
+                review == null ? Set.of() : enums(review, "crossContact", MenuItem.Allergen::valueOf),
+                status == MenuItem.SafetyStatus.VERIFIED, status);
         var image = item.get("imageReference");
         var prep = item.get("prepMinutes");
         return new MenuItem(dishId, id(item, "categoryId"), MenuItem.Cuisine.valueOf(string(item, "cuisine")),

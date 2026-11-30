@@ -52,15 +52,30 @@ public final class CatalogData {
                             @Size(max = 80) String kitchenStation, @NotNull Availability availability,
                             @NotNull @Size(max = 30) List<@NotNull @Valid Customization> customizationGroups,
                             @Size(max = 1024) String imageReference, @NotNull @PositiveOrZero Integer displayOrder,
-                            @Positive Long expectedVersion, @Valid PreparationInput preparation) {
+                            @Positive Long expectedVersion, @Valid PreparationInput preparation, @Valid SafetyInput safetyUpdate) {
         public DishInput(UUID categoryId, String name, String description, Cuisine cuisine, BigDecimal price,
                          String servingSize, List<String> ingredients, List<Allergen> allergens, List<Diet> dietaryTags,
                          Integer prepMinutes, String kitchenStation, Availability availability,
                          List<Customization> customizationGroups, String imageReference, Integer displayOrder) {
             this(categoryId, name, description, cuisine, price, servingSize, ingredients, allergens, dietaryTags,
-                    prepMinutes, kitchenStation, availability, customizationGroups, imageReference, displayOrder, null, null);
+                    prepMinutes, kitchenStation, availability, customizationGroups, imageReference, displayOrder, null, null, null);
         }
     }
+
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties({"status", "verifiedBy", "verifiedAt", "verifiedVersion"})
+    public record SafetyInput(boolean ingredientsReviewed, boolean allergensReviewed, boolean crossContactReviewed,
+                              boolean optionsReviewed, @NotNull @Size(max=20) List<@NotNull Allergen> crossContact,
+                              boolean verify) {}
+
+    public enum SafetyStatus { INCOMPLETE, NEEDS_REVIEW, VERIFIED, REVIEW_REQUIRED }
+
+    public record SafetyReview(boolean ingredientsReviewed, boolean allergensReviewed, boolean crossContactReviewed,
+                               boolean optionsReviewed, List<Allergen> crossContact, String verifiedBy,
+                               String verifiedAt, Long verifiedVersion, boolean stale) {}
+
+    public record SafetyView(SafetyStatus status, boolean ingredientsReviewed, boolean allergensReviewed,
+                             boolean crossContactReviewed, boolean optionsReviewed, List<Allergen> crossContact,
+                             String verifiedBy, String verifiedAt, Long verifiedVersion) {}
 
     public record PreparationInput(@NotNull UUID stationId, @NotNull @Min(1) @Max(86400) Integer durationSeconds,
                                    @Min(1) @Max(86400) Integer upperDurationSeconds,
@@ -77,7 +92,7 @@ public final class CatalogData {
                        List<Diet> dietaryTags, Integer prepMinutes, String kitchenStation, Availability availability,
                        boolean archived, List<Customization> customizationGroups, String imageReference,
                        int displayOrder, String customerSourceId, SourceDetails sourceDetails, long version,
-                       Preparation preparation) {}
+                       Preparation preparation, SafetyView safety) {}
 
     public static UUID orderingId(String value, String namespace) {
         if (value.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) return UUID.fromString(value);

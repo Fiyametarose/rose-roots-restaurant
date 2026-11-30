@@ -50,8 +50,28 @@ final class DishEditor extends VBox {
         available.setValue(dish == null || text(dish, "availability").equals("AVAILABLE") ? "Available" : "Out of stock");
         var ingredients = new TextArea(String.join("\n", strings(dish, "ingredients")));
         ingredients.setPrefRowCount(3);
+        ingredients.setId("dish-safety-ingredients");
         ingredients.setPromptText("One ingredient per line");
-        var allergens = checkboxes(strings(dish, "allergens"), "NUTS", "MILK", "EGGS", "WHEAT", "SOY", "FISH", "SHELLFISH");
+        String[] allergenCodes = {"NUTS", "MILK", "EGGS", "WHEAT", "SOY", "FISH", "SHELLFISH"};
+        var allergens = checkboxes(strings(dish, "allergens"), allergenCodes);
+        var safety = dish != null && dish.get("safety") instanceof JsonObject review ? review : null;
+        var crossContact = checkboxes(strings(safety, "crossContact"), allergenCodes);
+        crossContact.setId("dish-safety-cross-contact");
+        var ingredientsReviewed = reviewCheck(safety, "ingredientsReviewed", "Ingredient list reviewed");
+        var allergensReviewed = reviewCheck(safety, "allergensReviewed", "Declared allergens reviewed");
+        var crossContactReviewed = reviewCheck(safety, "crossContactReviewed", "Cross-contact assessed");
+        var optionsReviewed = reviewCheck(safety, "optionsReviewed", "All listed options and their allergen declarations reviewed");
+        var verify = reviewCheck(null, "verify", "Verify safety information when I save");
+        var reviewStatus = switch (text(safety, "status")) {
+            case "VERIFIED" -> "Verified";
+            case "REVIEW_REQUIRED" -> "Review required after changes";
+            case "NEEDS_REVIEW" -> "Needs review";
+            default -> "Incomplete";
+        };
+        String verifier = text(safety, "verifiedBy");
+        var recorded = verifier.isBlank() ? "" : "Last verified by " + verifier + " · "
+                + java.time.format.DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM)
+                .withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.parse(text(safety, "verifiedAt")));
         var dietary = checkboxes(strings(dish, "dietaryTags"), "VEGETARIAN", "VEGAN", "GLUTEN_FREE", "DAIRY_FREE", "FASTING_FRIENDLY");
         var customizations = new CustomizationEditor(rows(dish, "customizationGroups"),
                 text(dish, "id"), rows(profile, "options"));
@@ -68,13 +88,18 @@ final class DishEditor extends VBox {
                 field("Display order", order),
                 field("Availability", available)));
         var photo = new DishPhotoPane(workspace, dish);
-        var metadata = panel("Images & Customization", content(
-                photo,
+        var safetyPanel = panel("Food safety", content(
+                label(reviewStatus, "field-label"),
+                safetyNote("An empty list does not establish that allergens are absent. Check the current recipe and every listed option before verifying."),
                 field("Ingredients", ingredients),
                 field("Declared allergens", allergens),
-                field("Dietary classifications", dietary),
-                sourceReview(dish),
-                customizations));
+                field("Recorded cross-contact risks", crossContact),
+                ingredientsReviewed, allergensReviewed, crossContactReviewed, optionsReviewed, verify,
+                safetyNote(recorded),
+                safetyNote("Changes to ingredients, allergens or options require renewed verification."),
+                sourceReview(dish)));
+        var metadata = new VBox(14, safetyPanel,
+                panel("Images & Customization", content(photo, field("Dietary classifications", dietary), customizations)));
 
         var save = button("Save Dish", () -> {
             try {
@@ -91,6 +116,12 @@ final class DishEditor extends VBox {
                 payload.add("ingredients", array(ingredients.getText().lines().map(String::strip)
                         .filter(value -> !value.isEmpty()).toList()));
                 payload.add("allergens", selections(allergens));
+                var safetyInput = new JsonObject();
+                safetyInput.add("crossContact", selections(crossContact));
+                for (var check : List.of(ingredientsReviewed, allergensReviewed, crossContactReviewed, optionsReviewed, verify)) {
+                    safetyInput.addProperty((String) check.getUserData(), check.isSelected());
+                }
+                payload.add("safetyUpdate", safetyInput);
                 payload.add("dietaryTags", selections(dietary));
                 var groups = customizations.payload();
                 payload.add("customizationGroups", groups);
@@ -127,16 +158,33 @@ final class DishEditor extends VBox {
         return new TextField(text(row, key));
     }
 
+    private static javafx.scene.control.Label safetyNote(String text) {
+        var note = label(text, "muted");
+        note.setWrapText(true);
+        note.setMaxWidth(Double.MAX_VALUE);
+        note.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
+        return note;
+    }
+
+    private static CheckBox reviewCheck(JsonObject safety, String key, String title) {
+        var check = new CheckBox(title);
+        check.setId("dish-safety-" + key);
+        check.setUserData(key);
+        check.setWrapText(true);
+        check.setSelected(safety != null && safety.has(key) && safety.get(key).getAsBoolean());
+        return check;
+    }
+
     private static VBox sourceReview(JsonObject dish) {
         var review = new VBox(5);
         if (dish != null && dish.get("sourceDetails") instanceof JsonObject source) {
             review.getChildren().add(label("Customer source metadata — unverified", "field-label"));
-            review.getChildren().add(label("Reported allergens: " + reported(source, "reportedAllergens")
-                    + " · Cross-contact: " + reported(source, "reportedCrossContact"), "muted"));
-            review.getChildren().add(label("Reported diets: " + reported(source, "reportedDietaryTags"), "muted"));
+            review.getChildren().add(safetyNote("Reported allergens: " + reported(source, "reportedAllergens")
+                    + " · Cross-contact: " + reported(source, "reportedCrossContact")));
+            review.getChildren().add(safetyNote("Reported diets: " + reported(source, "reportedDietaryTags")));
             if (source.get("reportedChoiceAllergens") instanceof JsonObject choices && !choices.isEmpty()) {
                 choices.keySet().stream().sorted().forEach(choice -> review.getChildren().add(
-                        label(choice + ": " + reported(choices, choice), "muted")));
+                        safetyNote(choice + ": " + reported(choices, choice))));
             }
         }
         review.setManaged(!review.getChildren().isEmpty());

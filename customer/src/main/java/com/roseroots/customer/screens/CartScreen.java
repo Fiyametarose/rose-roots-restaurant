@@ -269,6 +269,9 @@ public final class CartScreen extends StackPane {
         if (!dish.instructions().isBlank()) {
             details.getChildren().add(FoodCard.label(messages.text("cart.preparationNotes") + ": " + dish.instructions(), "dish-description"));
         }
+        var status = dish.item().safety().status();
+        if (status != null) details.getChildren().add(FoodCard.label(
+                messages.text("catalog.safety." + status.name()), "dish-description"));
         var review = review(line);
         var safety = reviewWarning(dish, review);
         if (!safety.isBlank()) details.getChildren().add(FoodCard.label(safety, "customization-warning"));
@@ -472,13 +475,14 @@ public final class CartScreen extends StackPane {
 
     private String reviewWarning(ConfiguredDish dish, AllergyReview review) {
         return Stream.of(
-                scopedRisk("custom.visitAllergies", dish, review.visitRisks()),
-                scopedRisk("custom.itemAllergies", dish, review.itemRisks()))
+                scopedRisk("custom.visitAllergies", dish, review.visitRisks(), review.visitDeclaration().disclosed()),
+                scopedRisk("custom.itemAllergies", dish, review.itemRisks(), review.itemDeclaration().disclosed()))
                 .filter(text -> !text.isBlank()).collect(Collectors.joining("\n"));
     }
 
-    private String scopedRisk(String scope, ConfiguredDish dish, ConfiguredDish.Review risks) {
-        if (!risks.requiresReview()) return "";
+    private String scopedRisk(String scope, ConfiguredDish dish, ConfiguredDish.Review risks, boolean disclosed) {
+        if (!risks.requiresReview()) return disclosed
+                ? messages.text(scope) + " · " + messages.text("confirm.chefSafetyReview") : "";
         var direct = dish.item().safety().contains().stream().filter(risks.ingredients()::contains).collect(Collectors.toSet());
         var options = dish.choices().stream().map(choice -> {
             var matching = choice.contains().stream().filter(risks.ingredients()::contains).collect(Collectors.toSet());

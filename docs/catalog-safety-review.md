@@ -1,0 +1,9 @@
+# Catalog safety review
+
+Use **Menu Management → Edit Dish → Food safety**. Record the ingredients, declared allergens and cross-contact assessment separately. Review each option in **Images & Customization**. The third column of an option records its declared allergens. The review checkbox covers the full set of listed options, including those with no declaration. Confirm the relevant checks and select **Verify safety information when I save**. An empty list by itself does not establish absence.
+
+Imported claims remain in **Customer source metadata — unverified**. Flyway V31 initializes no existing dish as verified. A material edit to ingredients, declared allergens, options or the safety assessment requires renewed verification. Trading and preparation-only changes retain the current safety status. The editor shows who last verified the dish and when. Saved verification is tied to the dish version and requires the current version on subsequent writes.
+
+The existing Manager-only catalog create/update APIs accept an optional `safetyUpdate` object with the four review flags, `crossContact` and `verify`. The separate `safety` response exposes the current status without turning an echoed catalog response into a verification request. The public menu omits the verifier and verification time. The additive PostgreSQL audit retains before and after safety details and the authenticated actor. New accepted lines capture the catalog status and versions in their existing safety snapshot. Existing accepted lines and Chef decisions stay as recorded.
+
+Quoted and submitted orders still evaluate the base recipe and only selected options. A known conflict or matching unverified option report still blocks checkout. Recorded cross-contact is advisory and an allergy disclosure still requires Chef review, even for verified dishes. Manager verification of catalog data never clears an order's hold.

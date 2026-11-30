@@ -4448,6 +4448,20 @@
           "unresolved"
         ],
         "properties": {
+          "catalogSafety": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["status", "dishVersion"],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["INCOMPLETE", "NEEDS_REVIEW", "VERIFIED", "REVIEW_REQUIRED"]
+              },
+              "dishVersion": {"type": "integer", "minimum": 1},
+              "verifiedVersion": {"type": "integer", "minimum": 1}
+            },
+            "description": "Catalog safety state captured at acceptance or accepted-item edit. Omitted for historical items created before V31."
+          },
           "ingredientMatches": {
             "type": "array",
             "items": {
