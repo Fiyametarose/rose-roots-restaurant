@@ -6184,13 +6184,13 @@
                   "title": "Unprocessable Entity",
                   "status": 422,
                   "code": "ALLERGEN_CONFLICT",
-                  "detail": "The selected configuration conflicts with a declared allergy.",
+                  "detail": "A selected configuration was blocked because of a declared allergy.",
                   "traceId": "00000000-0000-4000-8000-000000000101",
                   "violations": [
                     {
                       "pointer": "/lines/0",
                       "code": "ALLERGEN_CONFLICT",
-                      "message": "Declared allergens in this configuration: MILK."
+                      "message": "Catalog ingredient or option conflicts with declared allergens: MILK."
                     }
                   ]
                 }

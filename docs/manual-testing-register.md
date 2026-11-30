@@ -1,0 +1,53 @@
+# Consolidated manual testing register
+
+Status is provisional where a workflow has yet to be checked against its full acceptance criteria. Evidence from the local V29 clean export and V30 audit walkthrough is noted where it applies. The deployed installation is outside this register's test scope.
+
+| # | Requirement | Status | Evidence or open check |
+|---|---|---|---|
+| 1 | Quantity-based Chef claims | Outstanding | Ownership is per line in V19. Portion claims, versioning and history need a contract. |
+| 2 | Mixed-station orders | Partial | Station routing and whole-order READY exist. Coordinated multi-station desktop acceptance remains. |
+| 3 | Kitchen Configuration clipping | Outstanding | Prior screenshot in commit `735e631` verification shows the configuration content clipped. |
+| 4 | Automatic Manager updates | Partial | Dashboard polls. Verify other pages and protection of unsaved forms. |
+| 5 | Staff & Security layout | Partial | Existing staff and workstation administration. Usability and compact layout remain. |
+| 6 | Permissions information | Outstanding | Integrate role explanations into account management. |
+| 7 | Workstation management | Partial | Provisioning and revocation exist. Review expiry and device-versus-staff wording. |
+| 8 | Complete allergen information | Partial | Catalog and imported reports exist. Verified provenance, completeness and option/cross-contact editing remain. |
+| 9 | Checkout allergy warnings | Partial | PostgreSQL regression `rejectsIngredientAndSelectedOptionAllergensOnQuoteAndRevalidatesAtSubmission` and packaged Windows run `95d3b3c6` verified the distinction between catalog conflicts and unverified option reports. Localized details, missing data and declaration scope still need review. |
+| 10 | Allergy-rejected items | Partial | Decline, payable exclusion and handoff-based reviews exist. Verify explanation and review behavior in the packaged workflow. |
+| 11 | Shared READY notifications | Partial | Workstation alerts implemented in `0623253`. Dedicated shared-mode acceptance remains. |
+| 12 | Sound and speech reliability | Partial | Packaged V29 sent a chime and speech to Windows audio. Human listening, settings and simultaneous events remain. |
+| 13 | Disconnection recovery | Partial | Polling reconciliation exists. An order handed off during a disconnect can be missed. |
+| 14 | Authorized Waiter cash collection | Outstanding | Manager confirmation exists. Waiter authorization and actual collector workflow need review with item 15. |
+| 15 | Cash accountability | Outstanding | Existing audit records the confirming Manager. Collector and verifier separation remains. |
+| 16 | Manager operational audit | Partial | V30 `d5514cea90612ee392eec8864d48071fe46c6ac7` persisted the authenticated Chef ID in a packaged PostgreSQL walkthrough. Consolidated Manager history remains. |
+| 17 | Supervisor audit | Partial | Existing History & Sync and preparation details. Consolidated scope and redaction need verification. |
+| 18 | Multiple bills and visit closure | Deferred | Separate reviewed workflow before implementation. |
+| 19 | Review dialog usability | Unverified | Verify Submit at compact size and with keyboard. |
+| 20 | Rate & Review placement | Partial | Dish, order and restaurant feedback exist. Placement and distinctions need acceptance. |
+| 21 | Reviews on each menu dish | Outstanding | Define public projection and permitted comments. |
+| 22 | Kitchen staff header | Partial | Role, duty, notifications and switching exist. Layout acceptance remains. |
+| 23 | Windows application branding | Unverified | Check application, taskbar and shortcuts in packaged Windows clients. |
+| 24 | Receipt recovery | Partial | Secure recovery exists. Wording and Manager dialog usability remain. |
+| 25 | Timestamp consistency | Unverified | Compare UTC storage, local presentation and DELAYED calculations. |
+| 26 | Optional Hot/Cold filter | Outstanding | Decide on separate serving-temperature metadata. |
+| 27 | Full manual acceptance | Unverified | Packaged local two-client proof exists. Physical three-PC acceptance, keyboard and human audio remain. |
+| 28 | Waiter Live Orders | Partial | Server scopes tickets and Handoff shows queue counts. Per-order preparation view remains. |
+| 29 | Customer delay complaints | Outstanding | Assistance exists. Complaint, response and escalation workflow needs a contract. |
+| 30 | Order Priority identification | Partial | Human order IDs exist. Verify destination, items, quantities and priority history together. |
+| 31 | Simplify Staff & Security | Outstanding | Address with items 5–7. |
+| 32 | Incomplete translations | Partial | V29 includes Kiswahili and four packaged welcome screens were checked. Dynamic and screen coverage remain. |
+| 33 | Restaurant logo changes | Partial | Branding persistence exists. Verify replacement/removal propagation and distinction from app icon. |
+| 34 | Review identification | Partial | Separate feedback types exist. Verify displayed dish attribution for order reviews. |
+| 35 | Payment and receipt window | Partial | Packaged verified receipts exist. Improve presentation without altering settlement. |
+| 36 | Service-mode warning localization | Unverified | Check all four locales and preservation of open orders and payments. |
+| 37 | Mixed service and Takeaway fees | Blocked in part | Separate workflow design and transparent pricing. Billing-dependent changes wait for item 18. |
+| 38 | Takeaway handoff confirmation | Partial | V29 packaged collection verified with pickup reference. Confirm the complete dialog contents. |
+| 39 | Dynamic waiting-time calculation | Partial | V14 estimates exist. Quantity ownership in item 1 affects batch/progress accounting. |
+
+## Delivery order
+
+1. Food safety and Chef accountability (8–10, safety portion of 16). Preserve the distinction between known conflicts and unverified data before extending the catalog model.
+2. Cash authorization and operational history (14–17) within the current settlement contract. Keep payment identity, actual collector and verifier attributable to the authenticated actor.
+3. Preparation quantities, station coordination, estimates and Kitchen/Waiter operations (1–2, 11–13, 22, 25, 28–30, 38–39).
+4. Manager, Customer, localization and final acceptance passes (3–7, 19–24, 26–27, 31–36).
+5. Review item 18 separately. Item 37 changes that affect charge allocation or visit closure depend on that decision.

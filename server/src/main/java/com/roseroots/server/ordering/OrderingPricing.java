@@ -103,19 +103,13 @@ class OrderingPricing {
                     .put("name", dish.name()).put("quantity", quantity).put("baseUnitMinor", baseUnit)
                     .put("extendedMinor", extended);
             pricing.set("options", options);
-            ObjectNode risk = risk(dish, visit, allergy, options);
-            if (!risk.path("ingredientMatches").isEmpty()) {
-                var names = new ArrayList<String>();
-                risk.path("ingredientMatches").forEach(tag -> names.add(tag.asText()));
-                violations.add(object().put("pointer", "/lines/" + lines.size()).put("code", "ALLERGEN_CONFLICT")
-                        .put("message", "Declared allergens in this configuration: " + String.join(", ", names) + "."));
-            }
+            ObjectNode risk = risk(dish, visit, allergy, options, violations, lines.size());
             lines.add(new Line(itemId, pricing, allergy, instructions, risk,
                     dish.ingredients() != null && dish.ingredients().stream().anyMatch(value -> !value.isBlank())));
         }
         if (!violations.isEmpty()) {
             throw new OrderingProblem(422, "ALLERGEN_CONFLICT",
-                    "The selected configuration conflicts with a declared allergy.", violations);
+                    "A selected configuration was blocked because of a declared allergy.", violations);
         }
         return new Price(List.copyOf(lines), subtotal);
     }
@@ -191,12 +185,14 @@ class OrderingPricing {
         return node;
     }
 
-    private static ObjectNode risk(Dish dish, JsonNode visit, JsonNode line, ArrayNode selectedOptions) {
+    private static ObjectNode risk(Dish dish, JsonNode visit, JsonNode line, ArrayNode selectedOptions,
+                                   ArrayNode violations, int lineIndex) {
         var disclosed = new LinkedHashSet<String>();
         visit.get("allergens").forEach(tag -> disclosed.add(tag.asText()));
         line.get("allergens").forEach(tag -> disclosed.add(tag.asText()));
         ObjectNode risk = object();
         var known = new ArrayList<>(dish.allergens());
+        var unverified = new ArrayList<Allergen>();
         var selected = new HashSet<String>();
         selectedOptions.forEach(option -> selected.add(option.path("groupId").asText() + "/" + option.path("optionId").asText()));
         var reported = dish.sourceDetails() == null || dish.sourceDetails().reportedChoiceAllergens() == null
@@ -207,16 +203,33 @@ class OrderingPricing {
                 UUID optionId = com.roseroots.server.catalog.CatalogData.orderingId(choice.id(), groupId + "/option/");
                 if (selected.contains(groupId + "/" + optionId)) {
                     known.addAll(choice.allergens());
-                    known.addAll(reported.getOrDefault(choice.id(), List.of()));
+                    unverified.addAll(reported.getOrDefault(choice.id(), List.of()));
                 }
             }
         }
-        risk.set("ingredientMatches", matches(disclosed, known));
+        var ingredientMatches = matches(disclosed, known);
+        risk.set("ingredientMatches", ingredientMatches);
+        addAllergyViolation(violations, lineIndex, ingredientMatches, "Catalog ingredient or option conflicts with declared allergens: ");
+        var unverifiedMatches = matches(disclosed, unverified);
+        var additionalMatches = array();
+        unverifiedMatches.forEach(tag -> {
+            if (!ingredientMatches.valueStream().anyMatch(tag::equals)) additionalMatches.add(tag);
+        });
+        addAllergyViolation(violations, lineIndex, additionalMatches,
+                "A selected option has an unverified report involving these declared allergens: ");
         risk.set("crossContactMatches", matches(disclosed,
                 dish.sourceDetails() == null ? List.of() : dish.sourceDetails().reportedCrossContact()));
         // The current catalog does not verify cross-contact and choice safety for every dish.
         return risk.put("unresolved", visit.path("kind").asText().equals("DISCLOSED")
                 || line.path("kind").asText().equals("DISCLOSED"));
+    }
+
+    private static void addAllergyViolation(ArrayNode violations, int lineIndex, ArrayNode allergens, String message) {
+        if (allergens.isEmpty()) return;
+        var names = new ArrayList<String>();
+        allergens.forEach(tag -> names.add(tag.asText()));
+        violations.add(object().put("pointer", "/lines/" + lineIndex).put("code", "ALLERGEN_CONFLICT")
+                .put("message", message + String.join(", ", names) + "."));
     }
 
     private static ArrayNode matches(Set<String> disclosed, List<Allergen> reported) {

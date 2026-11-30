@@ -1537,10 +1537,25 @@ class OrderingPostgresTest {
                 .put("groupId", group).putArray("optionIds").add(legacyId(group + "/option/", "honey"));
         JsonNode quote = json(send(terminal, "POST", "/order-quotes", draft, null), 200);
         db.sql("""
+                UPDATE catalog_item SET source_details='{"reportedChoiceAllergens":{"honey":["EGGS"]}}' WHERE id=:id
+                """).param("id", dish).update();
+        var reported = send(terminal, "POST", "/order-quotes", draft, null);
+        problem(reported, 422, "ALLERGEN_CONFLICT");
+        assertEquals("A selected option has an unverified report involving these declared allergens: EGGS.",
+                parse(reported.body()).at("/violations/0/message").asText());
+        problem(send(terminal, "POST", "/orders", submitBody(draft, quote), UUID.randomUUID()), 422, "ALLERGEN_CONFLICT");
+        var unselected = draft.deepCopy();
+        ((ObjectNode) unselected.withArray("lines").get(0)).withArray("selections").removeAll();
+        json(send(terminal, "POST", "/order-quotes", unselected, null), 200);
+        db.sql("""
                 UPDATE catalog_item SET customization_groups =
                     jsonb_set(customization_groups, '{0,choices,0,allergens}', '["EGGS"]') WHERE id = :id
                 """).param("id", dish).update();
-        problem(send(terminal, "POST", "/order-quotes", draft, null), 422, "ALLERGEN_CONFLICT");
+        var known = send(terminal, "POST", "/order-quotes", draft, null);
+        problem(known, 422, "ALLERGEN_CONFLICT");
+        assertEquals("Catalog ingredient or option conflicts with declared allergens: EGGS.",
+                parse(known.body()).at("/violations/0/message").asText());
+        assertEquals(1, parse(known.body()).path("violations").size());
         problem(send(terminal, "POST", "/orders", submitBody(draft, quote), UUID.randomUUID()), 422, "ALLERGEN_CONFLICT");
     }
 
