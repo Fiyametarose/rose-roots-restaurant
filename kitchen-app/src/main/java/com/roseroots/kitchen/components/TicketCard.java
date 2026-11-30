@@ -158,7 +158,9 @@ public final class TicketCard extends VBox {
             row.getChildren().add(button);
         }
         if (item.server() != null && !item.server().cleared()) {
-            details.getChildren().add(label("Allergy review: " + item.server().allergyReviewStatus()
+            details.getChildren().add(label("DECLINED".equals(item.server().allergyReviewStatus())
+                    ? "Declined — Allergy Safety. Do not prepare or hand off."
+                    : "Allergy review: " + item.server().allergyReviewStatus()
                     + (item.server().unresolvedRisk() ? " · Unresolved risk" : ""), "allergen"));
         }
         details.getStyleClass().add("item-row");

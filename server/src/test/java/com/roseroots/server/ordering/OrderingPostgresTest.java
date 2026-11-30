@@ -572,7 +572,7 @@ class OrderingPostgresTest {
                     .at("/lines/0/id").asText();
             problem(review(legacy, item, "APPROVE", 1), 403, "FORBIDDEN");
             problem(review(workstation, item, "APPROVE", 1), 403, "FORBIDDEN");
-            json(review(personal, item, "APPROVE", 1), 200);
+            json(review(personal, item, "DECLINE", 1), 200);
             assertEquals(UUID.fromString(chef), db.sql("""
                     SELECT reviewer_staff_id FROM order_item_allergy_review WHERE item_id=CAST(:item AS uuid)
                     """).param("item", item).query(UUID.class).single());
@@ -588,6 +588,13 @@ class OrderingPostgresTest {
                     SELECT s.username FROM order_item_allergy_review r JOIN staff_account s ON s.id=r.reviewer_staff_id
                     WHERE r.item_id=CAST(:item AS uuid) AND s.archived_at IS NOT NULL
                     """).param("item", item).query(String.class).single());
+            String order = db.sql("SELECT order_id::text FROM accepted_order_item WHERE id=CAST(:item AS uuid)")
+                    .param("item", item).query(String.class).single();
+            var managerDetail = json(bootstrap.send(request("/admin/orders/" + order, null).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()), 200);
+            assertEquals("integration-chef", managerDetail.at("/items/0/allergyDecline/chef").asText());
+            assertEquals("Private fixture reason", managerDetail.at("/items/0/allergyDecline/reason").asText());
+            assertEquals(2, managerDetail.at("/items/0/allergyDecline/itemVersion").asInt());
             staffWrite(bootstrap, csrf, "PATCH", chefPath, object().put("state", "ACTIVE").put("expectedVersion", 3)
                     .put("password", token()), 409);
             assertTrue(staffWrite(bootstrap, csrf, "PATCH", chefPath, object().put("state", "DEACTIVATED")
@@ -1628,11 +1635,80 @@ class OrderingPostgresTest {
         assertEquals(21025, declined.at("/order/lines/1/pricing/extendedMinor").asLong());
         assertEquals(21025, get(terminal, "/sessions/" + session + "/bill", 200).at("/totals/totalMinor").asLong());
         assertEquals("DECLINED", get(terminal, "/orders/" + order, 200).at("/lines/1/allergyReviewStatus").asText());
+        problem(review(CHEF_TOKEN, second, "DECLINE", 1), 409, "VERSION_CONFLICT");
+        problem(review(CHEF_TOKEN, second, "DECLINE", 2), 409, "INVALID_TRANSITION");
+        var waiterTicket = get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("tickets").valueStream()
+                .filter(ticket -> order.equals(ticket.at("/order/id").asText())).findFirst().orElseThrow();
+        assertEquals("DECLINED", waiterTicket.at("/order/lines/1/allergyReviewStatus").asText());
+        assertFalse(waiterTicket.toString().contains("Private fixture reason"));
+        assertTrue(waiterTicket.at("/order/lines/1/allergy/allergens").isEmpty());
         assertFalse(declined.toString().contains("Private fixture reason"));
         assertEquals(2L, db.sql("""
                 SELECT count(*) FROM order_item_allergy_review r JOIN ordering_credential c ON c.id = r.reviewer_id
                 WHERE c.token_sha256 = :hash AND r.reason = 'Private fixture reason'
-                """).param("hash", digest(CHEF_RAW)).query(Long.class).single());
+                    AND r.item_id IN (CAST(:first AS uuid), CAST(:second AS uuid))
+                """).param("hash", digest(CHEF_RAW)).param("first", first).param("second", second)
+                .query(Long.class).single());
+        var served = json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff",
+                transition("SERVED", declined.at("/order/version").asInt()), null), 200);
+        assertEquals("SERVED", served.at("/order/lines/0/preparationStatus").asText());
+        assertEquals("CANCELLED", served.at("/order/lines/1/preparationStatus").asText());
+        String prefix = "/sessions/" + session;
+        long billVersion = get(terminal, prefix + "/payable-balance", 200).path("billVersion").asLong();
+        var payment = json(send(terminal, "POST", prefix + "/payments", object().put("method", "CASH")
+                .put("expectedBillVersion", billVersion), UUID.randomUUID()), 201);
+        try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
+            managerLogin(manager);
+            var csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+            var settled = json(manager.send(managerPost("/staff/payments/" + payment.path("id").asText()
+                    + "/confirm-cash", csrf, object().put("expectedVersion", 1).put("expectedBillVersion", billVersion)),
+                    HttpResponse.BodyHandlers.ofString()), 200);
+            var receipt = get(terminal, prefix + "/receipts/" + settled.path("receiptId").asText(), 200);
+            assertEquals(21025, receipt.path("amountMinor").asLong());
+            assertEquals(1, receipt.path("lines").size());
+            assertEquals(first, receipt.at("/lines/0/itemId").asText());
+            problem(review(CHEF_TOKEN, second, "DECLINE", 2), 409, "ALREADY_SETTLED");
+            assertEquals(receipt, get(terminal, prefix + "/receipts/" + settled.path("receiptId").asText(), 200));
+        }
+    }
+
+    @Test
+    void allDeclinedOrderIsRetainedWithoutPaymentAndAllowsAnAlternative() throws Exception {
+        String customer = terminal(true);
+        String visit = session(customer, "DINE_IN", 201);
+        var draft = draft(visit, dish());
+        ((ObjectNode) draft.at("/lines/0")).withObject("/allergy").put("kind", "DISCLOSED").putArray("allergens").add("SOY");
+        var quoted = json(send(customer, "POST", "/order-quotes", draft, null), 200);
+        var placed = json(send(customer, "POST", "/orders", submitBody(draft, quoted), UUID.randomUUID()), 201);
+        String order = placed.path("id").asText();
+        String line = placed.at("/lines/0/id").asText();
+        problem(review(STAFF_TOKEN, line, "DECLINE", 1), 403, "FORBIDDEN");
+        var declined = json(review(CHEF_TOKEN, line, "DECLINE", 1), 200);
+        assertEquals("CANCELLED", declined.at("/order/status").asText());
+        problem(send(PREP_TOKEN, "POST", "/kitchen/items/" + line + "/ownership",
+                object().put("action", "CLAIMED").put("expectedVersion", 2), null), 409, "INVALID_TRANSITION");
+        problem(send(PREP_TOKEN, "PATCH", itemPath(line), transition("PREPARING", 2), null), 409, "REVIEW_REQUIRED");
+        problem(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff",
+                transition("SERVED", declined.at("/order/version").asInt()), null), 409, "INVALID_TRANSITION");
+        var read = get(customer, "/orders/" + order, 200);
+        assertEquals("DECLINED", read.at("/lines/0/allergyReviewStatus").asText());
+        assertFalse(read.at("/lines/0/billable").asBoolean());
+        assertFalse(read.toString().contains("Private fixture reason"));
+        assertTrue(get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("tickets").valueStream()
+                .noneMatch(ticket -> order.equals(ticket.at("/order/id").asText())));
+        var history = get(HANDOFF_TOKEN, "/kitchen/history", 200).path("tickets").valueStream()
+                .filter(ticket -> order.equals(ticket.at("/order/id").asText())).findFirst().orElseThrow();
+        assertEquals("DECLINED", history.at("/order/lines/0/allergyReviewStatus").asText());
+        assertFalse(history.toString().contains("Private fixture reason"));
+        String base = "/sessions/" + visit;
+        assertEquals(0, get(customer, base + "/bill", 200).at("/totals/totalMinor").asLong());
+        var bill = get(customer, base + "/payable-balance", 200);
+        problem(send(customer, "POST", base + "/payments", object().put("method", "CASH")
+                .put("expectedBillVersion", bill.path("billVersion").asLong()), UUID.randomUUID()), 409, "NOTHING_DUE");
+        problem(send(customer, "POST", base + "/orders/" + order + "/items/" + line + "/feedback",
+                object().put("rating", 5), UUID.randomUUID()), 422, "REVIEW_NOT_ELIGIBLE");
+        assertNotEquals(order, submitNew(customer, visit, dish()));
+        assertEquals("CANCELLED", get(customer, "/orders/" + order, 200).path("status").asText());
     }
 
     private static HttpResponse<String> review(String token, String item, String decision, int version) throws Exception {

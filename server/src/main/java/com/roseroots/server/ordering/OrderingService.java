@@ -833,7 +833,7 @@ class OrderingService {
         ArrayNode list = array();
         rows.stream().limit(limit).forEach(row -> {
             ObjectNode entry = kitchen ? row.ticket(now) : row.order();
-            if (limited) redactOperationsTicket(entry);
+            if (limited) redactOperationsTicket(entry, waiter);
             if (history) entry.put("completedAt", row.completedAt());
             list.add(entry);
         });
@@ -844,16 +844,17 @@ class OrderingService {
                 ? encodeCursor(cursorScope, rows.get(limit - 1).sequence(), cursor.through()) : null);
     }
 
-    private static void redactOperationsTicket(ObjectNode ticket) {
+    private static void redactOperationsTicket(ObjectNode ticket, boolean showDeclines) {
         var order = (ObjectNode) ticket.path("order");
         order.retain("id", "sessionId", "version", "status", "mode", "acceptedAt", "orderNumber", "lines");
         order.putObject("visitAllergy").put("other", "").putArray("allergens");
         ticket.remove("itemChefs");
         order.path("lines").forEach(value -> {
             var line = (ObjectNode) value;
+            boolean declined = showDeclines && "DECLINED".equals(line.path("allergyReviewStatus").asText());
             line.retain("id", "version", "preparationStatus", "pricing");
             ((ObjectNode) line.path("pricing")).retain("name", "quantity").putArray("options");
-            line.put("preparationInstructions", "").put("allergyReviewStatus", "NOT_REQUIRED");
+            line.put("preparationInstructions", "").put("allergyReviewStatus", declined ? "DECLINED" : "NOT_REQUIRED");
             line.putObject("allergy").put("other", "").putArray("allergens");
             var risk = line.putObject("allergyRisk").put("unresolved", false);
             risk.putArray("ingredientMatches");

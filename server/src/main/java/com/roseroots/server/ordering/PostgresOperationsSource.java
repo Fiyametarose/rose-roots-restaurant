@@ -84,15 +84,32 @@ class PostgresOperationsSource implements OperationsSource {
     private Detail detail(VisitOrder visit) {
         Row row = visit.row();
         UUID session = visit.session();
-        var lines = jdbc.sql("SELECT pricing,instructions,preparation_status FROM accepted_order_item WHERE order_id=:id ORDER BY position")
+        var lines = jdbc.sql("""
+                SELECT i.pricing,i.instructions,i.preparation_status,i.allergy_review_status,
+                       decision.reviewed_at,decision.reason,decision.order_version,decision.resulting_version,
+                       chef.username AS reviewer_name
+                FROM accepted_order_item i
+                LEFT JOIN LATERAL (
+                    SELECT reviewed_at,reason,order_version,resulting_version,reviewer_staff_id
+                    FROM order_item_allergy_review WHERE item_id=i.id AND decision='DECLINE'
+                    ORDER BY resulting_version DESC LIMIT 1
+                ) decision ON i.allergy_review_status='DECLINED'
+                LEFT JOIN staff_account chef ON chef.id=decision.reviewer_staff_id
+                WHERE i.order_id=:id ORDER BY i.position
+                """)
                 .param("id", row.id()).query((result, index) -> {
                     var price = OrderingJson.parse(result.getString("pricing"));
                     var choices = new ArrayList<SelectedOption>();
                     price.path("options").forEach(option -> choices.add(new SelectedOption(option.path("name").asText(),
                             option.path("unitAdjustmentMinor").longValue())));
+                    var reviewed = result.getObject("reviewed_at", OffsetDateTime.class);
+                    var decline = "DECLINED".equals(result.getString("allergy_review_status"))
+                            ? new AllergyDecline(result.getString("reviewer_name"), reviewed == null ? null : reviewed.toInstant(),
+                                    result.getString("reason"), result.getObject("order_version", Long.class),
+                                    result.getObject("resulting_version", Long.class)) : null;
                     return new Line(price.path("name").asText(), price.path("quantity").asInt(), price.path("baseUnitMinor").longValue(),
                             List.copyOf(choices), result.getString("instructions"), OrderStatus.valueOf(result.getString("preparation_status")),
-                            price.path("extendedMinor").longValue());
+                            price.path("extendedMinor").longValue(), decline);
                 }).list();
         var history = new ArrayList<StatusChange>();
         history.add(new StatusChange(row.submittedAt(), OrderStatus.RECEIVED));

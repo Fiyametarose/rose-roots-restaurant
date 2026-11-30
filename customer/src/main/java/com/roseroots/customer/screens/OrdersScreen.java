@@ -45,6 +45,7 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
     private enum Filter { ALL, CURRENT, RECENT }
 
     private final CustomerState customer;
+    private final Runnable browseMenu;
     private final TerminalSession session;
     private final OrderTrackingService service;
     private final Messages messages;
@@ -85,6 +86,7 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
                         Consumer<Locale> language, Runnable home, Runnable menu, Runnable cart,
                         Consumer<String> category, boolean fixture) {
         this.customer = customer;
+        this.browseMenu = menu;
         this.session = customer.terminalSession();
         this.service = service;
         messages = new Messages(customer.locale());
@@ -384,17 +386,16 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
 
     private VBox item(Ordering.Accepted order, Ordering.AcceptedLine line) {
         var price = line.pricing();
+        if (line.review() == Ordering.Review.DECLINED) return declinedItem(order, line);
         String detail = statusText(line.preparation());
-        if (line.billable() && line.review() != Ordering.Review.DECLINED) detail += "  ·  " + money(price.extendedMinor());
+        if (line.billable()) detail += "  ·  " + money(price.extendedMinor());
         var item = new VBox(3, row(price.name() + "  ×" + price.quantity(), detail, "dish-description"));
         item.getStyleClass().add("orders-item");
         price.options().forEach(option -> item.getChildren().add(FoodCard.label(option.name(), "catalog-muted")));
-        if (line.review() == Ordering.Review.DECLINED
-                || line.preparation() != Ordering.Status.CANCELLED && line.review() != Ordering.Review.NOT_REQUIRED) {
+        if (line.preparation() != Ordering.Status.CANCELLED && line.review() != Ordering.Review.NOT_REQUIRED) {
             String key = "orders.review." + line.review().name().toLowerCase(Locale.ROOT);
             var reviewStyle = switch (line.review()) {
                 case APPROVED_FOR_PREPARATION -> "orders-review-approved";
-                case DECLINED -> "orders-review-declined";
                 default -> "orders-review";
             };
             item.getChildren().add(label(key, reviewStyle));
@@ -435,6 +436,26 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
             item.getChildren().add(explanation);
         }
         if (feedback != null) item.getChildren().add(feedbackAction(order, line));
+        return item;
+    }
+
+    private VBox declinedItem(Ordering.Accepted order, Ordering.AcceptedLine line) {
+        var price = line.pricing();
+        var title = FoodCard.label(number(order) + " · " + messages.text("orders.review.declined"),
+                "orders-review-declined");
+        var item = new VBox(6, title, FoodCard.label(price.name() + " ×" + price.quantity(), "dish-description"),
+                label("orders.decline.reason", "dish-description"));
+        item.getStyleClass().add("orders-item");
+        if (!line.billable()) item.getChildren().add(label("orders.decline.billing", "dish-description"));
+        price.options().forEach(option -> item.getChildren().add(FoodCard.label(option.name(), "catalog-muted")));
+        var actions = new FlowPane(6, 6);
+        if (session != null && session.allowsCart()) {
+            actions.getChildren().add(CustomerShell.action(messages.text("orders.decline.alternatives"), false, browseMenu));
+        }
+        actions.getChildren().addAll(CustomerShell.action(messages.text("orders.viewBill"), false, () -> showBill(true)),
+                CustomerShell.action(messages.text("catalog.assistance"), false, () ->
+                        new com.roseroots.customer.components.AssistanceDialog(getScene().getWindow(), customer, false).show()));
+        item.getChildren().add(actions);
         return item;
     }
 

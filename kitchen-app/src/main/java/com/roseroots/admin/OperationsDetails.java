@@ -62,10 +62,20 @@ final class OperationsDetails extends VBox {
 
     private Node line(JsonObject item) {
         var elements = new ArrayList<Node>();
+        var decline = object(item, "allergyDecline");
         elements.add(label(value(item, "quantity") + " × " + value(item, "name"), "catalog-emphasis"));
         elements.add(fields(entry("Confirmed unit price", amount(item, "baseUnitMinor", currency)),
-                entry("Confirmed line total", amount(item, "extendedMinor", currency)),
+                entry(decline == null ? "Confirmed line total" : "Original line amount", amount(item, "extendedMinor", currency)),
                 entry("Preparation", state(text(item, "preparationStatus")))));
+        if (decline != null) {
+            String chef = text(decline, "chef");
+            elements.add(label("Declined — Allergy Safety · Excluded from payable amount", "catalog-emphasis"));
+            elements.add(fields(entry("Chef", chef.isBlank() ? "Staff identity unavailable" : chef),
+                    entry("Decision time", timestamp(decline, "reviewedAt")),
+                    entry("Private reason", value(decline, "reason")),
+                    entry("Order version", value(decline, "orderVersion")),
+                    entry("Item version", value(decline, "itemVersion"))));
+        }
         if (!text(item, "instructions").isBlank()) {
             elements.add(entry("Customer instructions", text(item, "instructions")));
         }

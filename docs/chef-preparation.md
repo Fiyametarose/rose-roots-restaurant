@@ -12,6 +12,8 @@ Only the current Chef may mark their item PREPARING and READY. An allergy hold b
 
 From Flyway V30, each new allergy decision stores the authenticated Chef's staff account ID alongside the credential ID, decision, reason, timestamp and versions. Earlier decisions retain the credential identity originally recorded and have no inferred staff account ID.
 
+A decline leaves the original item and quantity in history and removes that line from the payable amount. Customer sees a localized safety explanation and can return to the menu, view the bill or request assistance. The scoped Waiter view receives the decline outcome without the declaration, private reason or Chef identity. In Orders & Payments, Managers can see the original line amount, Chef, decision time, private reason and versions. A historical decision with no recorded staff account ID shows that the identity is unavailable.
+
 ## Ordering API changes
 
 | Method and path under `/api/v1/kitchen` | Authentication and behavior |

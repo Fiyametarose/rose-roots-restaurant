@@ -157,7 +157,9 @@ public final class HistoryView extends VBox {
     private VBox card(Ticket ticket) {
         var completion = ticket.completion();
         String orderType = ticket.type() == Type.DINE_IN ? "Dine-in" : "Takeaway";
-        String items = ticket.items().stream().map(item -> item.quantity() + " × " + item.name())
+        String items = ticket.items().stream().map(item -> item.quantity() + " × " + item.name()
+                        + (item.server() != null && "DECLINED".equals(item.server().allergyReviewStatus())
+                            ? " (Declined — Allergy Safety)" : ""))
                 .collect(Collectors.joining(" · "));
         String reached = completion.at() == null ? text(completion.status()) + " time unavailable"
                 : text(completion.status()) + " " + TIME.format(completion.at());
@@ -171,10 +173,13 @@ public final class HistoryView extends VBox {
                 label(text(completion.status()), badge));
         VBox card = new VBox(4, headline, label(items, "item-name"),
                 label("Ordered " + TIME.format(ticket.orderedAt()) + " · " + reached, "metadata"));
-        if (ticket.server() != null && ticket.server().handoff() != null) {
+        if (ticket.server() != null) {
             var inspect = new Button("Order details");
             inspect.setOnAction(event -> inspectOrder.accept(ticket));
-            card.getChildren().addAll(label(ticket.server().handoff().summary(), "metadata"), inspect);
+            if (ticket.server().handoff() != null) {
+                card.getChildren().add(label(ticket.server().handoff().summary(), "metadata"));
+            }
+            card.getChildren().add(inspect);
         }
         if (service instanceof com.roseroots.kitchen.service.http.SpringBootKitchenService remote
                 && remote.signedInStaff() != null && !remote.signedInStaff().role().equals("WAITER")) {

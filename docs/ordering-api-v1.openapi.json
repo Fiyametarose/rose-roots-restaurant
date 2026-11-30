@@ -4947,7 +4947,7 @@
             "const": ""
           },
           "allergyReviewStatus": {
-            "const": "NOT_REQUIRED"
+            "enum": ["NOT_REQUIRED", "DECLINED"]
           },
           "allergy": {
             "$ref": "#/components/schemas/RedactedAllergy"

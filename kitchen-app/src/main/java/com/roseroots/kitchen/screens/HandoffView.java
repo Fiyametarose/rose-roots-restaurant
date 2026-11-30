@@ -85,6 +85,10 @@ public final class HandoffView extends VBox {
             VBox card = new VBox(5, label(ticket.destination() + "  ·  " + ticket.displayReference(), "destination"),
                     label(summary, "item-name"), label(instruction, "ready-note"));
             card.getStyleClass().add("ticket");
+            ticket.items().stream().filter(item -> item.server() != null
+                    && "DECLINED".equals(item.server().allergyReviewStatus())).forEach(item ->
+                    card.getChildren().add(label(item.quantity() + " × " + item.name()
+                            + " · Declined — Allergy Safety. Do not hand off.", "allergen")));
             for (Ticket.Item item : readyItems) {
                 if (!item.allergens().isBlank()) {
                     card.getChildren().add(label(item.name() + " · Allergen: " + item.allergens(), "allergen"));

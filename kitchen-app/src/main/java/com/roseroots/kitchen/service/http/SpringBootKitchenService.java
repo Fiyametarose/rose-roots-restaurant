@@ -397,7 +397,8 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                         throw unreadable();
                     }
                     return rejectOlderVersions(List.of(ticket), List.of(updated)).getFirst();
-                }).whenComplete((updated, error) -> completeAction(ticketId, updated, error, true));
+                }).whenComplete((updated, error) -> completeAction(ticketId, updated, error, true,
+                        approve ? "Allergy review recorded." : item.name() + " · Declined — Allergy Safety."));
     }
 
     @Override
@@ -432,12 +433,16 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                 }).whenComplete((result, error) -> completeAction(displayed.id(), result, error, false));
     }
 
-    private synchronized void completeAction(long ticketId, Ticket updated, Throwable error, boolean review) {
+    private void completeAction(long ticketId, Ticket updated, Throwable error, boolean review) {
+        completeAction(ticketId, updated, error, review, "Handoff recorded.");
+    }
+
+    private synchronized void completeAction(long ticketId, Ticket updated, Throwable error, boolean review, String success) {
         if (stopped) return;
         if (error == null) {
             tickets = tickets.stream().map(entry -> entry.id() == ticketId ? updated : entry)
                     .filter(entry -> Ticket.Status.LANES.contains(entry.status())).toList();
-            finish(Status.CONNECTED, review ? "Allergy review recorded." : "Handoff recorded.");
+            finish(Status.CONNECTED, success);
             return;
         }
         Failure failure = failure(error);
