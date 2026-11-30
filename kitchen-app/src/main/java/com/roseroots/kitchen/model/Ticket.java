@@ -44,8 +44,14 @@ public record Ticket(long id, Type type, String destination, OffsetDateTime orde
         }
     }
 
+    public record QuantityProgress(int allocated, int preparing, int ready, int available, int outstanding) {}
+
     public record ServerItem(UUID id, long version, String allergyReviewStatus, boolean unresolvedRisk, UUID chefId,
-                             String chefName, Boolean chefOnDuty) {
+                             String chefName, Boolean chefOnDuty, QuantityProgress quantityProgress) {
+        public ServerItem(UUID id, long version, String allergyReviewStatus, boolean unresolvedRisk, UUID chefId,
+                          String chefName, Boolean chefOnDuty) {
+            this(id, version, allergyReviewStatus, unresolvedRisk, chefId, chefName, chefOnDuty, null);
+        }
         public ServerItem(UUID id, long version, String allergyReviewStatus, boolean unresolvedRisk) {
             this(id, version, allergyReviewStatus, unresolvedRisk, null, null, null);
         }

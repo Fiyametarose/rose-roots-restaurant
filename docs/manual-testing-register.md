@@ -4,7 +4,7 @@ Status is provisional where a workflow has yet to be checked against its full ac
 
 | # | Requirement | Status | Evidence or open check |
 |---|---|---|---|
-| 1 | Quantity-based Chef claims | Partial | Held lines now reject assignment. Ownership is still per line, including a single Chef claiming all 14 units. Portion claims and allocation history remain open. |
+| 1 | Quantity-based Chef claims | Verified | V32 adds versioned Chef allocations and audit history. Java 21 suite passed 195 tests with disposable PostgreSQL 17. HTTPS tests covered 6/5/3 and a single 14-unit claim, competing final claims, stale writes, role, shift and station restrictions, allergy holds and declines, release, transfer of started work and the handoff gate. Packaged run `79559f0f` showed two Chefs splitting a line, Customer and Waiter viewing partial progress, and handoff after all stations finished. |
 | 2 | Mixed-station orders | Verified for whole-line jobs | PostgreSQL verified concurrent claims across three stations, cross-station rejection and blocked partial handoff. Windows run `da6c5a9c` showed partial progress in Kitchen and Customer, then Waiter handoff after all stations finished. Per-allocation progress remains in item 1. |
 | 3 | Kitchen Configuration clipping | Outstanding | Prior screenshot in commit `735e631` verification shows the configuration content clipped. |
 | 4 | Automatic Manager updates | Partial | Dashboard polls. Verify other pages and protection of unsaved forms. |

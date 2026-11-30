@@ -85,6 +85,13 @@ public final class TicketCard extends VBox {
             VBox row = itemRows.get(item.id());
             var data = item.server();
             if (data == null) continue;
+            var progress = data.quantityProgress();
+            if (progress != null || item.quantity() > 1 && data.chefId() == null) {
+                if (progress != null) row.getChildren().add(label(progress.ready() + " of " + item.quantity()
+                        + " ready · " + progress.available() + " available to claim", "metadata"));
+                if (item.actionable()) row.getChildren().add(label("Open Details to manage quantities.", "metadata"));
+                continue;
+            }
             row.getChildren().add(label(item.status().label + " | Chef: "
                     + (data.chefName() == null ? "Unassigned" : data.chefName()), "metadata"));
             if (!item.actionable()) {

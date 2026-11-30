@@ -1016,6 +1016,130 @@ class OrderingPostgresTest {
     }
 
     @Test
+    void personalChefsCanAllocateSixFiveAndThreeWithoutOverclaimingOrPrematureReadiness() throws Exception {
+        try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
+            managerLogin(manager);
+            String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+            String workstation = issueWorkstation(manager, csrf, "Quantity preparation test").path("bearerToken").asText();
+            String password = token();
+            UUID menu = dish();
+            UUID station = db.sql("SELECT id FROM kitchen_station WHERE code='HOT'").query(UUID.class).single();
+            db.sql("INSERT INTO kitchen_prep_profile(menu_item_id,station_id,duration_seconds) VALUES (:menu,:station,60)")
+                    .param("menu", menu).param("station", station).update();
+            var chefs = new java.util.ArrayList<String>();
+            for (int index = 0; index < 4; index++) {
+                String username = "quantity-chef-" + index;
+                kitchenAccount(manager, csrf, username, "CHEF", password);
+                db.sql("INSERT INTO kitchen_station_chef(station_id,chef_id) SELECT :station,id FROM staff_account WHERE username=:name")
+                        .param("station", station).param("name", username).update();
+                String chef = kitchenSignIn(workstation, username, password);
+                duty(chef, 8, 1);
+                chefs.add(chef);
+            }
+            var terminal = terminal(true);
+            var session = session(terminal, "DINE_IN", 201);
+            var draft = draft(session, menu);
+            ((ObjectNode) draft.at("/lines/0")).put("quantity", 14);
+            var quote = json(send(terminal, "POST", "/order-quotes", draft, null), 200);
+            var order = json(send(terminal, "POST", "/orders", submitBody(draft, quote), UUID.randomUUID()), 201);
+            String orderId = order.path("id").asText();
+            String item = order.at("/lines/0/id").asText();
+            String route = "/kitchen/items/" + item + "/allocations";
+            var firstClaim = object().put("quantity", 6).put("expectedVersion", 1);
+            problem(send(workstation, "POST", route, firstClaim, null), 403, "FORBIDDEN");
+            db.sql("UPDATE staff_account SET available_until=now()-interval '1 second' WHERE username='quantity-chef-0'").update();
+            problem(send(chefs.get(0), "POST", route, firstClaim, null), 409, "CHEF_NOT_AVAILABLE");
+            db.sql("UPDATE staff_account SET available_until=now()+interval '1 hour' WHERE username='quantity-chef-0'").update();
+            db.sql("DELETE FROM kitchen_station_chef WHERE station_id=:station AND chef_id="
+                    + "(SELECT id FROM staff_account WHERE username='quantity-chef-0')").param("station", station).update();
+            problem(send(chefs.get(0), "POST", route, firstClaim, null), 409, "CHEF_NOT_AVAILABLE");
+            db.sql("INSERT INTO kitchen_station_chef(station_id,chef_id) SELECT :station,id FROM staff_account "
+                    + "WHERE username='quantity-chef-0'").param("station", station).update();
+            json(send(chefs.get(0), "POST", route, firstClaim, null), 200);
+            problem(send(chefs.get(0), "POST", route, firstClaim, null), 409, "VERSION_CONFLICT");
+            json(send(chefs.get(1), "POST", route, object().put("quantity", 5).put("expectedVersion", 2), null), 200);
+
+            var finalClaim = object().put("quantity", 3).put("expectedVersion", 3);
+            var left = client.sendAsync(http(chefs.get(2), "POST", route, finalClaim, null), HttpResponse.BodyHandlers.ofString());
+            var right = client.sendAsync(http(chefs.get(3), "POST", route, finalClaim, null), HttpResponse.BodyHandlers.ofString());
+            var leftResult = left.get(10, TimeUnit.SECONDS);
+            var rightResult = right.get(10, TimeUnit.SECONDS);
+            boolean leftWon = leftResult.statusCode() == 200;
+            assertEquals(200, (leftWon ? leftResult : rightResult).statusCode());
+            problem(leftWon ? rightResult : leftResult, 409, "VERSION_CONFLICT");
+            String losingChef = chefs.get(leftWon ? 3 : 2);
+            problem(send(losingChef, "POST", route, object().put("quantity", 1).put("expectedVersion", 4), null),
+                    409, "QUANTITY_UNAVAILABLE");
+
+            var released = get(chefs.get(0), route, 200).path("allocations").get(0);
+            String releaseRoute = route + "/" + released.path("id").asText();
+            var release = object().put("action", "RELEASED").put("expectedVersion", 1);
+            json(send(chefs.get(0), "PATCH", releaseRoute, release, null), 200);
+            problem(send(chefs.get(0), "PATCH", releaseRoute, release, null), 409, "VERSION_CONFLICT");
+            assertEquals(6, get(terminal, "/orders/" + orderId, 200).at("/lines/0/quantityProgress/available").asInt());
+            json(send(chefs.get(0), "POST", route, object().put("quantity", 6).put("expectedVersion", 5), null), 200);
+
+            kitchenAccount(manager, csrf, "quantity-supervisor", "SUPERVISOR", password);
+            String supervisor = kitchenSignIn(workstation, "quantity-supervisor", password);
+            int ready = 0;
+            for (String chef : java.util.List.of(chefs.get(0), chefs.get(1), chefs.get(leftWon ? 2 : 3))) {
+                var allocation = get(chef, route, 200).path("allocations").valueStream()
+                        .filter(row -> row.path("status").asText().equals("CLAIMED")).findFirst().orElseThrow();
+                String action = route + "/" + allocation.path("id").asText();
+                json(send(chef, "PATCH", action, object().put("action", "STARTED").put("expectedVersion", 1), null), 200);
+                if (chef.equals(chefs.get(1))) {
+                    String targetId = db.sql("SELECT id FROM staff_account WHERE username=:name")
+                            .param("name", leftWon ? "quantity-chef-3" : "quantity-chef-2").query(UUID.class).single().toString();
+                    var transfer = object().put("action", "REASSIGNED").put("expectedVersion", 2)
+                            .put("chefId", targetId).put("reason", "Cover unfinished units");
+                    json(send(supervisor, "PATCH", action, transfer, null), 200);
+                    problem(send(chef, "PATCH", action, object().put("action", "READY").put("expectedVersion", 3), null),
+                            403, "FORBIDDEN");
+                    json(send(losingChef, "PATCH", action, object().put("action", "READY").put("expectedVersion", 3), null), 200);
+                } else {
+                    json(send(chef, "PATCH", action, object().put("action", "READY").put("expectedVersion", 2), null), 200);
+                }
+                ready += allocation.path("quantity").asInt();
+                var current = get(terminal, "/orders/" + orderId, 200);
+                assertEquals(ready, current.at("/lines/0/quantityProgress/ready").asInt());
+                assertEquals(14-ready, current.at("/lines/0/quantityProgress/outstanding").asInt());
+                assertEquals(ready == 14 ? "READY" : "PREPARING", current.path("status").asText());
+                if (ready < 14) {
+                    problem(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + orderId + "/handoff",
+                            transition("SERVED", current.path("version").asInt()), null), 409, "INVALID_TRANSITION");
+                } else {
+                    json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + orderId + "/handoff",
+                            transition("SERVED", current.path("version").asInt()), null), 200);
+                    assertEquals("SERVED", get(terminal, "/orders/" + orderId, 200).path("status").asText());
+                }
+            }
+            var events = get(supervisor, "/kitchen/items/" + item + "/preparation-history", 200).path("events");
+            assertTrue(events.valueStream().anyMatch(event -> event.path("reason").asText().equals("Cover unfinished units")
+                    && event.path("quantity").asInt() == 5 && event.path("actor").asText().equals("quantity-supervisor")));
+
+            var all = json(send(terminal, "POST", "/orders", submitBody(draft,
+                    json(send(terminal, "POST", "/order-quotes", draft, null), 200)), UUID.randomUUID()), 201);
+            String allRoute = "/kitchen/items/" + all.at("/lines/0/id").asText() + "/allocations";
+            json(send(chefs.get(0), "POST", allRoute, object().put("quantity", 14).put("expectedVersion", 1), null), 200);
+            assertEquals(14, get(chefs.get(0), allRoute, 200).at("/allocations/0/quantity").asInt());
+
+            var held = draft(session, menu);
+            held.withObject("/visitAllergy").put("kind", "DISCLOSED").putArray("allergens").add("SOY");
+            var heldQuote = json(send(terminal, "POST", "/order-quotes", held, null), 200);
+            var heldOrder = json(send(terminal, "POST", "/orders", submitBody(held, heldQuote), UUID.randomUUID()), 201);
+            String heldRoute = "/kitchen/items/" + heldOrder.at("/lines/0/id").asText();
+            var one = object().put("quantity", 1).put("expectedVersion", 1);
+            problem(send(chefs.get(0), "POST", heldRoute + "/allocations", one, null), 409, "REVIEW_REQUIRED");
+            json(send(chefs.get(0), "POST", heldRoute + "/allergy-review",
+                    object().put("decision", "DECLINE").put("reason", "Fixture cannot clear risk").put("expectedVersion", 1), null), 200);
+            problem(send(chefs.get(0), "POST", heldRoute + "/allocations", one.put("expectedVersion", 2), null),
+                    409, "REVIEW_REQUIRED");
+        } finally {
+            db.sql("UPDATE staff_account SET available_until=NULL WHERE username LIKE 'quantity-chef-%'").update();
+        }
+    }
+
+    @Test
     void signedInChefsOwnIndividualItemsAndSupervisorReassignsWithHistory() throws Exception {
         try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
             managerLogin(manager);

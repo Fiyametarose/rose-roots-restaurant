@@ -362,6 +362,7 @@ class OrderingService {
                     .param("lower", work == null ? null : work.lower()).param("upper", work == null ? null : work.upper())
                     .param("actor", actor.credentialId()).param("id", item).update();
         }
+        releaseUnstartedAllocations(actor, item, itemVersion+1, cancel ? "Customer cancellation" : "Customer edit", time);
         if (current.item().chef() != null) {
             preparationEvent(actor, item, order, current.item(), "RELEASED", null,
                     cancel ? "CANCELLED" : "RECEIVED", cancel ? "Customer cancellation" : "Customer edit", time);
@@ -449,10 +450,187 @@ class OrderingService {
         return new ItemPreview(result, profile, response);
     }
 
+    private record Allocation(UUID id, UUID chef, int quantity, String status, long version) {}
+
+    @Transactional
+    public ObjectNode allocate(Actor actor, UUID itemId, int quantity, long version) {
+        requirePersonalChef(actor);
+        UUID order = lockItemOrder(actor, itemId);
+        var item = itemAtVersion(itemId, version);
+        requireAllocatable(item);
+        requireStation(actor.restaurantId(), actor.staffId(), item.station());
+        int available = purchasedQuantity(itemId) - allocatedQuantity(itemId);
+        if (quantity < 1 || quantity > available) {
+            throw conflict("QUANTITY_UNAVAILABLE", "Fewer units are available. Reload the ticket.");
+        }
+        var allocation = new Allocation(UUID.randomUUID(), actor.staffId(), quantity, "CLAIMED", 1);
+        jdbc.sql("""
+                INSERT INTO order_item_allocation (id,item_id,chef_id,quantity,status,version)
+                VALUES (:id,:item,:chef,:quantity,'CLAIMED',1)
+                """).param("id", allocation.id()).param("item", itemId).param("chef", allocation.chef())
+                .param("quantity", quantity).update();
+        Instant time = now();
+        allocationEvent(actor, allocation, version+1, "CLAIMED", null, allocation.chef(), null, time);
+        return refreshAllocatedItem(actor, order, itemId, time);
+    }
+
+    @Transactional
+    public ObjectNode changeAllocation(Actor actor, UUID itemId, UUID allocationId, String action, UUID target,
+                                       String reason, long version) {
+        boolean reassignment = action.equals("REASSIGNED");
+        if (reassignment) {
+            if (!actor.personalSession() || !actor.prioritySupervisor()) throw preparationForbidden();
+        } else {
+            requirePersonalChef(actor);
+        }
+        UUID order = lockItemOrder(actor, itemId);
+        long itemVersion = jdbc.sql("SELECT version FROM accepted_order_item WHERE id=:id")
+                .param("id", itemId).query(Long.class).single();
+        var item = itemAtVersion(itemId, itemVersion);
+        requireAllocatable(item);
+        var before = allocations(itemId).stream().filter(allocation -> allocation.id().equals(allocationId))
+                .findFirst().orElseThrow(OrderingProblem::missing);
+        if (before.version() != version) {
+            throw conflict("VERSION_CONFLICT", "The allocation changed. Reload the ticket.");
+        }
+        if (!reassignment && !before.chef().equals(actor.staffId())) throw preparationForbidden();
+        String next = switch (action) {
+            case "STARTED" -> allocationTransition(before, "CLAIMED", "PREPARING");
+            case "READY" -> allocationTransition(before, "PREPARING", "READY");
+            case "RELEASED" -> allocationTransition(before, "CLAIMED", "RELEASED");
+            case "REASSIGNED" -> {
+                if (before.chef().equals(target) || !(before.status().equals("CLAIMED") || before.status().equals("PREPARING"))) {
+                    throw conflict("INVALID_TRANSITION", "Choose a different Chef for unfinished work.");
+                }
+                yield before.status();
+            }
+            default -> throw new IllegalArgumentException("Unknown allocation action");
+        };
+        UUID chef = reassignment ? target : before.chef();
+        if (!next.equals("RELEASED")) requireStation(actor.restaurantId(), chef, item.station());
+        Instant time = now();
+        jdbc.sql("""
+                UPDATE order_item_allocation SET chef_id=:chef,status=:status,version=version+1,
+                    started_at=CASE WHEN :action='STARTED' THEN :time ELSE started_at END WHERE id=:id
+                """).param("chef", chef).param("status", next).param("action", action)
+                .param("time", utc(time)).param("id", allocationId).update();
+        allocationEvent(actor, new Allocation(allocationId, chef, before.quantity(), next, version+1),
+                itemVersion+1, action, before.chef(), next.equals("RELEASED") ? null : chef, reason, time);
+        return refreshAllocatedItem(actor, order, itemId, time);
+    }
+
+    @Transactional(readOnly = true)
+    public ObjectNode readAllocations(Actor actor, UUID itemId) {
+        if (!actor.personalSession() || !actor.prioritySupervisor()) requirePersonalChef(actor);
+        jdbc.sql("""
+                SELECT i.id FROM accepted_order_item i JOIN accepted_order o ON o.id=i.order_id
+                JOIN dining_session s ON s.id=o.session_id WHERE i.id=:id AND s.restaurant_id=:restaurant
+                """).param("id", itemId).param("restaurant", actor.restaurantId()).query(UUID.class).optional()
+                .orElseThrow(OrderingProblem::missing);
+        var result = object();
+        var rows = result.putArray("allocations");
+        jdbc.sql("""
+                SELECT a.id,a.chef_id,a.quantity,a.status,a.version,s.username,
+                    s.enabled AND NOT s.password_reset_required AND coalesce(s.available_until>now(),false)
+                    AND c.revoked_at IS NULL AND c.expires_at>now() AS on_duty
+                FROM order_item_allocation a JOIN staff_account s ON s.id=a.chef_id
+                JOIN ordering_credential c ON c.id=s.credential_id
+                WHERE a.item_id=:item AND (:supervisor OR a.chef_id=:chef)
+                ORDER BY s.username,a.id
+                """).param("item", itemId).param("supervisor", actor.prioritySupervisor()).param("chef", actor.staffId())
+                .query((row, index) -> object().put("id", row.getString("id")).put("chefId", row.getString("chef_id"))
+                        .put("chefName", row.getString("username")).put("onDuty", row.getBoolean("on_duty"))
+                        .put("quantity", row.getInt("quantity")).put("status", row.getString("status"))
+                        .put("version", row.getLong("version"))).list().forEach(rows::add);
+        return result;
+    }
+
+    private static void requirePersonalChef(Actor actor) {
+        if (!actor.personalSession() || actor.staffId() == null || !"CHEF".equals(actor.staffRole())) {
+            throw preparationForbidden();
+        }
+    }
+
+    private static void requireAllocatable(ItemState item) {
+        if (!item.allergyCleared()) throw conflict("REVIEW_REQUIRED", "The item is held for allergy review.");
+        if (item.chef() != null || !(item.preparation().equals("RECEIVED") || item.preparation().equals("PREPARING"))) {
+            throw conflict("INVALID_TRANSITION", "Only unfinished items without a legacy owner support quantity allocations.");
+        }
+    }
+
+    private static String allocationTransition(Allocation before, String expected, String next) {
+        if (!before.status().equals(expected)) {
+            throw conflict("INVALID_TRANSITION", "This allocation cannot advance to that state.");
+        }
+        return next;
+    }
+
+    private java.util.List<Allocation> allocations(UUID itemId) {
+        return jdbc.sql("SELECT id,chef_id,quantity,status,version FROM order_item_allocation WHERE item_id=:item ORDER BY id")
+                .param("item", itemId).query((row, index) -> new Allocation(row.getObject(1, UUID.class),
+                        row.getObject(2, UUID.class), row.getInt(3), row.getString(4), row.getLong(5))).list();
+    }
+
+    private int purchasedQuantity(UUID itemId) {
+        return jdbc.sql("SELECT (pricing->>'quantity')::int FROM accepted_order_item WHERE id=:item")
+                .param("item", itemId).query(Integer.class).single();
+    }
+
+    private int allocatedQuantity(UUID itemId) {
+        return jdbc.sql("SELECT coalesce(sum(quantity),0)::int FROM order_item_allocation WHERE item_id=:item AND status<>'RELEASED'")
+                .param("item", itemId).query(Integer.class).single();
+    }
+
+    private void allocationEvent(Actor actor, Allocation allocation, long itemVersion, String action, UUID previousChef,
+                                 UUID nextChef, String reason, Instant time) {
+        jdbc.sql("""
+                INSERT INTO order_item_allocation_event (allocation_id,allocation_version,item_version,action,
+                    actor_staff_id,actor_credential_id,previous_chef_id,next_chef_id,quantity,reason,occurred_at)
+                VALUES (:id,:version,:itemVersion,:action,:staff,:actor,:previous,:next,:quantity,:reason,:time)
+                """).param("id", allocation.id()).param("version", allocation.version()).param("itemVersion", itemVersion)
+                .param("action", action).param("staff", actor.staffId()).param("actor", actor.credentialId())
+                .param("previous", previousChef).param("next", nextChef).param("quantity", allocation.quantity())
+                .param("reason", reason).param("time", utc(time)).update();
+    }
+
+    private ObjectNode refreshAllocatedItem(Actor actor, UUID order, UUID item, Instant time) {
+        jdbc.sql("""
+                WITH progress AS (
+                    SELECT coalesce(sum(quantity) FILTER (WHERE status='READY'),0) AS ready,
+                           min(started_at) AS started
+                    FROM order_item_allocation WHERE item_id=:item
+                )
+                UPDATE accepted_order_item i SET version=i.version+1, updated_by=:actor,
+                    preparation_started_at=progress.started,
+                    preparation_status=CASE WHEN progress.ready=(i.pricing->>'quantity')::int THEN 'READY'
+                        WHEN progress.started IS NOT NULL THEN 'PREPARING' ELSE 'RECEIVED' END
+                FROM progress WHERE i.id=:item
+                """).param("item", item).param("actor", actor.credentialId()).update();
+        updateOrder(order, time);
+        return readOrders("WHERE o.id=:id", Map.of("id", order)).getFirst().ticket(time);
+    }
+
+    private void releaseUnstartedAllocations(Actor actor, UUID item, long version, String reason, Instant time) {
+        for (var allocation : allocations(item)) {
+            if (!allocation.status().equals("CLAIMED")) continue;
+            jdbc.sql("UPDATE order_item_allocation SET status='RELEASED',version=version+1 WHERE id=:id")
+                    .param("id", allocation.id()).update();
+            allocationEvent(actor, new Allocation(allocation.id(), allocation.chef(), allocation.quantity(),
+                    "RELEASED", allocation.version()+1), version, "RELEASED", allocation.chef(), null, reason, time);
+        }
+    }
+
+    private void requireLegacyLine(UUID item) {
+        if (!allocations(item).isEmpty()) {
+            throw conflict("ALLOCATION_REQUIRED", "Use the individual quantity allocations for this item.");
+        }
+    }
+
     @Transactional
     public ObjectNode changeOwnership(Actor actor, UUID itemId, String action, UUID target, String reason, long version) {
         UUID orderId = lockItemOrder(actor, itemId);
         var item = itemAtVersion(itemId, version);
+        requireLegacyLine(itemId);
         if (!item.preparation().equals("RECEIVED") && !item.preparation().equals("PREPARING")) {
             throw conflict("INVALID_TRANSITION", "Only a queued or preparing item can change owner.");
         }
@@ -526,12 +704,22 @@ class OrderingService {
         var events = array();
         jdbc.sql("""
                 SELECT h.*, actor.username, previous.username AS previous_chef, next.username AS next_chef
-                FROM item_preparation_history h LEFT JOIN staff_account actor ON actor.id=h.actor_staff_id
+                FROM (
+                    SELECT item_version, action, actor_staff_id, previous_chef_id, next_chef_id,
+                        previous_status, next_status, reason, occurred_at, NULL::integer AS quantity
+                    FROM item_preparation_history WHERE item_id=:item
+                    UNION ALL
+                    SELECT e.item_version,e.action,e.actor_staff_id,e.previous_chef_id,e.next_chef_id,
+                        NULL,NULL,e.reason,e.occurred_at,e.quantity
+                    FROM order_item_allocation_event e JOIN order_item_allocation a ON a.id=e.allocation_id
+                    WHERE a.item_id=:item
+                ) h LEFT JOIN staff_account actor ON actor.id=h.actor_staff_id
                 LEFT JOIN staff_account previous ON previous.id=h.previous_chef_id
                 LEFT JOIN staff_account next ON next.id=h.next_chef_id
-                WHERE h.item_id=:item ORDER BY h.item_version
+                ORDER BY h.item_version
                 """).param("item", item).query((record, index) -> object().put("version", record.getLong("item_version"))
                 .put("action", record.getString("action")).put("actor", record.getString("username"))
+                .put("quantity", record.getObject("quantity", Integer.class))
                 .put("previousChef", record.getString("previous_chef")).put("nextChef", record.getString("next_chef"))
                 .put("previousStatus", record.getString("previous_status")).put("nextStatus", record.getString("next_status"))
                 .put("reason", record.getString("reason")).put("occurredAt", instant(record, "occurred_at").toString()))
@@ -560,6 +748,7 @@ class OrderingService {
     public ObjectNode transition(Actor actor, UUID itemId, String next, long expectedVersion) {
         UUID orderId = lockItemOrder(actor, itemId);
         var item = itemAtVersion(itemId, expectedVersion);
+        requireLegacyLine(itemId);
         if (!item.allergyCleared()) {
             throw conflict("REVIEW_REQUIRED", "The item is held for allergy review.");
         }
@@ -859,7 +1048,7 @@ class OrderingService {
         order.path("lines").forEach(value -> {
             var line = (ObjectNode) value;
             boolean declined = showDeclines && "DECLINED".equals(line.path("allergyReviewStatus").asText());
-            line.retain("id", "version", "preparationStatus", "pricing");
+            line.retain("id", "version", "preparationStatus", "pricing", "quantityProgress");
             ((ObjectNode) line.path("pricing")).retain("name", "quantity").putArray("options");
             line.put("preparationInstructions", "").put("allergyReviewStatus", declined ? "DECLINED" : "NOT_REQUIRED");
             line.putObject("allergy").put("other", "").putArray("allergens");
@@ -923,6 +1112,17 @@ class OrderingService {
                             WHEN i.allergy_review_status = 'APPROVED_FOR_PREPARATION'
                             THEN jsonb_set(i.allergy_risk, '{unresolved}', 'false') ELSE i.allergy_risk END,
                         'version', i.version, 'billable', i.preparation_status <> 'CANCELLED',
+                        'quantityProgress', (SELECT CASE WHEN count(*)>0 THEN jsonb_build_object(
+                            'allocated', coalesce(sum(a.quantity) FILTER (WHERE a.status<>'RELEASED'),0),
+                            'preparing', coalesce(sum(a.quantity) FILTER (WHERE a.status='PREPARING'),0),
+                            'ready', coalesce(sum(a.quantity) FILTER (WHERE a.status='READY'),0),
+                            'available', CASE WHEN i.preparation_status='CANCELLED' THEN 0
+                                ELSE (i.pricing->>'quantity')::int -
+                                    coalesce(sum(a.quantity) FILTER (WHERE a.status<>'RELEASED'),0) END,
+                            'outstanding', CASE WHEN i.preparation_status='CANCELLED' THEN 0
+                                ELSE (i.pricing->>'quantity')::int -
+                                    coalesce(sum(a.quantity) FILTER (WHERE a.status='READY'),0) END)
+                            END FROM order_item_allocation a WHERE a.item_id=i.id),
                         'feedbackEligible', h.order_id IS NOT NULL AND i.preparation_status IN ('SERVED','COLLECTED'),
                         'feedbackRating', (SELECT f.rating FROM accepted_order_feedback f WHERE f.item_id=i.id),
                         'customerChangeAllowed', i.preparation_status='RECEIVED' AND change_block.reason IS NULL,

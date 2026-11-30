@@ -296,8 +296,17 @@ public final class SpringBootOrderService implements OrderService, WaitEstimateS
                                 ? string(line, "reviewMessage") : "", version(line),
                         line.has("customerChangeAllowed") && bool(line, "customerChangeAllowed"),
                         line.has("customerChangeBlockedReason") && !line.get("customerChangeBlockedReason").isJsonNull()
-                                ? string(line, "customerChangeBlockedReason") : "", feedback(line))),
+                                ? string(line, "customerChangeBlockedReason") : "", feedback(line), readyQuantity(line))),
                 totals(json.getAsJsonObject("totals")), version(json), feedback(json), json.has("orderNumber") ? string(json, "orderNumber") : null);
+    }
+
+    private static Integer readyQuantity(JsonObject line) {
+        var progress = line.get("quantityProgress");
+        if (progress == null || progress.isJsonNull()) return null;
+        int ready = progress.getAsJsonObject().getAsJsonPrimitive("ready").getAsBigDecimal().intValueExact();
+        int quantity = line.getAsJsonObject("pricing").getAsJsonPrimitive("quantity").getAsBigDecimal().intValueExact();
+        if (ready < 0 || ready > quantity) throw new IllegalArgumentException("Invalid prepared quantity");
+        return ready;
     }
 
     private static Ordering.Feedback feedback(JsonObject json) {

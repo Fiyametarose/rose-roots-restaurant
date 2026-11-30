@@ -52,6 +52,8 @@ class OrderingSecurity {
                         .requestMatchers(HttpMethod.POST, "/api/v1/kitchen/items/{id}/ownership")
                         .hasAnyAuthority("CHEF", "PERSONAL_SUPERVISOR")
                         .requestMatchers(HttpMethod.GET, "/api/v1/kitchen/items/{id}/eligible-chefs").hasAuthority("PERSONAL_SUPERVISOR")
+                        .requestMatchers("/api/v1/kitchen/items/{id}/allocations", "/api/v1/kitchen/items/{id}/allocations/{allocation}")
+                        .hasAnyAuthority("CHEF", "PERSONAL_SUPERVISOR")
                         .requestMatchers("/api/v1/kitchen/items/{id}/allergy-review").hasAuthority("ALLERGY_REVIEW")
                         .requestMatchers("/api/v1/kitchen/orders/{id}/rush", "/api/v1/kitchen/orders/{id}/delayed")
                         .hasAuthority("MANAGE_PRIORITY")

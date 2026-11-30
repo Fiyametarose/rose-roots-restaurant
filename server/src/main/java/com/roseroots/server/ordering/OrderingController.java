@@ -145,6 +145,35 @@ class OrderingController {
                 reason, integer(input, "expectedVersion", 1, MAX_SAFE)));
     }
 
+    @GetMapping("/kitchen/items/{id}/allocations")
+    ResponseEntity<String> allocations(@AuthenticationPrincipal Actor actor, @PathVariable("id") String item) {
+        return response(200, ordering.readAllocations(actor, id(item)));
+    }
+
+    @PostMapping(path = "/kitchen/items/{id}/allocations", consumes = JSON_MEDIA)
+    ResponseEntity<String> allocate(@AuthenticationPrincipal Actor actor, @PathVariable("id") String item,
+                                   HttpServletRequest request) {
+        var input = fields(body(request), "quantity", "expectedVersion");
+        return response(200, ordering.allocate(actor, id(item), (int) integer(input, "quantity", 1, 99),
+                integer(input, "expectedVersion", 1, MAX_SAFE)));
+    }
+
+    @PatchMapping(path = "/kitchen/items/{id}/allocations/{allocation}", consumes = JSON_MEDIA)
+    ResponseEntity<String> updateAllocation(@AuthenticationPrincipal Actor actor, @PathVariable("id") String item,
+                                            @PathVariable("allocation") String allocation, HttpServletRequest request) {
+        var input = body(request);
+        String action = choice(input, "action", "STARTED", "READY", "RELEASED", "REASSIGNED");
+        boolean reassign = action.equals("REASSIGNED");
+        if (reassign) fields(input, "action", "expectedVersion", "chefId", "reason");
+        else fields(input, "action", "expectedVersion");
+        String reason = reassign ? text(input, "reason", 240).strip() : null;
+        if (reassign && (reason.isBlank() || reason.chars().anyMatch(Character::isISOControl))) {
+            throw OrderingProblem.bad("Enter a reason for reassignment.");
+        }
+        return response(200, ordering.changeAllocation(actor, id(item), id(allocation), action,
+                reassign ? id(input, "chefId") : null, reason, integer(input, "expectedVersion", 1, MAX_SAFE)));
+    }
+
     @GetMapping("/kitchen/items/{id}/preparation-history")
     ResponseEntity<String> preparationHistory(@AuthenticationPrincipal Actor actor, @PathVariable("id") String item) {
         return response(200, ordering.preparationHistory(actor, id(item)));

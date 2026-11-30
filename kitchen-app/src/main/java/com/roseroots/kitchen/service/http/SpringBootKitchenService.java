@@ -99,9 +99,13 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
     }
 
     public boolean canPrepare(Item item) {
+        return writesAvailable() && qualifiedForPreparation(item);
+    }
+
+    public boolean qualifiedForPreparation(Item item) {
         var actor = staff;
         return actor != null && actor == dutyActor && "CHEF".equals(actor.role()) && onDuty
-                && actor.expiresAt().isAfter(java.time.Instant.now()) && writesAvailable()
+                && actor.expiresAt().isAfter(java.time.Instant.now())
                 && item.server() != null && item.station() != null && dutyStations.contains(item.station().name());
     }
 
@@ -209,6 +213,50 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                         notifyListeners();
                     }
                 });
+    }
+
+    private volatile CompletableFuture<?> allocationUpdate = CompletableFuture.completedFuture(null);
+
+    public CompletableFuture<JsonObject> allocations(Item item) {
+        var session = staff;
+        return allocationUpdate.handle((response, error) -> null)
+                .thenCompose(ignored -> exchange(allocationPath(item), null, "GET", session, 200))
+                .thenApply(KitchenTicketJson::object);
+    }
+
+    public void claimQuantity(Item item, int quantity) {
+        var body = new JsonObject();
+        body.addProperty("quantity", quantity);
+        body.addProperty("expectedVersion", item.server().version());
+        saveAllocation(allocationPath(item), body, "POST");
+    }
+
+    public void updateAllocation(Item item, String id, long version, String action, UUID chef, String reason) {
+        var body = new JsonObject();
+        body.addProperty("action", action);
+        body.addProperty("expectedVersion", version);
+        if (chef != null) {
+            body.addProperty("chefId", chef.toString());
+            body.addProperty("reason", reason);
+        }
+        saveAllocation(allocationPath(item) + "/" + id, body, "PATCH");
+    }
+
+    private static String allocationPath(Item item) {
+        return "/api/v1/kitchen/items/" + item.server().id() + "/allocations";
+    }
+
+    private void saveAllocation(String path, JsonObject body, String method) {
+        var session = staff;
+        if (session == null) return;
+        allocationUpdate = exchange(path, body, method, session, 200).whenComplete((response, error) -> {
+            synchronized (this) {
+                if (stopped || session != staff) return;
+                message = error == null ? "Preparation allocation saved." : failure(error).getMessage();
+                if (!busy) read(true);
+                notifyListeners();
+            }
+        });
     }
 
     public CompletableFuture<JsonObject> preparationDetails(Item item, boolean candidates) {

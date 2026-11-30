@@ -2,6 +2,16 @@
 
 The first slice preserves accepted line IDs, station snapshots, quantities, handoff thresholds and pricing. Independently owned lines can progress at different stations. Customer shows partial progress across lines. Kitchen Details counts units, excluding cancelled items. A held line cannot receive an assignment or be reassigned. A Chef can still release a pre-existing unstarted assignment on a held line.
 
-The next slice needs a separate allocation record below the accepted line. The proposed Chef claim input is quantity plus expected item version. Start, ready, release and reassignment use the allocation ID and expected allocation version. Those writes must lock the same item and order as customer amendments, allergy decisions and handoff. An append-only audit records the authenticated actor, quantity, previous and next ownership, resulting version and timestamp. Keep existing line-level reads and the aggregate item status for older clients. Keep legacy whole-line writes available for unallocated legacy lines and reject them on lines managed by allocations. Customer and Waiter should receive purchased, assigned and prepared totals without allocation IDs. Started work needs a versioned Supervisor transfer of the same allocation so the incoming Chef resumes it with its original start time. These interfaces are proposed and unused in this slice.
+V32 adds a separate allocation record below the accepted line. The REST paths are relative to `/api/v1`.
+
+| Method and path | Request and access |
+| --- | --- |
+| `GET /kitchen/items/{item}/allocations` | A personally authenticated Chef sees their allocations. A personal Supervisor sees all allocations for the restaurant's item. |
+| `POST /kitchen/items/{item}/allocations` | A personal Chef claims `quantity` using the current item `expectedVersion`. The response is the updated ticket. |
+| `PATCH /kitchen/items/{item}/allocations/{allocation}` | Send `action` and the allocation's `expectedVersion`. Owners can send `STARTED`, `READY` or `RELEASED`. A personal Supervisor can send `REASSIGNED` with `chefId` and a nonblank `reason`. The response is the updated ticket. |
+
+Updates serialize on the existing order lock. Stale versions return `VERSION_CONFLICT`. Claims exceeding the available quantity return `QUANTITY_UNAVAILABLE`. Legacy whole-line mutations on allocation-managed items return `ALLOCATION_REQUIRED`. Claim, start, ready and transfer enforce current station eligibility and the allergy hold. Release applies to unstarted work. Transfer keeps the original start timestamp. Customer edits or cancellations of a still-unstarted line release its allocations in the same transaction.
+
+Order lines optionally carry `quantityProgress` with `allocated`, `preparing`, `ready`, `available` and `outstanding` counts. `pricing.quantity` remains the purchased quantity. The Customer and Waiter projections omit individual allocation identities. A partially ready line remains PREPARING, retaining the existing handoff gate.
 
 The estimator currently schedules one job for each outstanding line, with a duration snapshot covering its quantity. Allocation-aware estimation must consume unfinished quantities and track active work by Chef across stations. Avoid inferring batch size or preparation rates from line quantities alone.

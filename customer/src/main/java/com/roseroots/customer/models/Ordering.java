@@ -53,7 +53,20 @@ public final class Ordering {
 
     public record AcceptedLine(UUID id, Price pricing, AllergyDeclaration allergy, String instructions,
                                Status preparation, Review review, boolean billable, String reviewMessage,
-                               long version, boolean changeAllowed, String changeBlockedReason, Feedback feedback) {
+                               long version, boolean changeAllowed, String changeBlockedReason, Feedback feedback,
+                               Integer allocatedReadyQuantity) {
+        public AcceptedLine(UUID id, Price pricing, AllergyDeclaration allergy, String instructions,
+                            Status preparation, Review review, boolean billable, String reviewMessage,
+                            long version, boolean changeAllowed, String changeBlockedReason, Feedback feedback) {
+            this(id, pricing, allergy, instructions, preparation, review, billable, reviewMessage,
+                    version, changeAllowed, changeBlockedReason, feedback, null);
+        }
+
+        public int readyQuantity() {
+            if (allocatedReadyQuantity != null) return allocatedReadyQuantity;
+            return preparation == Status.READY || preparation == Status.SERVED || preparation == Status.COLLECTED
+                    ? pricing.quantity() : 0;
+        }
         public AcceptedLine(UUID id, Price pricing, AllergyDeclaration allergy, String instructions,
                             Status preparation, Review review, boolean billable, String reviewMessage) {
             this(id, pricing, allergy, instructions, preparation, review, billable, reviewMessage,

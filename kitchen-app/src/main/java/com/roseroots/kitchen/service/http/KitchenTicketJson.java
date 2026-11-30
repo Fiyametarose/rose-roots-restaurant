@@ -97,12 +97,18 @@ final class KitchenTicketJson {
         if (quantity < 1 || quantity > 99) {
             throw new IllegalArgumentException("Invalid quantity");
         }
+        var value = line.get("quantityProgress");
+        var progress = value != null && value.isJsonObject() ? value.getAsJsonObject() : null;
+        var quantities = progress == null ? null : new com.roseroots.kitchen.model.Ticket.QuantityProgress(
+                Math.toIntExact(integer(progress, "allocated")), Math.toIntExact(integer(progress, "preparing")),
+                Math.toIntExact(integer(progress, "ready")), Math.toIntExact(integer(progress, "available")),
+                Math.toIntExact(integer(progress, "outstanding")));
         return new Item(handle.applyAsLong(id), text(pricing, "name"), quantity, station, options,
                 text(line, "preparationInstructions"), allergens, arrayText(risk, "crossContactMatches"),
                 Status.valueOf(text(line, "preparationStatus")),
                 new ServerItem(id, version(line), reviewStatus, bool(risk, "unresolved"),
                         chef == null ? null : id(chef, "id"), chef == null ? null : text(chef, "username"),
-                        chef != null && chef.has("onDuty") ? bool(chef, "onDuty") : null));
+                        chef != null && chef.has("onDuty") ? bool(chef, "onDuty") : null, quantities));
     }
 
     private static String declaration(JsonObject declaration) {

@@ -91,8 +91,12 @@ public final class OrderDetails extends VBox {
         updateBadges(OffsetDateTime.now(clock));
         tick();
 
-        int ready = ticket.items().stream().filter(item -> item.status() == Status.READY
-                || item.status() == Status.SERVED || item.status() == Status.COLLECTED).mapToInt(Ticket.Item::quantity).sum();
+        int ready = ticket.items().stream().mapToInt(item -> {
+            var quantities = item.server() == null ? null : item.server().quantityProgress();
+            if (quantities != null) return quantities.ready();
+            return item.status() == Status.READY || item.status() == Status.SERVED || item.status() == Status.COLLECTED
+                    ? item.quantity() : 0;
+        }).sum();
         int active = ticket.items().stream().filter(item -> item.status() != Status.CANCELLED).mapToInt(Ticket.Item::quantity).sum();
         Label heading = label("Preparation  ·  " + ready + " of " + active + " units prepared", "detail-section");
         content.getChildren().add(overview);
@@ -118,7 +122,15 @@ public final class OrderDetails extends VBox {
             } : null);
             if (remote != null && item.server() != null) {
                 String chef = item.server().chefName();
-                row.getChildren().add(label("Responsible Chef: " + (chef == null ? "Unassigned" : chef), "metadata"));
+                var quantities = item.server().quantityProgress();
+                boolean quantityActions = chef == null && (quantities != null || item.quantity() > 1);
+                if (quantities == null) {
+                    row.getChildren().add(label("Responsible Chef: " + (chef == null ? "Unassigned" : chef), "metadata"));
+                } else {
+                    row.getChildren().add(label(item.quantity() + " ordered · " + quantities.allocated() + " allocated · "
+                            + quantities.available() + " available · " + quantities.ready() + " ready · "
+                            + quantities.outstanding() + " remaining", "metadata"));
+                }
                 if (historical == null && offDuty && (item.status() == Status.RECEIVED || item.status() == Status.PREPARING)) {
                     row.getChildren().add(label("Responsible Chef unavailable. Supervisor reassignment is needed.", "item-note"));
                 }
@@ -127,14 +139,34 @@ public final class OrderDetails extends VBox {
                     var history = new Button("Preparation history");
                     history.setOnAction(event -> showHistory(remote, item, this));
                     actions.getChildren().add(history);
-                    if (historical == null && item.status() == Status.RECEIVED && staff.role().equals("CHEF")
+                    if (historical == null && quantityActions && item.actionable() && staff.role().equals("CHEF")) {
+                        int available = quantities == null ? item.quantity() : quantities.available();
+                        if (available > 0) {
+                            var units = new javafx.scene.control.Spinner<Integer>(1, available, 1);
+                            units.setAccessibleText("Quantity to claim for " + item.name());
+                            units.setPrefWidth(80);
+                            var claim = new Button("Claim units");
+                            claim.setDisable(!remote.canPrepare(item));
+                            claim.setOnAction(event -> {
+                                claim.setDisable(true);
+                                remote.claimQuantity(item, units.getValue());
+                            });
+                            actions.getChildren().addAll(units, claim);
+                        }
+                    }
+                    if (quantities != null && (staff.role().equals("CHEF") || staff.role().equals("SUPERVISOR"))) {
+                        var view = new Button(staff.role().equals("CHEF") ? "My allocations" : "Chef allocations");
+                        view.setOnAction(event -> showAllocations(remote, item));
+                        actions.getChildren().add(view);
+                    }
+                    if (!quantityActions && historical == null && item.status() == Status.RECEIVED && staff.role().equals("CHEF")
                             && (owner || chef == null && item.server().cleared())) {
                         var claim = new Button(owner ? "Release item" : "Claim Item");
                         claim.setDisable(!remote.writesAvailable() || !owner && item.station() == null);
                         claim.setOnAction(event -> remote.ownership(item, owner ? "RELEASED" : "CLAIMED", null, null));
                         actions.getChildren().add(claim);
                     }
-                    if (historical == null && staff.role().equals("SUPERVISOR")
+                    if (!quantityActions && historical == null && staff.role().equals("SUPERVISOR")
                             && item.server().cleared()
                             && (item.status() == Status.RECEIVED || item.status() == Status.PREPARING)) {
                         var reassign = new Button("Reassign item");
@@ -199,7 +231,75 @@ public final class OrderDetails extends VBox {
         @Override public String toString() { return username; }
     }
 
+    private void showAllocations(SpringBootKitchenService remote, Ticket.Item item) {
+        var staff = remote.signedInStaff();
+        remote.allocations(item).whenComplete((response, failure) -> javafx.application.Platform.runLater(() -> {
+            if (staff == null || staff != remote.signedInStaff() || getScene() == null) return;
+            var dialog = new javafx.scene.control.Dialog<javafx.scene.control.ButtonType>();
+            dialog.initOwner(getScene().getWindow());
+            dialog.setTitle("Preparation allocations");
+            dialog.setHeaderText(item.name());
+            var panel = new VBox(8);
+            var scroll = new ScrollPane(panel);
+            scroll.setFitToWidth(true);
+            scroll.setPrefViewportHeight(210);
+            dialog.getDialogPane().setContent(scroll);
+            dialog.getDialogPane().getButtonTypes().add(javafx.scene.control.ButtonType.CLOSE);
+            if (failure != null) panel.getChildren().add(label("Could not load allocations. Check the connection and try again.", "item-note"));
+            else for (var element : response.getAsJsonArray("allocations")) {
+                var allocation = element.getAsJsonObject();
+                String allocationId = allocation.get("id").getAsString();
+                String status = allocation.get("status").getAsString();
+                long version = allocation.get("version").getAsLong();
+                var row = new FlowPane(8, 6);
+                row.getChildren().add(label(allocation.get("quantity").getAsInt() + " units · " + status, "metadata"));
+                if (staff.role().equals("SUPERVISOR")) {
+                    row.getChildren().add(label(value(allocation, "chefName", "Unknown Chef"), "metadata"));
+                    if ((status.equals("CLAIMED") || status.equals("PREPARING"))
+                            && !allocation.get("onDuty").getAsBoolean()) {
+                        row.getChildren().add(label("Chef off duty. Reassignment needed.", "item-note"));
+                    }
+                }
+                if (historical == null && staff.role().equals("SUPERVISOR")
+                        && (status.equals("CLAIMED") || status.equals("PREPARING"))) {
+                    var reassign = new Button("Reassign units");
+                    reassign.setOnAction(event -> {
+                        dialog.close();
+                        reassign(remote, item, allocationId, version);
+                    });
+                    row.getChildren().add(reassign);
+                } else if (historical == null && staff.role().equals("CHEF")) {
+                    if (status.equals("CLAIMED")) {
+                        if (remote.qualifiedForPreparation(item)) row.getChildren().add(allocationAction("Start preparing", "STARTED",
+                                dialog, remote, item, allocationId, version));
+                        row.getChildren().add(allocationAction("Release units", "RELEASED", dialog, remote, item, allocationId, version));
+                    } else if (status.equals("PREPARING") && remote.qualifiedForPreparation(item)) {
+                        row.getChildren().add(allocationAction("Mark units ready", "READY", dialog, remote, item, allocationId, version));
+                    }
+                }
+                panel.getChildren().add(row);
+            }
+            if (panel.getChildren().isEmpty()) panel.getChildren().add(label("No allocations to display.", "metadata"));
+            StaffDialogs.theme(dialog);
+            dialog.show();
+        }));
+    }
+
+    private static Button allocationAction(String title, String action, javafx.scene.control.Dialog<?> dialog,
+                                           SpringBootKitchenService remote, Ticket.Item item, String id, long version) {
+        var button = new Button(title);
+        button.setOnAction(event -> {
+            dialog.close();
+            remote.updateAllocation(item, id, version, action, null, null);
+        });
+        return button;
+    }
+
     private void reassign(SpringBootKitchenService remote, Ticket.Item item) {
+        reassign(remote, item, null, 0);
+    }
+
+    private void reassign(SpringBootKitchenService remote, Ticket.Item item, String allocationId, long version) {
         var requestedBy = remote.signedInStaff();
         remote.preparationDetails(item, true).whenComplete((result, error) -> javafx.application.Platform.runLater(() -> {
             if (requestedBy != remote.signedInStaff() || getScene() == null) return;
@@ -234,7 +334,8 @@ public final class OrderDetails extends VBox {
                             || reason.getText().isBlank() || reason.getText().length() > 240, chef.valueProperty(), reason.textProperty()));
             StaffDialogs.theme(dialog);
             if (dialog.showAndWait().orElse(null) == javafx.scene.control.ButtonType.OK && requestedBy == remote.signedInStaff()) {
-                remote.ownership(item, "REASSIGNED", chef.getValue().id(), reason.getText().strip());
+                if (allocationId == null) remote.ownership(item, "REASSIGNED", chef.getValue().id(), reason.getText().strip());
+                else remote.updateAllocation(item, allocationId, version, "REASSIGNED", chef.getValue().id(), reason.getText().strip());
             }
         }));
     }
