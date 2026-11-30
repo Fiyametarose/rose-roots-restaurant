@@ -12,7 +12,7 @@ Status is provisional where a workflow has yet to be checked against its full ac
 | 6 | Permissions information | Outstanding | Integrate role explanations into account management. |
 | 7 | Workstation management | Partial | Provisioning and revocation exist. Review expiry and device-versus-staff wording. |
 | 8 | Complete allergen information | Partial | Catalog and imported reports exist. Verified provenance, completeness and option/cross-contact editing remain. |
-| 9 | Checkout allergy warnings | Partial | PostgreSQL regression `rejectsIngredientAndSelectedOptionAllergensOnQuoteAndRevalidatesAtSubmission` and packaged Windows run `95d3b3c6` verified the distinction between catalog conflicts and unverified option reports. Localized details, missing data and declaration scope still need review. |
+| 9 | Checkout allergy warnings | Partial | PostgreSQL verified revalidation and visit-versus-item blocking scope. Windows run `0108be83` verified four-language option warnings, a confirmed conflict, incomplete data, and an unaffected selection accepted on Chef hold. Runs `78e538a3` and `d605552f` show Arabic compact scrolling and visit-wide warnings on two dishes. Complete-catalog and confirmed cross-contact coverage remain dependent on item 8. |
 | 10 | Allergy-rejected items | Partial | Decline, payable exclusion and handoff-based reviews exist. Verify explanation and review behavior in the packaged workflow. |
 | 11 | Shared READY notifications | Partial | Workstation alerts implemented in `0623253`. Dedicated shared-mode acceptance remains. |
 | 12 | Sound and speech reliability | Partial | Packaged V29 sent a chime and speech to Windows audio. Human listening, settings and simultaneous events remain. |

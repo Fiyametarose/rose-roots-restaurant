@@ -30,7 +30,11 @@ public interface OrderService {
         };
     }
 
-    record Violation(String pointer, String code, String message) {}
+    record Violation(String pointer, String code, String message, String allergySource, java.util.List<String> allergens) {
+        public Violation(String pointer, String code, String message) {
+            this(pointer, code, message, "", java.util.List.of());
+        }
+    }
 
     final class Problem extends RuntimeException {
         private final String code;

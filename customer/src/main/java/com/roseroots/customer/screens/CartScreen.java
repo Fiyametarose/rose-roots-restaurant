@@ -6,6 +6,7 @@ import com.roseroots.customer.components.FoodCard;
 import com.roseroots.customer.components.MenuPhoto;
 import com.roseroots.customer.models.AllergyDeclaration;
 import com.roseroots.customer.models.AllergyReview;
+import com.roseroots.customer.models.ConfiguredDish;
 import com.roseroots.customer.models.CartPricing;
 import com.roseroots.customer.models.ConfiguredDish;
 import com.roseroots.customer.models.MenuItem;
@@ -269,7 +270,7 @@ public final class CartScreen extends StackPane {
             details.getChildren().add(FoodCard.label(messages.text("cart.preparationNotes") + ": " + dish.instructions(), "dish-description"));
         }
         var review = review(line);
-        var safety = reviewWarning(review);
+        var safety = reviewWarning(dish, review);
         if (!safety.isBlank()) details.getChildren().add(FoodCard.label(safety, "customization-warning"));
         if (confirmation == null) addEditActions(details, line);
         var row = new HBox(10, photo, details);
@@ -357,7 +358,7 @@ public final class CartScreen extends StackPane {
                 default -> "confirm.failure";
             };
             reviewControls.getChildren().add(FoodCard.label(messages.text(message), "customization-warning"));
-            confirmation.diagnostics().forEach(detail ->
+            confirmation.diagnostics().stream().filter(detail -> !detail.isBlank()).forEach(detail ->
                     reviewControls.getChildren().add(FoodCard.label(detail, "dish-description")));
         }
         if (confirmation.unresolved()) {
@@ -469,18 +470,32 @@ public final class CartScreen extends StackPane {
 
 
 
-    private String reviewWarning(AllergyReview review) {
-        var direct = riskNames(review.ingredientConflicts(), java.util.Set.of());
-        var contact = riskNames(review.itemRisks().crossContact(), review.visitRisks().crossContact());
+    private String reviewWarning(ConfiguredDish dish, AllergyReview review) {
         return Stream.of(
-                direct.isBlank() ? "" : messages.text("confirm.directConflict") + ": " + direct,
-                contact.isBlank() ? "" : messages.text("confirm.possibleContact") + ": " + contact,
-                review.itemRisks().uncertain() || review.visitRisks().uncertain() ? messages.text("custom.uncertain") : "")
+                scopedRisk("custom.visitAllergies", dish, review.visitRisks()),
+                scopedRisk("custom.itemAllergies", dish, review.itemRisks()))
                 .filter(text -> !text.isBlank()).collect(Collectors.joining("\n"));
     }
 
-    private String riskNames(java.util.Set<MenuItem.Allergen> first, java.util.Set<MenuItem.Allergen> second) {
-        return Stream.concat(first.stream(), second.stream()).distinct().sorted()
+    private String scopedRisk(String scope, ConfiguredDish dish, ConfiguredDish.Review risks) {
+        if (!risks.requiresReview()) return "";
+        var direct = dish.item().safety().contains().stream().filter(risks.ingredients()::contains).collect(Collectors.toSet());
+        var options = dish.choices().stream().map(choice -> {
+            var matching = choice.contains().stream().filter(risks.ingredients()::contains).collect(Collectors.toSet());
+            return matching.isEmpty() ? "" : choice.name().in(state.locale()) + " · "
+                    + messages.text("confirm.catalogConflict") + " " + riskNames(matching);
+        });
+        var contact = riskNames(risks.crossContact());
+        return Stream.concat(options, Stream.of(
+                direct.isEmpty() ? "" : messages.text("confirm.catalogConflict") + " " + riskNames(direct),
+                contact.isBlank() ? "" : messages.text("confirm.possibleContact") + " " + contact,
+                risks.uncertain() ? messages.text("confirm.incompleteSafety") : ""))
+                .map(text -> text.isBlank() ? "" : messages.text(scope) + " · " + text)
+                .filter(text -> !text.isBlank()).collect(Collectors.joining("\n"));
+    }
+
+    private String riskNames(java.util.Set<MenuItem.Allergen> allergens) {
+        return allergens.stream().sorted()
                 .map(value -> MenuText.label(messages, value)).collect(Collectors.joining(", "));
     }
 

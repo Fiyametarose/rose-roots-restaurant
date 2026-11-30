@@ -214,7 +214,10 @@ public final class SpringBootOrderService implements OrderService, WaitEstimateS
                     code = string(problem, "code");
                     if (problem.has("violations")) {
                         violations = list(problem, "violations", value -> new Violation(string(value, "pointer"),
-                                string(value, "code"), string(value, "message")));
+                                string(value, "code"), string(value, "message"),
+                                value.has("allergySource") ? string(value, "allergySource") : "",
+                                value.has("allergens") ? value.getAsJsonArray("allergens").asList().stream()
+                                        .map(JsonElement::getAsString).toList() : List.of()));
                     }
                     if (violations.isEmpty() && problem.has("detail")
                             && ("INVALID_SELECTION".equals(code) || "ITEM_UNAVAILABLE".equals(code) || "ALLERGEN_CONFLICT".equals(code))) {

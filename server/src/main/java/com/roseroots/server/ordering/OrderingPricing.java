@@ -91,7 +91,8 @@ class OrderingPricing {
             int quantity = (int) integer(line, "quantity", 1, 99);
             JsonNode allergy = declaration(line.get("allergy"));
             String instructions = text(line, "preparationInstructions", 240);
-            ArrayNode options = options(dish, list(line, "selections", 0, 30));
+            JsonNode selections = list(line, "selections", 0, 30);
+            ArrayNode options = options(dish, selections);
             long baseUnit = minor(dish.price());
             long unit = baseUnit;
             for (JsonNode option : options) {
@@ -103,7 +104,7 @@ class OrderingPricing {
                     .put("name", dish.name()).put("quantity", quantity).put("baseUnitMinor", baseUnit)
                     .put("extendedMinor", extended);
             pricing.set("options", options);
-            ObjectNode risk = risk(dish, visit, allergy, options, violations, lines.size());
+            ObjectNode risk = risk(dish, visit, allergy, selections, violations, lines.size());
             lines.add(new Line(itemId, pricing, allergy, instructions, risk,
                     dish.ingredients() != null && dish.ingredients().stream().anyMatch(value -> !value.isBlank())));
         }
@@ -185,38 +186,46 @@ class OrderingPricing {
         return node;
     }
 
-    private static ObjectNode risk(Dish dish, JsonNode visit, JsonNode line, ArrayNode selectedOptions,
+    private static ObjectNode risk(Dish dish, JsonNode visit, JsonNode line, JsonNode selections,
                                    ArrayNode violations, int lineIndex) {
         var disclosed = new LinkedHashSet<String>();
         visit.get("allergens").forEach(tag -> disclosed.add(tag.asText()));
         line.get("allergens").forEach(tag -> disclosed.add(tag.asText()));
         ObjectNode risk = object();
         var known = new ArrayList<>(dish.allergens());
-        var unverified = new ArrayList<Allergen>();
-        var selected = new HashSet<String>();
-        selectedOptions.forEach(option -> selected.add(option.path("groupId").asText() + "/" + option.path("optionId").asText()));
+        String linePointer = "/lines/" + lineIndex;
+        addAllergyViolation(violations, linePointer, matches(disclosed, known), "CATALOG",
+                "Catalog ingredient or option conflicts with declared allergens: ");
+        var selected = new HashMap<String, String>();
+        for (int group = 0; group < selections.size(); group++) {
+            var selection = selections.get(group);
+            var ids = selection.path("optionIds");
+            for (int option = 0; option < ids.size(); option++) {
+                selected.put(id(selection.get("groupId").asText()) + "/" + id(ids.get(option).asText()),
+                        linePointer + "/selections/" + group + "/optionIds/" + option);
+            }
+        }
         var reported = dish.sourceDetails() == null || dish.sourceDetails().reportedChoiceAllergens() == null
                 ? java.util.Map.<String, List<Allergen>>of() : dish.sourceDetails().reportedChoiceAllergens();
         for (var group : dish.customizationGroups()) {
             UUID groupId = com.roseroots.server.catalog.CatalogData.orderingId(group.id(), dish.id() + "/group/");
             for (var choice : group.choices()) {
                 UUID optionId = com.roseroots.server.catalog.CatalogData.orderingId(choice.id(), groupId + "/option/");
-                if (selected.contains(groupId + "/" + optionId)) {
-                    known.addAll(choice.allergens());
-                    unverified.addAll(reported.getOrDefault(choice.id(), List.of()));
-                }
+                var pointer = selected.get(groupId + "/" + optionId);
+                if (pointer == null) continue;
+                known.addAll(choice.allergens());
+                var confirmed = matches(disclosed, choice.allergens());
+                addAllergyViolation(violations, pointer, confirmed, "CATALOG",
+                        "Catalog ingredient or option conflicts with declared allergens: ");
+                var additional = array();
+                matches(disclosed, reported.getOrDefault(choice.id(), List.of())).forEach(tag -> {
+                    if (confirmed.valueStream().noneMatch(tag::equals)) additional.add(tag);
+                });
+                addAllergyViolation(violations, pointer, additional, "UNVERIFIED_OPTION_REPORT",
+                        "A selected option has an unverified report involving these declared allergens: ");
             }
         }
-        var ingredientMatches = matches(disclosed, known);
-        risk.set("ingredientMatches", ingredientMatches);
-        addAllergyViolation(violations, lineIndex, ingredientMatches, "Catalog ingredient or option conflicts with declared allergens: ");
-        var unverifiedMatches = matches(disclosed, unverified);
-        var additionalMatches = array();
-        unverifiedMatches.forEach(tag -> {
-            if (!ingredientMatches.valueStream().anyMatch(tag::equals)) additionalMatches.add(tag);
-        });
-        addAllergyViolation(violations, lineIndex, additionalMatches,
-                "A selected option has an unverified report involving these declared allergens: ");
+        risk.set("ingredientMatches", matches(disclosed, known));
         risk.set("crossContactMatches", matches(disclosed,
                 dish.sourceDetails() == null ? List.of() : dish.sourceDetails().reportedCrossContact()));
         // The current catalog does not verify cross-contact and choice safety for every dish.
@@ -224,12 +233,15 @@ class OrderingPricing {
                 || line.path("kind").asText().equals("DISCLOSED"));
     }
 
-    private static void addAllergyViolation(ArrayNode violations, int lineIndex, ArrayNode allergens, String message) {
-        if (allergens.isEmpty()) return;
+    private static void addAllergyViolation(ArrayNode violations, String pointer, ArrayNode allergens,
+                                            String source, String message) {
+        if (allergens.isEmpty() || violations.size() >= 200) return;
         var names = new ArrayList<String>();
         allergens.forEach(tag -> names.add(tag.asText()));
-        violations.add(object().put("pointer", "/lines/" + lineIndex).put("code", "ALLERGEN_CONFLICT")
-                .put("message", message + String.join(", ", names) + "."));
+        var violation = object().put("pointer", pointer).put("code", "ALLERGEN_CONFLICT")
+                .put("message", message + String.join(", ", names) + ".").put("allergySource", source);
+        violation.set("allergens", allergens);
+        violations.add(violation);
     }
 
     private static ArrayNode matches(Set<String> disclosed, List<Allergen> reported) {

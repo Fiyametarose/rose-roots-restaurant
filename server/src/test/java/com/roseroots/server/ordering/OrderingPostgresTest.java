@@ -1543,6 +1543,8 @@ class OrderingPostgresTest {
         problem(reported, 422, "ALLERGEN_CONFLICT");
         assertEquals("A selected option has an unverified report involving these declared allergens: EGGS.",
                 parse(reported.body()).at("/violations/0/message").asText());
+        assertEquals("/lines/0/selections/0/optionIds/0", parse(reported.body()).at("/violations/0/pointer").asText());
+        assertEquals("UNVERIFIED_OPTION_REPORT", parse(reported.body()).at("/violations/0/allergySource").asText());
         problem(send(terminal, "POST", "/orders", submitBody(draft, quote), UUID.randomUUID()), 422, "ALLERGEN_CONFLICT");
         var unselected = draft.deepCopy();
         ((ObjectNode) unselected.withArray("lines").get(0)).withArray("selections").removeAll();
@@ -1555,8 +1557,21 @@ class OrderingPostgresTest {
         problem(known, 422, "ALLERGEN_CONFLICT");
         assertEquals("Catalog ingredient or option conflicts with declared allergens: EGGS.",
                 parse(known.body()).at("/violations/0/message").asText());
+        assertEquals("CATALOG", parse(known.body()).at("/violations/0/allergySource").asText());
+        assertEquals("EGGS", parse(known.body()).at("/violations/0/allergens/0").asText());
         assertEquals(1, parse(known.body()).path("violations").size());
         problem(send(terminal, "POST", "/orders", submitBody(draft, quote), UUID.randomUUID()), 422, "ALLERGEN_CONFLICT");
+        var two = draft.deepCopy();
+        var second = ((ObjectNode) two.at("/lines/0")).deepCopy().put("clientLineId", UUID.randomUUID().toString());
+        two.withArray("lines").add(second);
+        var visitWide = send(terminal, "POST", "/order-quotes", two, null);
+        problem(visitWide, 422, "ALLERGEN_CONFLICT");
+        assertEquals("/lines/1/selections/0/optionIds/0", parse(visitWide.body()).at("/violations/1/pointer").asText());
+        ((ObjectNode) two).set("visitAllergy", none());
+        ((ObjectNode) two.at("/lines/0")).withObject("/allergy").put("kind", "DISCLOSED").putArray("allergens").add("EGGS");
+        var itemOnly = send(terminal, "POST", "/order-quotes", two, null);
+        problem(itemOnly, 422, "ALLERGEN_CONFLICT");
+        assertEquals(1, parse(itemOnly.body()).path("violations").size());
     }
 
     @Test

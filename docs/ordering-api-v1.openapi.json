@@ -5608,6 +5608,19 @@
                   "minLength": 1,
                   "maxLength": 240
                 },
+                "allergySource": {
+                  "type": "string",
+                  "enum": ["CATALOG", "UNVERIFIED_OPTION_REPORT"],
+                  "description": "Allergy conflict provenance. Present with allergens on current allergy conflicts."
+                },
+                "allergens": {
+                  "type": "array",
+                  "maxItems": 9,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Codes from the applicable customer disclosures, for localized rendering."
+                },
                 "message": {
                   "type": "string",
                   "minLength": 1,
@@ -6190,7 +6203,9 @@
                     {
                       "pointer": "/lines/0",
                       "code": "ALLERGEN_CONFLICT",
-                      "message": "Catalog ingredient or option conflicts with declared allergens: MILK."
+                      "message": "Catalog ingredient or option conflicts with declared allergens: MILK.",
+                      "allergySource": "CATALOG",
+                      "allergens": ["MILK"]
                     }
                   ]
                 }

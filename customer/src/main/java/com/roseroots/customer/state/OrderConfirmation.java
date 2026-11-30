@@ -291,7 +291,7 @@ public final class OrderConfirmation {
 
     private static void validateId(String id, String name) {
         try { canonicalId(id); }
-        catch (IllegalArgumentException invalid) { throw new InvalidReference(name + " (" + id + ")"); }
+        catch (IllegalArgumentException invalid) { throw new InvalidReference(name); }
     }
 
     private static final class InvalidReference extends IllegalArgumentException {
@@ -300,22 +300,52 @@ public final class OrderConfirmation {
 
     private void fail(OrderService.Problem error, Snapshot snapshot) {
         fail(error.code());
+        var messages = new com.roseroots.customer.utils.Messages(customer.locale());
         diagnostics = error.violations().stream().limit(12).map(violation -> {
             var pointer = violation.pointer().split("/");
-            String label = violation.pointer();
+            String label = "";
+            boolean itemScope = false;
             if (pointer.length > 2 && "lines".equals(pointer[1])) {
                 try {
                     var line = snapshot.lines().get(Integer.parseInt(pointer[2]));
-                    label = line.item().name().in(customer.locale()) + " (" + violation.pointer() + ")";
+                    itemScope = matchesDisclosure(line.dish().allergy(), violation.allergens());
+                    label = line.item().name().in(customer.locale());
                     if (pointer.length >= 5 && "selections".equals(pointer[3])) {
                         label = selectionLabel(line, pointer, label);
                     }
                 } catch (IndexOutOfBoundsException | NumberFormatException ignored) {
-                    // The server pointer remains visible if it cannot be resolved.
+                    // Unrecognized wire paths are never shown to customers.
                 }
             }
-            return label.isBlank() ? violation.message() : label + " · " + violation.message();
+            if (!"ALLERGEN_CONFLICT".equals(error.code())) return label;
+            String reason = switch (violation.allergySource()) {
+                case "CATALOG" -> messages.text("confirm.catalogConflict");
+                case "UNVERIFIED_OPTION_REPORT" -> messages.text("confirm.unverifiedReport");
+                default -> messages.text("confirm.allergyBlocked");
+            };
+            var allergens = violation.allergens().stream().map(OrderConfirmation::allergenKey)
+                    .filter(Objects::nonNull).distinct().map(messages::text).toList();
+            if (!allergens.isEmpty()) reason += " " + String.join(", ", allergens);
+            boolean visitScope = matchesDisclosure(snapshot.draft().visitAllergy(), violation.allergens());
+            if (itemScope) reason = messages.text("custom.itemAllergies") + " · " + reason;
+            if (visitScope) reason = messages.text("custom.visitAllergies") + " · " + reason;
+            return label.isBlank() ? reason : label + " · " + reason;
         }).toList();
+    }
+
+    private static boolean matchesDisclosure(com.roseroots.customer.models.AllergyDeclaration declaration,
+                                              List<String> allergens) {
+        return declaration.allergens().stream().anyMatch(allergen -> allergens.contains(allergen.name()));
+    }
+
+    private static String allergenKey(String tag) {
+        if ("NUTS_UNSPECIFIED".equals(tag)) return "catalog.allergen.nuts";
+        try {
+            var allergen = com.roseroots.customer.models.AllergyDeclaration.Allergen.valueOf(tag);
+            return "catalog.allergen." + allergen.name().toLowerCase(java.util.Locale.ROOT);
+        } catch (IllegalArgumentException unknown) {
+            return null;
+        }
     }
 
     private String selectionLabel(CartDraft.Line line, String[] pointer, String fallback) {

@@ -188,9 +188,29 @@ class OrderConfirmationTest {
                 new OrderService.Violation("/lines/0/selections/0/optionIds/0", "INVALID_OPTION", "Option changed"))));
         assertEquals("INVALID_SELECTION", flow.problem());
         assertTrue(flow.diagnostics().getFirst().contains("Doro Wat"));
-        assertTrue(flow.diagnostics().getFirst().contains("optionIds/0"));
+        assertFalse(flow.diagnostics().getFirst().contains("optionIds/0"));
         assertEquals(1, customer.cart().count());
         assertEquals(disclosed, customer.cart().lines().getFirst().dish().allergy());
+    }
+
+    @Test void structuredAllergyConflictUsesTheActiveLocaleAndHidesWireDetails() {
+        for (String language : List.of("en", "am", "ar", "sw")) {
+            var locale = java.util.Locale.forLanguageTag(language);
+            customer.setLocale(locale);
+            flow.requestQuote(changed);
+            flow.submit(true, changed);
+            orders.response.completeExceptionally(new OrderService.Problem("ALLERGEN_CONFLICT", false, List.of(
+                    new OrderService.Violation("/lines/0", "ALLERGEN_CONFLICT", "raw server text",
+                            "UNVERIFIED_OPTION_REPORT", List.of("MILK")))));
+            var messages = new com.roseroots.customer.utils.Messages(locale);
+            var detail = flow.diagnostics().getFirst();
+            assertTrue(detail.contains(messages.text("confirm.unverifiedReport")));
+            assertTrue(detail.contains(messages.text("catalog.allergen.milk")));
+            assertTrue(detail.contains(messages.text("custom.itemAllergies")));
+            assertTrue(detail.contains(messages.text("custom.visitAllergies")));
+            assertFalse(detail.contains("/lines/") || detail.contains("raw server text"));
+            assertNull(flow.quote());
+        }
     }
 
     @Test void definitiveRejectionPreservesCartAndRequiresAnotherQuote() {
