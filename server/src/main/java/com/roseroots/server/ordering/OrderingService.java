@@ -615,10 +615,10 @@ class OrderingService {
         }
         jdbc.sql("""
                 INSERT INTO order_item_allergy_review (item_id, previous_version, resulting_version,
-                    order_version, reviewer_id, decision, reason, reviewed_at)
-                VALUES (:item, :previous, :result, :orderVersion, :actor, :decision, :reason, :time)
+                    order_version, reviewer_id, reviewer_staff_id, decision, reason, reviewed_at)
+                VALUES (:item, :previous, :result, :orderVersion, :actor, :staff, :decision, :reason, :time)
                 """).param("item", itemId).param("previous", item.version()).param("result", item.version() + 1)
-                .param("orderVersion", orderVersion).param("actor", actor.credentialId())
+                .param("orderVersion", orderVersion).param("actor", actor.credentialId()).param("staff", actor.staffId())
                 .param("decision", decision).param("reason", reason).param("time", utc(now)).update();
         return readOrders("WHERE o.id = :id", Map.of("id", orderId)).getFirst().ticket(now);
     }

@@ -573,6 +573,9 @@ class OrderingPostgresTest {
             problem(review(legacy, item, "APPROVE", 1), 403, "FORBIDDEN");
             problem(review(workstation, item, "APPROVE", 1), 403, "FORBIDDEN");
             json(review(personal, item, "APPROVE", 1), 200);
+            assertEquals(UUID.fromString(chef), db.sql("""
+                    SELECT reviewer_staff_id FROM order_item_allergy_review WHERE item_id=CAST(:item AS uuid)
+                    """).param("item", item).query(UUID.class).single());
 
             var off = object().put("state", "DEACTIVATED").put("expectedVersion", 1);
             assertEquals(2, staffWrite(bootstrap, csrf, "PATCH", chefPath, off, 200).path("version").asInt());
@@ -582,7 +585,7 @@ class OrderingPostgresTest {
             assertEquals("ARCHIVED", staffWrite(bootstrap, csrf, "PATCH", chefPath,
                     object().put("state", "ARCHIVED").put("expectedVersion", 2), 200).path("state").asText());
             assertEquals("integration-chef", db.sql("""
-                    SELECT s.username FROM order_item_allergy_review r JOIN staff_account s ON s.credential_id=r.reviewer_id
+                    SELECT s.username FROM order_item_allergy_review r JOIN staff_account s ON s.id=r.reviewer_staff_id
                     WHERE r.item_id=CAST(:item AS uuid) AND s.archived_at IS NOT NULL
                     """).param("item", item).query(String.class).single());
             staffWrite(bootstrap, csrf, "PATCH", chefPath, object().put("state", "ACTIVE").put("expectedVersion", 3)

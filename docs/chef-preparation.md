@@ -10,6 +10,8 @@ Open an order in **Details** and select **Claim Item**. Claiming changes respons
 
 Only the current Chef may mark their item PREPARING and READY. An allergy hold blocks preparation even after a claim or Rush. An active Chef can review allergies after personal sign-in. **Preparation history** in order details and **History & Sync** shows the actor, owner and status changes, version, timestamp and reassignment reason. Items accepted before V19 have no inferred owner or fabricated history.
 
+From Flyway V30, each new allergy decision stores the authenticated Chef's staff account ID alongside the credential ID, decision, reason, timestamp and versions. Earlier decisions retain the credential identity originally recorded and have no inferred staff account ID.
+
 ## Ordering API changes
 
 | Method and path under `/api/v1/kitchen` | Authentication and behavior |
