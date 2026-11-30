@@ -945,6 +945,77 @@ class OrderingPostgresTest {
     }
 
     @Test
+    void mixedStationChefsProgressIndependentlyAndHandoffRequiresEveryLine() throws Exception {
+        try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
+            managerLogin(manager);
+            String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+            String workstation = issueWorkstation(manager, csrf, "Mixed station fixture").path("bearerToken").asText();
+            String customer = terminal(true);
+            String visit = session(customer, "DINE_IN", 201);
+            String password = token();
+            var chefs = new java.util.ArrayList<String>();
+            var input = object().put("sessionId", visit);
+            input.set("visitAllergy", none());
+            var lines = input.putArray("lines");
+            for (String code : java.util.List.of("HOT", "COLD", "BEVERAGES")) {
+                UUID menu = dish();
+                String username = "mixed-" + code.toLowerCase(java.util.Locale.ROOT);
+                String chef = kitchenAccount(manager, csrf, username, "CHEF", password);
+                UUID station = db.sql("SELECT id FROM kitchen_station WHERE code=:code")
+                        .param("code", code).query(UUID.class).single();
+                db.sql("INSERT INTO kitchen_prep_profile(menu_item_id,station_id,duration_seconds) VALUES (:menu,:station,60)")
+                        .param("menu", menu).param("station", station).update();
+                db.sql("INSERT INTO kitchen_station_chef(station_id,chef_id) VALUES (:station,CAST(:chef AS uuid))")
+                        .param("station", station).param("chef", chef).update();
+                String personal = kitchenSignIn(workstation, username, password);
+                duty(personal, 4, 1);
+                chefs.add(personal);
+                var line = (ObjectNode) draft(visit, menu).at("/lines/0");
+                if ("BEVERAGES".equals(code)) line.put("quantity", 14);
+                lines.add(line);
+            }
+            var quote = json(send(customer, "POST", "/order-quotes", input, null), 200);
+            var accepted = json(send(customer, "POST", "/orders", submitBody(input, quote), UUID.randomUUID()), 201);
+            String orderId = accepted.path("id").asText();
+            var ids = accepted.path("lines").valueStream().map(line -> line.path("id").asText()).toList();
+            assertEquals(14, accepted.at("/lines/2/pricing/quantity").asInt());
+            var kitchen = ticket(orderId);
+            for (int i = 0; i < ids.size(); i++) {
+                assertEquals(java.util.List.of("HOT", "COLD", "BEVERAGES").get(i),
+                        kitchen.path("stationCodes").path(ids.get(i)).asText());
+            }
+            var claim = object().put("action", "CLAIMED").put("expectedVersion", 1);
+            problem(send(chefs.getFirst(), "POST", "/kitchen/items/" + ids.get(1) + "/ownership", claim, null),
+                    409, "CHEF_NOT_AVAILABLE");
+            var concurrent = new java.util.ArrayList<CompletableFuture<HttpResponse<String>>>();
+            for (int i = 0; i < ids.size(); i++) {
+                concurrent.add(client.sendAsync(http(chefs.get(i), "POST", "/kitchen/items/" + ids.get(i)
+                        + "/ownership", claim, null), HttpResponse.BodyHandlers.ofString()));
+            }
+            for (var response : concurrent) json(response.get(10, TimeUnit.SECONDS), 200);
+            for (int i = 0; i < ids.size(); i++) {
+                json(send(chefs.get(i), "PATCH", itemPath(ids.get(i)), transition("PREPARING", 2), null), 200);
+            }
+            json(send(chefs.get(2), "PATCH", itemPath(ids.get(2)), transition("READY", 3), null), 200);
+            var partial = get(customer, "/orders/" + orderId, 200);
+            assertEquals("PREPARING", partial.path("status").asText());
+            assertEquals("READY", partial.at("/lines/2/preparationStatus").asText());
+            problem(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + orderId + "/handoff",
+                    transition("SERVED", partial.path("version").asInt()), null), 409, "INVALID_TRANSITION");
+            for (int i = 0; i < 2; i++) {
+                json(send(chefs.get(i), "PATCH", itemPath(ids.get(i)), transition("READY", 3), null), 200);
+            }
+            var ready = get(customer, "/orders/" + orderId, 200);
+            assertEquals("READY", ready.path("status").asText());
+            json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + orderId + "/handoff",
+                    transition("SERVED", ready.path("version").asInt()), null), 200);
+        } finally {
+            db.sql("UPDATE staff_account SET available_until=NULL WHERE username IN ('mixed-hot','mixed-cold','mixed-beverages')")
+                    .update();
+        }
+    }
+
+    @Test
     void signedInChefsOwnIndividualItemsAndSupervisorReassignsWithHistory() throws Exception {
         try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
             managerLogin(manager);
@@ -1046,8 +1117,8 @@ class OrderingPostgresTest {
             var heldQuote = json(send(terminal, "POST", "/order-quotes", held, null), 200);
             String heldItem = json(send(terminal, "POST", "/orders", submitBody(held, heldQuote), UUID.randomUUID()), 201)
                     .at("/lines/0/id").asText();
-            json(send(other, "POST", "/kitchen/items/" + heldItem + "/ownership", claim, null), 200);
-            problem(send(other, "PATCH", itemPath(heldItem), transition("PREPARING", 2), null), 409, "REVIEW_REQUIRED");
+            problem(send(other, "POST", "/kitchen/items/" + heldItem + "/ownership", claim, null), 409, "REVIEW_REQUIRED");
+            problem(send(other, "PATCH", itemPath(heldItem), transition("PREPARING", 1), null), 409, "REVIEW_REQUIRED");
             db.sql("UPDATE ordering_credential SET revoked_at=now() WHERE id=(SELECT credential_id FROM staff_account WHERE id=CAST(:id AS uuid))")
                     .param("id", otherId).update();
             problem(send(other, "PATCH", itemPath(second), transition("PREPARING", 2), null), 401, "UNAUTHENTICATED");

@@ -357,6 +357,17 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
             }
         }
         box.getChildren().add(steps);
+        if (order.status() == Ordering.Status.PREPARING) {
+            int ready = order.lines().stream().filter(line -> line.preparation() == Ordering.Status.READY)
+                    .mapToInt(line -> line.pricing().quantity()).sum();
+            int required = order.lines().stream().filter(line -> line.preparation() != Ordering.Status.CANCELLED)
+                    .mapToInt(line -> line.pricing().quantity()).sum();
+            if (ready > 0 && ready < required) {
+                var digits = java.text.NumberFormat.getIntegerInstance(customer.locale());
+                box.getChildren().add(FoodCard.label(messages.text("orders.partiallyReady") + " · "
+                        + digits.format(ready) + " / " + digits.format(required), "orders-review"));
+            }
+        }
         if (OrderHistory.current(order)) {
             var eta = new Label();
             eta.getStyleClass().add("orders-estimate");

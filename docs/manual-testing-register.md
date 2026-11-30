@@ -4,8 +4,8 @@ Status is provisional where a workflow has yet to be checked against its full ac
 
 | # | Requirement | Status | Evidence or open check |
 |---|---|---|---|
-| 1 | Quantity-based Chef claims | Outstanding | Ownership is per line in V19. Portion claims, versioning and history need a contract. |
-| 2 | Mixed-station orders | Partial | Station routing and whole-order READY exist. Coordinated multi-station desktop acceptance remains. |
+| 1 | Quantity-based Chef claims | Partial | Held lines now reject assignment. Ownership is still per line, including a single Chef claiming all 14 units. Portion claims and allocation history remain open. |
+| 2 | Mixed-station orders | Verified for whole-line jobs | PostgreSQL verified concurrent claims across three stations, cross-station rejection and blocked partial handoff. Windows run `da6c5a9c` showed partial progress in Kitchen and Customer, then Waiter handoff after all stations finished. Per-allocation progress remains in item 1. |
 | 3 | Kitchen Configuration clipping | Outstanding | Prior screenshot in commit `735e631` verification shows the configuration content clipped. |
 | 4 | Automatic Manager updates | Partial | Dashboard polls. Verify other pages and protection of unsaved forms. |
 | 5 | Staff & Security layout | Partial | Existing staff and workstation administration. Usability and compact layout remain. |
@@ -42,7 +42,7 @@ Status is provisional where a workflow has yet to be checked against its full ac
 | 36 | Service-mode warning localization | Unverified | Check all four locales and preservation of open orders and payments. |
 | 37 | Mixed service and Takeaway fees | Blocked in part | Separate workflow design and transparent pricing. Billing-dependent changes wait for item 18. |
 | 38 | Takeaway handoff confirmation | Partial | V29 packaged collection verified with pickup reference. Confirm the complete dialog contents. |
-| 39 | Dynamic waiting-time calculation | Partial | V14 estimates exist. Quantity ownership in item 1 affects batch/progress accounting. |
+| 39 | Dynamic waiting-time calculation | Partial | V14 schedules one job per outstanding line. The mixed-station progress slice preserves this behavior. Allocation-aware remaining work stays open until item 1 lands. |
 
 ## Delivery order
 

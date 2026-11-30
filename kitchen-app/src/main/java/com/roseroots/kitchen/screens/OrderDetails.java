@@ -91,9 +91,10 @@ public final class OrderDetails extends VBox {
         updateBadges(OffsetDateTime.now(clock));
         tick();
 
-        long ready = ticket.items().stream().filter(item -> item.status() == Status.READY).count();
-        long active = ticket.items().stream().filter(item -> item.status() != Status.CANCELLED).count();
-        Label heading = label("Order items  ·  " + ready + " of " + active + " ready", "detail-section");
+        int ready = ticket.items().stream().filter(item -> item.status() == Status.READY
+                || item.status() == Status.SERVED || item.status() == Status.COLLECTED).mapToInt(Ticket.Item::quantity).sum();
+        int active = ticket.items().stream().filter(item -> item.status() != Status.CANCELLED).mapToInt(Ticket.Item::quantity).sum();
+        Label heading = label("Preparation  ·  " + ready + " of " + active + " units prepared", "detail-section");
         content.getChildren().add(overview);
         if (ticket.server() != null && ticket.server().handoff() != null) {
             var handoff = ticket.server().handoff();
@@ -126,13 +127,15 @@ public final class OrderDetails extends VBox {
                     var history = new Button("Preparation history");
                     history.setOnAction(event -> showHistory(remote, item, this));
                     actions.getChildren().add(history);
-                    if (historical == null && item.status() == Status.RECEIVED && staff.role().equals("CHEF") && (chef == null || owner)) {
+                    if (historical == null && item.status() == Status.RECEIVED && staff.role().equals("CHEF")
+                            && (owner || chef == null && item.server().cleared())) {
                         var claim = new Button(owner ? "Release item" : "Claim Item");
                         claim.setDisable(!remote.writesAvailable() || !owner && item.station() == null);
                         claim.setOnAction(event -> remote.ownership(item, owner ? "RELEASED" : "CLAIMED", null, null));
                         actions.getChildren().add(claim);
                     }
                     if (historical == null && staff.role().equals("SUPERVISOR")
+                            && item.server().cleared()
                             && (item.status() == Status.RECEIVED || item.status() == Status.PREPARING)) {
                         var reassign = new Button("Reassign item");
                         reassign.setDisable(!remote.writesAvailable() || item.station() == null);

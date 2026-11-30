@@ -475,7 +475,10 @@ class OrderingService {
             }
             default -> throw new IllegalArgumentException("Unknown ownership action");
         }
-        if (next != null) requireStation(actor.restaurantId(), next, item.station());
+        if (next != null) {
+            if (!item.allergyCleared()) throw conflict("REVIEW_REQUIRED", "Review the allergy hold before assigning preparation.");
+            requireStation(actor.restaurantId(), next, item.station());
+        }
         Instant time = now();
         jdbc.sql("UPDATE accepted_order_item SET claimed_by=:chef, version=version+1, updated_by=:actor WHERE id=:id")
                 .param("chef", next).param("actor", actor.credentialId()).param("id", itemId).update();
@@ -557,7 +560,7 @@ class OrderingService {
     public ObjectNode transition(Actor actor, UUID itemId, String next, long expectedVersion) {
         UUID orderId = lockItemOrder(actor, itemId);
         var item = itemAtVersion(itemId, expectedVersion);
-        if (!item.review().equals("NOT_REQUIRED") && !item.review().equals("APPROVED_FOR_PREPARATION")) {
+        if (!item.allergyCleared()) {
             throw conflict("REVIEW_REQUIRED", "The item is held for allergy review.");
         }
         if (!(item.preparation().equals("RECEIVED") && next.equals("PREPARING")
@@ -727,7 +730,11 @@ class OrderingService {
     }
 
     private record ItemState(String preparation, String review, long version, boolean knownIngredientConflict,
-                             UUID chef, UUID station) {}
+                             UUID chef, UUID station) {
+        boolean allergyCleared() {
+            return review.equals("NOT_REQUIRED") || review.equals("APPROVED_FOR_PREPARATION");
+        }
+    }
 
     @Transactional
     public ObjectNode changePriority(Actor staff, String manager, UUID order, boolean rush, boolean enabled,
