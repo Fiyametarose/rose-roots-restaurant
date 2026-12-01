@@ -14,7 +14,7 @@
 ## Verification, deployment and recovery
 
 - [Connected desktop evidence](connected-desktop-verification.md) and [JavaFX UI audit](javafx-ui-audit.md)
-- [Windows showcase setup](showcase-windows.md), [V25 rollout and recovery](v25-windows-rollout.md), and [V26 rollout and recovery](v26-windows-rollout.md)
+- [Windows showcase setup](showcase-windows.md), [showcase provisioning](showcase-provisioning.md), [showcase photography](showcase-photography.md), [V25 rollout and recovery](v25-windows-rollout.md), and [V26 rollout and recovery](v26-windows-rollout.md)
 
 ## Historical project records
 

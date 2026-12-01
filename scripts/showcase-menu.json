@@ -1,0 +1,596 @@
+[
+  {
+    "category": "Starters",
+    "name": "Lentil Sambusa",
+    "description": "Crisp pastry parcels filled with spiced green lentils.",
+    "price": 290,
+    "servingSize": "Two pieces",
+    "station": "Hot Kitchen",
+    "durationSeconds": 240,
+    "upperDurationSeconds": 330,
+    "displayOrder": 10,
+    "ingredients": [
+      "Wheat pastry",
+      "Green lentils",
+      "Onion",
+      "Cumin"
+    ],
+    "allergens": [
+      "WHEAT"
+    ],
+    "dietaryTags": [
+      "VEGETARIAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Starters",
+    "name": "Kachumbari Salad",
+    "description": "Chopped tomato and red onion with coriander and fresh lime.",
+    "price": 290,
+    "servingSize": "180 g",
+    "station": "Cold Preparation",
+    "durationSeconds": 120,
+    "upperDurationSeconds": 210,
+    "displayOrder": 20,
+    "ingredients": [
+      "Tomato",
+      "Red onion",
+      "Coriander",
+      "Lime"
+    ],
+    "allergens": [],
+    "dietaryTags": [
+      "VEGAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Starters",
+    "name": "Roasted Pumpkin Soup",
+    "description": "Roasted pumpkin blended with ginger and coconut cream.",
+    "price": 390,
+    "servingSize": "300 ml",
+    "station": "Hot Kitchen",
+    "durationSeconds": 330,
+    "upperDurationSeconds": 420,
+    "displayOrder": 30,
+    "ingredients": [
+      "Pumpkin",
+      "Ginger",
+      "Coconut cream",
+      "Vegetable stock"
+    ],
+    "allergens": [],
+    "dietaryTags": [
+      "VEGAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Main Courses",
+    "name": "Pilau with Beef",
+    "description": "Fragrant coastal rice with braised beef and toasted pilau spices.",
+    "price": 950,
+    "servingSize": "450 g",
+    "station": "Hot Kitchen",
+    "durationSeconds": 660,
+    "upperDurationSeconds": 750,
+    "displayOrder": 40,
+    "ingredients": [
+      "Basmati rice",
+      "Beef",
+      "Onion",
+      "Pilau spices"
+    ],
+    "allergens": [],
+    "dietaryTags": [],
+    "customizationGroups": [
+      {
+        "id": "showcase-extra",
+        "name": "Optional extra",
+        "selection": "EXTRA",
+        "minimum": 0,
+        "maximum": 1,
+        "choices": [
+          {
+            "id": "add-extra",
+            "name": "Extra Kachumbari",
+            "priceAdjustment": 90,
+            "allergens": []
+          }
+        ]
+      }
+    ],
+    "optionWorkloads": [
+      {
+        "groupId": "showcase-extra",
+        "optionId": "add-extra",
+        "lowerSeconds": 30,
+        "upperSeconds": 50
+      }
+    ]
+  },
+  {
+    "category": "Main Courses",
+    "name": "Lemon Tilapia",
+    "description": "Grilled tilapia with lemon, garlic, sukuma wiki and ugali.",
+    "price": 1250,
+    "servingSize": "400 g",
+    "station": "Hot Kitchen",
+    "durationSeconds": 760,
+    "upperDurationSeconds": 850,
+    "displayOrder": 50,
+    "ingredients": [
+      "Tilapia",
+      "Lemon",
+      "Garlic",
+      "Kale",
+      "Maize meal"
+    ],
+    "allergens": [
+      "FISH"
+    ],
+    "dietaryTags": [],
+    "customizationGroups": [
+      {
+        "id": "showcase-extra",
+        "name": "Optional extra",
+        "selection": "EXTRA",
+        "minimum": 0,
+        "maximum": 1,
+        "choices": [
+          {
+            "id": "add-extra",
+            "name": "Extra Sukuma Wiki",
+            "priceAdjustment": 110,
+            "allergens": []
+          }
+        ]
+      }
+    ],
+    "optionWorkloads": [
+      {
+        "groupId": "showcase-extra",
+        "optionId": "add-extra",
+        "lowerSeconds": 50,
+        "upperSeconds": 70
+      }
+    ]
+  },
+  {
+    "category": "Main Courses",
+    "name": "Coconut Bean Stew",
+    "description": "Red beans in tomato and coconut sauce with steamed rice.",
+    "price": 670,
+    "servingSize": "380 g",
+    "station": "Hot Kitchen",
+    "durationSeconds": 490,
+    "upperDurationSeconds": 580,
+    "displayOrder": 60,
+    "ingredients": [
+      "Red beans",
+      "Tomato",
+      "Coconut milk",
+      "Rice"
+    ],
+    "allergens": [],
+    "dietaryTags": [
+      "VEGAN"
+    ],
+    "customizationGroups": [
+      {
+        "id": "showcase-extra",
+        "name": "Optional extra",
+        "selection": "EXTRA",
+        "minimum": 0,
+        "maximum": 1,
+        "choices": [
+          {
+            "id": "add-extra",
+            "name": "Extra Peanut Crumble",
+            "priceAdjustment": 90,
+            "allergens": [
+              "NUTS"
+            ]
+          }
+        ]
+      }
+    ],
+    "optionWorkloads": [
+      {
+        "groupId": "showcase-extra",
+        "optionId": "add-extra",
+        "lowerSeconds": 25,
+        "upperSeconds": 45
+      }
+    ]
+  },
+  {
+    "category": "Main Courses",
+    "name": "Groundnut Chicken Stew",
+    "description": "Chicken simmered in roasted peanut and tomato sauce with rice.",
+    "price": 990,
+    "servingSize": "430 g",
+    "station": "Hot Kitchen",
+    "durationSeconds": 720,
+    "upperDurationSeconds": 810,
+    "displayOrder": 70,
+    "ingredients": [
+      "Chicken",
+      "Peanuts",
+      "Tomato",
+      "Rice"
+    ],
+    "allergens": [
+      "NUTS"
+    ],
+    "dietaryTags": [],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Main Courses",
+    "name": "Mushroom and Spinach Flatbread",
+    "description": "Toasted flatbread topped with mushrooms, spinach and mozzarella.",
+    "price": 780,
+    "servingSize": "One flatbread",
+    "station": "Hot Kitchen",
+    "durationSeconds": 530,
+    "upperDurationSeconds": 620,
+    "displayOrder": 80,
+    "ingredients": [
+      "Wheat flour",
+      "Mushrooms",
+      "Spinach",
+      "Mozzarella"
+    ],
+    "allergens": [
+      "WHEAT",
+      "MILK"
+    ],
+    "dietaryTags": [
+      "VEGETARIAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Desserts",
+    "name": "Mango Coconut Pudding",
+    "description": "Chilled coconut pudding topped with fresh mango.",
+    "price": 420,
+    "servingSize": "150 g",
+    "station": "Cold Preparation",
+    "durationSeconds": 160,
+    "upperDurationSeconds": 250,
+    "displayOrder": 90,
+    "ingredients": [
+      "Coconut milk",
+      "Maize starch",
+      "Mango",
+      "Sugar"
+    ],
+    "allergens": [],
+    "dietaryTags": [
+      "VEGAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Desserts",
+    "name": "Passion Fruit Cheesecake",
+    "description": "Baked cheesecake with passion fruit and a biscuit base.",
+    "price": 550,
+    "servingSize": "One slice",
+    "station": "Cold Preparation",
+    "durationSeconds": 190,
+    "upperDurationSeconds": 280,
+    "displayOrder": 100,
+    "ingredients": [
+      "Cream cheese",
+      "Egg",
+      "Wheat biscuits",
+      "Butter",
+      "Passion fruit"
+    ],
+    "allergens": [
+      "MILK",
+      "EGGS",
+      "WHEAT"
+    ],
+    "dietaryTags": [
+      "VEGETARIAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Desserts",
+    "name": "Spiced Mandazi",
+    "description": "Warm fried wheat pastries with cardamom and coconut milk.",
+    "price": 250,
+    "servingSize": "Three pieces",
+    "station": "Hot Kitchen",
+    "durationSeconds": 290,
+    "upperDurationSeconds": 380,
+    "displayOrder": 110,
+    "ingredients": [
+      "Wheat flour",
+      "Coconut milk",
+      "Cardamom",
+      "Sugar"
+    ],
+    "allergens": [
+      "WHEAT"
+    ],
+    "dietaryTags": [
+      "VEGAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Hot Drinks",
+    "name": "Kenyan Masala Chai",
+    "description": "Black tea simmered with milk, ginger and warming spices.",
+    "price": 250,
+    "servingSize": "250 ml",
+    "station": "Beverages",
+    "durationSeconds": 190,
+    "upperDurationSeconds": 280,
+    "displayOrder": 120,
+    "ingredients": [
+      "Black tea",
+      "Milk",
+      "Ginger",
+      "Cardamom"
+    ],
+    "allergens": [
+      "MILK"
+    ],
+    "dietaryTags": [
+      "VEGETARIAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Hot Drinks",
+    "name": "Kenyan Filter Coffee",
+    "description": "Freshly brewed Kenyan black coffee.",
+    "price": 280,
+    "servingSize": "250 ml",
+    "station": "Beverages",
+    "durationSeconds": 190,
+    "upperDurationSeconds": 280,
+    "displayOrder": 130,
+    "ingredients": [
+      "Kenyan coffee",
+      "Water"
+    ],
+    "allergens": [],
+    "dietaryTags": [
+      "VEGAN"
+    ],
+    "customizationGroups": [
+      {
+        "id": "showcase-extra",
+        "name": "Optional extra",
+        "selection": "EXTRA",
+        "minimum": 0,
+        "maximum": 1,
+        "choices": [
+          {
+            "id": "add-extra",
+            "name": "Steamed Milk",
+            "priceAdjustment": 70,
+            "allergens": [
+              "MILK"
+            ]
+          }
+        ]
+      }
+    ],
+    "optionWorkloads": [
+      {
+        "groupId": "showcase-extra",
+        "optionId": "add-extra",
+        "lowerSeconds": 45,
+        "upperSeconds": 65
+      }
+    ]
+  },
+  {
+    "category": "Hot Drinks",
+    "name": "Ginger Lemon Infusion",
+    "description": "Fresh ginger and lemon steeped and served unsweetened.",
+    "price": 220,
+    "servingSize": "250 ml",
+    "station": "Beverages",
+    "durationSeconds": 150,
+    "upperDurationSeconds": 240,
+    "displayOrder": 140,
+    "ingredients": [
+      "Ginger",
+      "Lemon",
+      "Water"
+    ],
+    "allergens": [],
+    "dietaryTags": [
+      "VEGAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Cold Drinks",
+    "name": "Hibiscus Cooler",
+    "description": "Chilled hibiscus, lime and mint over ice.",
+    "price": 300,
+    "servingSize": "350 ml",
+    "station": "Beverages",
+    "durationSeconds": 140,
+    "upperDurationSeconds": 230,
+    "displayOrder": 150,
+    "ingredients": [
+      "Hibiscus",
+      "Lime",
+      "Mint",
+      "Sugar"
+    ],
+    "allergens": [],
+    "dietaryTags": [
+      "VEGAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Cold Drinks",
+    "name": "Fresh Passion Juice",
+    "description": "Fresh passion fruit juice poured over crushed ice.",
+    "price": 330,
+    "servingSize": "350 ml",
+    "station": "Beverages",
+    "durationSeconds": 190,
+    "upperDurationSeconds": 280,
+    "displayOrder": 160,
+    "ingredients": [
+      "Passion fruit",
+      "Water",
+      "Sugar"
+    ],
+    "allergens": [],
+    "dietaryTags": [
+      "VEGAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Cold Drinks",
+    "name": "Tamarind and Ginger Spritz",
+    "description": "Tamarind and ginger topped with sparkling water.",
+    "price": 330,
+    "servingSize": "350 ml",
+    "station": "Beverages",
+    "durationSeconds": 170,
+    "upperDurationSeconds": 260,
+    "displayOrder": 170,
+    "ingredients": [
+      "Tamarind",
+      "Ginger",
+      "Sparkling water",
+      "Sugar"
+    ],
+    "allergens": [],
+    "dietaryTags": [
+      "VEGAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Shakes",
+    "name": "Banana and Peanut Shake",
+    "description": "Banana, peanut butter and whole milk blended with ice.",
+    "price": 480,
+    "servingSize": "350 ml",
+    "station": "Beverages",
+    "durationSeconds": 220,
+    "upperDurationSeconds": 310,
+    "displayOrder": 180,
+    "ingredients": [
+      "Banana",
+      "Peanut butter",
+      "Milk",
+      "Ice"
+    ],
+    "allergens": [
+      "NUTS",
+      "MILK"
+    ],
+    "dietaryTags": [
+      "VEGETARIAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  },
+  {
+    "category": "Shakes",
+    "name": "Vanilla Mango Shake",
+    "description": "Ripe mango blended with vanilla ice cream and milk.",
+    "price": 450,
+    "servingSize": "350 ml",
+    "station": "Beverages",
+    "durationSeconds": 220,
+    "upperDurationSeconds": 310,
+    "displayOrder": 190,
+    "ingredients": [
+      "Mango",
+      "Egg-free vanilla ice cream",
+      "Milk"
+    ],
+    "allergens": [
+      "MILK"
+    ],
+    "dietaryTags": [
+      "VEGETARIAN"
+    ],
+    "customizationGroups": [
+      {
+        "id": "showcase-extra",
+        "name": "Optional extra",
+        "selection": "EXTRA",
+        "minimum": 0,
+        "maximum": 1,
+        "choices": [
+          {
+            "id": "add-extra",
+            "name": "Peanut Butter",
+            "priceAdjustment": 100,
+            "allergens": [
+              "NUTS"
+            ]
+          }
+        ]
+      }
+    ],
+    "optionWorkloads": [
+      {
+        "groupId": "showcase-extra",
+        "optionId": "add-extra",
+        "lowerSeconds": 35,
+        "upperSeconds": 55
+      }
+    ]
+  },
+  {
+    "category": "Shakes",
+    "name": "Avocado Coconut Shake",
+    "description": "Avocado and coconut milk blended with vanilla and dates.",
+    "price": 480,
+    "servingSize": "350 ml",
+    "station": "Beverages",
+    "durationSeconds": 230,
+    "upperDurationSeconds": 320,
+    "displayOrder": 200,
+    "ingredients": [
+      "Avocado",
+      "Coconut milk",
+      "Vanilla",
+      "Dates"
+    ],
+    "allergens": [],
+    "dietaryTags": [
+      "VEGAN"
+    ],
+    "customizationGroups": [],
+    "optionWorkloads": []
+  }
+]

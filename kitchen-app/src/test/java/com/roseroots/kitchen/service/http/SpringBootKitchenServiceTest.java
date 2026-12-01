@@ -135,6 +135,62 @@ class SpringBootKitchenServiceTest {
         }
     }
 
+    @Test
+    void handoffConfirmedDuringQuietPollingIsSentOnceWithTheDisplayedVersion() throws Exception {
+        var reads = new AtomicInteger();
+        var writes = new AtomicInteger();
+        var pollStarted = new CountDownLatch(1);
+        var releasePoll = new CountDownLatch(1);
+        try (var fixture = new KitchenHttpFixture(exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            if (exchange.getRequestMethod().equals("DELETE")) {
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            } else if (path.endsWith("/staff-session")) {
+                reply(exchange, 201, """
+                        {"id":"b1b15c33-6603-4c5c-807b-52939ce60ac7","username":"fixture-waiter",
+                        "role":"WAITER","allergyReviewer":false,"expiresAt":"2099-01-01T00:00:00Z","sessionToken":"fixture-personal"}
+                        """);
+            } else if (path.endsWith("/handoff")) {
+                assertTrue(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)
+                        .contains("\"expectedVersion\":3"));
+                writes.incrementAndGet();
+                reply(exchange, 200, ticket("SERVED", 4, false).toString());
+            } else {
+                if (reads.incrementAndGet() == 3) {
+                    pollStarted.countDown();
+                    try {
+                        releasePoll.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                reply(exchange, 200, page(writes.get() == 0 ? ticket("READY", 3, false)
+                        : ticket("SERVED", 4, false), null));
+            }
+        })) {
+            var service = fixture.pollingService(Duration.ofMillis(200), Duration.ofSeconds(2));
+            try {
+                var waiter = service.signIn("fixture-waiter", "fixture-password").get(5, TimeUnit.SECONDS);
+                await(() -> service.status() == KitchenSync.Status.CONNECTED);
+                service.displayDuty(waiter, true, java.util.Set.of());
+                service.startAutomaticRefresh();
+                assertTrue(pollStarted.await(5, TimeUnit.SECONDS));
+                var shown = service.activeTickets().getFirst();
+                service.handoff(shown);
+                service.handoff(shown);
+                assertEquals(0, writes.get());
+                releasePoll.countDown();
+                await(() -> writes.get() == 1 && service.recentWaiterOrders().stream()
+                        .anyMatch(order -> order.status() == Status.SERVED));
+                assertEquals(1, writes.get());
+            } finally {
+                releasePoll.countDown();
+                service.stop();
+            }
+        }
+    }
+
     private static void await(BooleanSupplier condition) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
         while (!condition.getAsBoolean() && System.nanoTime() < deadline) {

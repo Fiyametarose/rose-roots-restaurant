@@ -65,7 +65,7 @@ class AssistanceRequests {
             if (!MessageDigest.isEqual(request.fingerprint(), fingerprint)) {
                 throw conflict("IDEMPOTENCY_CONFLICT", "This key already accepted a different assistance request.");
             }
-            return new OrderingService.Result(200, request.replay());
+            return new OrderingService.Result(200, request.json());
         }
         var owned = ordering.ownedSession(actor, session, true);
         // Serialize insert order within the restaurant so cursor high-water marks are stable.
@@ -281,8 +281,6 @@ class AssistanceRequests {
             return json;
         }
 
-        ObjectNode replay() { return order != null ? json() : json().put("status", "SUBMITTED").put("version", 1)
-                .put("updatedAt", submittedAt.toInstant().toString()); }
     }
 
     private static OffsetDateTime now() { return OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS); }

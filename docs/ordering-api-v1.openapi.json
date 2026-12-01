@@ -2978,7 +2978,7 @@
     "/assistance": {
       "post": {
         "operationId": "submitAssistance",
-        "description": "First submission requires an open, owned visit. Idempotency is scoped to visit and UUID key. An identical replay returns the original general-assistance acceptance or the current order concern with the same request ID. Only one unresolved concern of a given category may exist for the same order.",
+        "description": "First submission requires an open, owned visit. Idempotency is scoped to visit and UUID key. An identical replay returns the current Assistance request with the original request ID and latest committed status and version. Only one unresolved concern of a given category may exist for the same order.",
         "security": [
           {
             "terminalBearer": []

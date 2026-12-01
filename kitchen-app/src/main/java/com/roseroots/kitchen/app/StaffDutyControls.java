@@ -107,8 +107,8 @@ final class StaffDutyControls extends FlowPane {
                     : area.isEmpty() ? "No dine-in tables" : "Tables " + area;
             if (state.has("takeawayAllowed") && state.get("takeawayAllowed").getAsBoolean()) area += " | Takeaway";
         } else if (area.isEmpty()) area = "No station assigned";
-        status.setText(area + "\n" + (on ? "On Duty" : "Off Duty") + time("shiftStartedAt", "Started")
-                + time("availableUntil", on ? "Ends" : "Last end"));
+        status.setText((on ? "On Duty" : "Off Duty") + "\n" + area + time("shiftStartedAt", "Started")
+                + time("availableUntil", on ? "Scheduled end" : "Last end"));
         change.setText(on ? "End Shift" : "Start Shift");
         hours.setDisable(on);
         hours.setVisible(!on);
@@ -118,6 +118,6 @@ final class StaffDutyControls extends FlowPane {
     private String time(String field, String label) {
         if (!state.has(field) || state.get(field).isJsonNull()) return "";
         var time = OffsetDateTime.parse(state.get(field).getAsString()).atZoneSameInstant(ZoneId.systemDefault());
-        return " | " + label + " " + DateTimeFormatter.ofPattern("MMM d HH:mm").format(time);
+        return "\n" + label + " " + DateTimeFormatter.ofPattern("MMM d HH:mm").format(time);
     }
 }

@@ -17,7 +17,10 @@ final class HandoffConfirmation {
         if (ticket.status() != Ticket.Status.READY
                 || ticket.items().stream().noneMatch(item -> item.status() == Ticket.Status.READY)
                 || ticket.items().stream().anyMatch(item -> item.status() != Ticket.Status.READY
-                    && item.status() != Ticket.Status.CANCELLED)) return;
+                    && item.status() != Ticket.Status.CANCELLED)) {
+            explain(owner, "Wait until every eligible item is ready and any allergy hold is resolved.");
+            return;
+        }
         boolean takeaway = ticket.type() == Ticket.Type.TAKEAWAY;
         String action = takeaway ? "Confirm collected" : "Confirm served";
         var dialog = new Alert(Alert.AlertType.CONFIRMATION, "", ButtonType.OK, ButtonType.CANCEL);
@@ -52,6 +55,16 @@ final class HandoffConfirmation {
         });
         dialog.setOnShown(event -> cancel.requestFocus());
         dialog.showAndWait().filter(ButtonType.OK::equals).ifPresent(result -> confirm.run());
+    }
+
+    static void explain(Window owner, String text) {
+        var dialog = new Alert(Alert.AlertType.INFORMATION, "", ButtonType.OK);
+        dialog.initOwner(owner);
+        dialog.setTitle("Handoff unavailable");
+        dialog.setHeaderText("Handoff unavailable");
+        dialog.getDialogPane().setContent(wrapping(text));
+        StaffDialogs.theme(dialog);
+        dialog.showAndWait();
     }
 
     private static Label wrapping(String text) {

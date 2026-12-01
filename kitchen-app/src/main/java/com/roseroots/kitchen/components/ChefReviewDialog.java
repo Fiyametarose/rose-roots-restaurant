@@ -15,13 +15,27 @@ public final class ChefReviewDialog {
 
     public static void show(Window owner, SpringBootKitchenService service, long ticketId, Item item, boolean approve) {
         var actor = service.signedInStaff();
-        if (actor == null || !actor.allergyReviewer() || !service.writesAvailable()) return;
+        if (actor == null || !actor.allergyReviewer() || !service.writesAvailable()) {
+            var notice = new Alert(Alert.AlertType.INFORMATION, "", ButtonType.OK);
+            notice.initOwner(owner);
+            notice.setHeaderText("Allergy review unavailable");
+            var explanation = new Label(actor == null || !actor.allergyReviewer()
+                    ? "Sign in as a Chef to record an allergy decision."
+                    : "Check the connection and wait for the current action to finish.");
+            explanation.setWrapText(true);
+            notice.getDialogPane().setContent(explanation);
+            StaffDialogs.theme(notice);
+            notice.showAndWait();
+            return;
+        }
         String affected = item.quantity() + " units | " + item.name();
         if (approve) {
             var dialog = new Alert(Alert.AlertType.CONFIRMATION, "", ButtonType.OK, ButtonType.CANCEL);
-            var ingredients = new Label("Check the ingredients for every affected unit.");
+            var ingredients = new Label("Check every affected unit. If you cannot verify the ingredients or control cross-contact, decline the item.");
             ingredients.setWrapText(true);
-            var crossContact = new Label("Confirm cross-contact can be controlled before approving.");
+            var crossContact = new javafx.scene.control.CheckBox(
+                    "I verified the ingredients and can control cross-contact for this item.");
+            crossContact.setWrapText(true);
             crossContact.setWrapText(true);
             dialog.getDialogPane().setContent(new javafx.scene.layout.VBox(8, ingredients, crossContact));
             dialog.initOwner(owner);
@@ -29,7 +43,9 @@ public final class ChefReviewDialog {
             dialog.setHeaderText(affected);
             StaffDialogs.theme(dialog);
             dialog.getDialogPane().setPrefWidth(Math.min(440, dialog.getDialogPane().getMaxWidth()));
-            ((Button) dialog.getDialogPane().lookupButton(ButtonType.OK)).setText("Approve");
+            var approveButton = (Button) dialog.getDialogPane().lookupButton(ButtonType.OK);
+            approveButton.setText("Approve");
+            approveButton.disableProperty().bind(crossContact.selectedProperty().not());
             StaffDialogs.destructive(dialog, ButtonType.OK);
             if (dialog.showAndWait().orElse(null) == ButtonType.OK && actor == service.signedInStaff()) {
                 service.reviewAllergy(ticketId, item, true, "");

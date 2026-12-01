@@ -95,8 +95,6 @@ public final class TicketCard extends VBox {
                             ChefReviewDialog.show(row.getScene().getWindow(), service, ticket.id(), item, true));
                     var decline = chefAction("Decline item", item, () ->
                             ChefReviewDialog.show(row.getScene().getWindow(), service, ticket.id(), item, false));
-                    approve.setDisable(!service.writesAvailable());
-                    decline.setDisable(!service.writesAvailable());
                     review.getChildren().addAll(approve, decline);
                     row.getChildren().add(review);
                 }
@@ -254,8 +252,12 @@ public final class TicketCard extends VBox {
         if (item.server() != null && !item.server().cleared()) {
             details.getChildren().add(label("DECLINED".equals(item.server().allergyReviewStatus())
                     ? "Declined — Allergy Safety. Do not prepare or hand off."
-                    : "Allergy review: " + item.server().allergyReviewStatus()
-                    + (item.server().unresolvedRisk() ? " · Unresolved risk" : ""), "allergen"));
+                    : switch (item.server().allergyReviewStatus()) {
+                        case "PENDING_ALLERGY_REVIEW" -> "On hold for Chef allergy review. Do not prepare.";
+                        case "CLARIFICATION_REQUESTED" -> "Allergy clarification requested. Do not prepare.";
+                        case "DEFERRED" -> "Allergy decision deferred. Do not prepare.";
+                        default -> "Allergy risk unresolved. Do not prepare.";
+                    }, "allergen"));
         }
         details.getStyleClass().add("item-row");
         return details;

@@ -99,7 +99,10 @@ public final class AssistanceDialog extends Dialog<Void> {
         grid.setPrefColumns(3);
         grid.setTileAlignment(Pos.CENTER);
         grid.setAlignment(Pos.CENTER);
+        boolean takeaway = state.terminalSession() != null
+                && state.terminalSession().mode() == com.roseroots.customer.models.ServiceMode.TAKEAWAY;
         for (var type : Type.values()) {
+            if (takeaway && (type == Type.WAITER || type == Type.DRINKING_WATER || type == Type.BILL)) continue;
             var choice = new ToggleButton(typeLabel(type));
             choice.setId("assistance-" + type.name().toLowerCase(Locale.ROOT));
             choice.setToggleGroup(types);

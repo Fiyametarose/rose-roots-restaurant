@@ -257,6 +257,9 @@ public final class CartScreen extends StackPane {
                             .filter(value -> value.groupId().toString().equals(group.id())
                                     && value.optionId().toString().equals(option.id()))
                             .map(value -> BigDecimal.valueOf(value.unitAdjustmentMinor(), 2)).findFirst().orElseThrow();
+                    if (adjustment.signum() == 0
+                            && com.roseroots.customer.models.ConfiguredDish.defaults(line.item())
+                                    .getOrDefault(group.id(), java.util.Set.of()).contains(option.id())) continue;
                     details.getChildren().add(valueRow(group.name().in(state.locale()) + ": " + option.name().in(state.locale()),
                             (adjustment.signum() > 0 ? "+ " : "") + money(adjustment), null));
                 }

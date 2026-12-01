@@ -996,7 +996,10 @@ class OrderingPostgresTest {
         assertEquals("ACKNOWLEDGED", ack.path("status").asText());
         problem(send(HANDOFF_TOKEN, "PATCH", "/kitchen/assistance/" + id, transition("IN_PROGRESS", 1), null),
                 409, "VERSION_CONFLICT");
-        assertEquals(accepted, json(send(terminal, "POST", "/assistance", other, key), 200));
+        var replay = json(send(terminal, "POST", "/assistance", other, key), 200);
+        assertEquals(id, replay.path("id").asText());
+        assertEquals("ACKNOWLEDGED", replay.path("status").asText());
+        assertEquals(ack.path("version"), replay.path("version"));
         assertEquals("ACKNOWLEDGED", assistanceState(terminal, session, id));
         assertTrue(get(terminal, "/sessions/" + session + "/bill", 200).path("orders").isEmpty());
     }
@@ -1604,13 +1607,18 @@ class OrderingPostgresTest {
                 window.show();
                 return window;
             });
-            awaitKitchen(() -> uiText(details, "PENDING_ALLERGY_REVIEW"));
+            awaitKitchen(() -> uiText(details, "On hold for Chef allergy review. Do not prepare."));
             fx(() -> {
                 Platform.runLater(() -> {
                     var dialog = Window.getWindows().stream().filter(Window::isShowing)
                             .map(window -> window.getScene().getRoot()).filter(DialogPane.class::isInstance)
                             .map(DialogPane.class::cast).findFirst().orElseThrow();
-                    ((Button) dialog.lookupButton(ButtonType.OK)).fire();
+                    var approve = (Button) dialog.lookupButton(ButtonType.OK);
+                    assertTrue(approve.isDisabled());
+                    var content = (javafx.scene.layout.VBox) dialog.getContent();
+                    ((javafx.scene.control.CheckBox) content.getChildren().getLast()).fire();
+                    assertFalse(approve.isDisabled());
+                    approve.fire();
                 });
                 button(details, "Approve preparation").fire();
                 return null;
@@ -2030,6 +2038,12 @@ class OrderingPostgresTest {
         problem(review(CHEF_TOKEN, first, "APPROVE", 1), 409, "VERSION_CONFLICT");
         patch(first, "PREPARING", 2, 200);
         patch(first, "READY", 3, 200);
+        var mixed = get(terminal, "/orders/" + order, 200);
+        assertEquals("PREPARING", mixed.path("status").asText());
+        assertEquals("READY", mixed.at("/lines/0/preparationStatus").asText());
+        assertEquals("PENDING_ALLERGY_REVIEW", mixed.at("/lines/1/allergyReviewStatus").asText());
+        problem(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff",
+                transition("SERVED", mixed.path("version").asInt()), null), 409, "INVALID_TRANSITION");
         var declined = json(review(CHEF_TOKEN, second, "DECLINE", 1), 200);
         assertEquals("READY", declined.at("/order/status").asText());
         assertFalse(declined.at("/order/lines/1/billable").asBoolean());

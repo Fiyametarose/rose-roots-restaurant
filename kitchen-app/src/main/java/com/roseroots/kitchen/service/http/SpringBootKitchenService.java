@@ -60,6 +60,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
     private ScheduledFuture<?> nextPoll;
     private int readFailures;
     private volatile PendingAdvance pendingAdvance;
+    private volatile Ticket pendingHandoff;
     private volatile StaffSession staff;
     private volatile StaffSession dutyActor;
     private volatile boolean onDuty;
@@ -154,7 +155,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
     }
     @Override public boolean writesAvailable() {
         return (!workstation() || staff != null) && !stopped && status == Status.CONNECTED
-                && (!busy || quietRead && pendingAdvance == null);
+                && (!busy || quietRead && pendingAdvance == null && pendingHandoff == null);
     }
 
     public CompletableFuture<StaffSession> signIn(String username, String password) {
@@ -171,6 +172,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                 staff = session;
                 tickets = List.of();
                 pendingAdvance = null;
+                pendingHandoff = null;
                 if (!busy) read(false);
                 long delay = Math.max(0, java.time.Duration.between(java.time.Instant.now(), session.expiresAt()).toMillis());
                 scheduler.schedule(() -> lockIfCurrent(session), delay, TimeUnit.MILLISECONDS);
@@ -189,6 +191,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         staff = null;
         tickets = List.of();
         pendingAdvance = null;
+        pendingHandoff = null;
         if (!busy && !stopped) read(false);
         exchange("/api/v1/kitchen/staff-session", null, "DELETE", session, 204);
         notifyListeners();
@@ -317,6 +320,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         busy = false;
         quietRead = false;
         pendingAdvance = null;
+        pendingHandoff = null;
         cancelPoll();
         listeners.clear();
         scheduler.shutdownNow();
@@ -347,9 +351,12 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         boolean wasQuiet = quietRead;
         quietRead = false;
         PendingAdvance queued = pendingAdvance;
+        Ticket handoff = pendingHandoff;
         pendingAdvance = null;
+        pendingHandoff = null;
         if (error != null) {
-            readFailed(failure(error), queued == null ? "" : "The preparation change was not sent. ");
+            readFailed(failure(error), handoff != null ? "Handoff was not sent. " :
+                    queued == null ? "" : "The item change was not sent. ");
             return;
         }
         readFailures = 0;
@@ -370,6 +377,10 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
             } else {
                 finish(Status.CONNECTED, "The item changed during synchronization. Review the current ticket.");
             }
+        } else if (handoff != null) {
+            busy = false;
+            handoff(handoff);
+            if (!busy) schedulePoll();
         } else if (wasQuiet && !changed) {
             busy = false;
             schedulePoll();
@@ -411,6 +422,8 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
     @Override
     public synchronized void reviewAllergy(long ticketId, Item displayed, boolean approve, String reason) {
         if (!writesAvailable()) {
+            message = "Allergy review is unavailable while disconnected or another action is in progress.";
+            notifyListeners();
             return;
         }
         Item item = findItem(ticketId, displayed.id());
@@ -461,9 +474,15 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
 
     @Override
     public synchronized void handoff(Ticket displayed) {
-        if (!canConfirmHandoff()) return;
-        if (busy) {
-            message = "Wait for the current synchronization before confirming handoff.";
+        if (!canConfirmHandoff()) {
+            message = !waiterOnDuty() ? "An on-duty Waiter must confirm handoff."
+                    : "Handoff is unavailable while disconnected or another action is in progress.";
+            notifyListeners();
+            return;
+        }
+        if (quietRead) {
+            pendingHandoff = displayed;
+            message = "Checking the latest order before confirming handoff...";
             notifyListeners();
             return;
         }

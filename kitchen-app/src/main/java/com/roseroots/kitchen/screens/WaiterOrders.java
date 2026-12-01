@@ -136,7 +136,6 @@ final class WaiterOrders extends VBox {
         }
 
         void show(Ticket ticket) {
-            confirm.setDisable(!service.canConfirmHandoff());
             if (ticket.equals(shown)) return;
             shown = ticket;
             reference.setText(ticket.displayReference() + " · " + ticket.destination());
@@ -176,7 +175,13 @@ final class WaiterOrders extends VBox {
     }
 
     private void confirm(Ticket ticket) {
-        if (ticket == null || !service.canConfirmHandoff()) return;
+        if (ticket == null) return;
+        if (!service.canConfirmHandoff()) {
+            HandoffConfirmation.explain(getScene().getWindow(), !service.waiterOnDuty()
+                    ? "Start your Waiter shift before confirming handoff."
+                    : "Check the connection and wait for the current action to finish.");
+            return;
+        }
         HandoffConfirmation.show(getScene().getWindow(), ticket, () -> service.handoff(ticket));
     }
 
