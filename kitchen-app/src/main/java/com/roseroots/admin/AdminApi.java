@@ -128,6 +128,10 @@ final class AdminApi {
         send(endpoint("kitchen-workstations/" + id).header("X-CSRF-TOKEN", csrf()).DELETE(), 204);
     }
 
+    JsonObject orderAudit(String id) throws IOException, InterruptedException {
+        return JsonParser.parseString(send(endpoint("orders/" + id + "/audit").GET(), 200)).getAsJsonObject();
+    }
+
     JsonObject priorityQueue(String cursor) throws IOException, InterruptedException {
         return JsonParser.parseString(send(endpoint("kitchen/priority" + (cursor == null ? "" : "?cursor=" + encode(cursor)))
                 .GET(), 200)).getAsJsonObject();

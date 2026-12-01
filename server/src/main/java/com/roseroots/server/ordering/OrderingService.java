@@ -279,7 +279,33 @@ class OrderingService {
     public ObjectNode managerKitchen(String cursor) {
         UUID restaurant = jdbc.sql("SELECT id FROM ordering_restaurant").query(UUID.class).optional()
                 .orElseThrow(OrderingProblem::missing);
-        return page(restaurant, null, cursor, 50, false);
+        var page = page(restaurant, null, cursor, 50, false);
+        var progress = new java.util.LinkedHashMap<UUID, ArrayNode>();
+        for (var ticket : page.withArray("tickets")) {
+            var id = UUID.fromString(ticket.at("/order/id").asText());
+            progress.put(id, ((ObjectNode) ticket).putArray("chefProgress"));
+        }
+        if (!progress.isEmpty()) {
+            jdbc.sql("""
+                    SELECT i.order_id,i.id,a.username,work.state,sum(work.units)::int AS units
+                    FROM accepted_order_item i
+                    JOIN LATERAL (
+                        SELECT chef_id AS chef, status AS state, quantity AS units FROM order_item_allocation
+                        WHERE item_id=i.id AND status<>'RELEASED'
+                        UNION ALL
+                        SELECT i.claimed_by,i.preparation_status,(i.pricing->>'quantity')::int
+                        WHERE i.claimed_by IS NOT NULL AND i.preparation_status<>'CANCELLED'
+                    ) work ON true
+                    JOIN staff_account a ON a.id=work.chef
+                    WHERE i.order_id IN (:orders)
+                    GROUP BY i.order_id,i.id,a.username,work.state ORDER BY i.order_id,i.id,a.username,work.state
+                    """).param("orders", java.util.List.copyOf(progress.keySet())).query((r, index) -> {
+                        progress.get(r.getObject(1, UUID.class)).add(object().put("itemId",r.getString(2))
+                                .put("chef",r.getString(3)).put("status",r.getString(4)).put("quantity",r.getInt(5)));
+                        return true;
+                    }).list();
+        }
+        return page;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -936,12 +962,13 @@ class OrderingService {
             throw new OrderingProblem(403, "FORBIDDEN", "A Kitchen Supervisor or Manager is required.");
         }
         var current = jdbc.sql("""
-                SELECT o.status, o.version FROM accepted_order o JOIN dining_session s ON s.id = o.session_id
+                SELECT o.status, o.version, o.rush, o.delayed_override, o.delay_at FROM accepted_order o JOIN dining_session s ON s.id = o.session_id
                 WHERE o.id = :id AND (:managerAccess OR s.restaurant_id = CAST(:restaurant AS uuid))
                 FOR UPDATE OF o
                 """).param("id", order).param("managerAccess", staff == null)
                 .param("restaurant", staff == null ? null : staff.restaurantId())
-                .query((row, index) -> new PriorityState(row.getString(1), row.getLong(2)))
+                .query((row, index) -> new PriorityState(row.getString(1), row.getLong(2), row.getBoolean(3),
+                        row.getObject(4, Boolean.class), row.getObject(5, java.time.OffsetDateTime.class)))
                 .optional().orElseThrow(OrderingProblem::missing);
         if (current.version() != expectedVersion) throw conflict("VERSION_CONFLICT", "Reload the current order first.");
         if (!current.status().equals("RECEIVED") && !current.status().equals("PREPARING")) {
@@ -954,16 +981,22 @@ class OrderingService {
                 .param("enabled", enabled).param("version", version).param("id", order).update();
         jdbc.sql("""
                 INSERT INTO order_priority_audit (order_id, version, marker, enabled, reason,
-                    staff_credential_id, manager_username, changed_at)
-                VALUES (:id, :version, :marker, :enabled, :reason, :staff, :manager, :now)
+                    staff_credential_id, manager_username, changed_at, previous_enabled, actor_staff_id)
+                VALUES (:id, :version, :marker, :enabled, :reason, :staff, :manager, :now, :previous, :actor)
                 """).param("id", order).param("version", version).param("marker", rush ? "RUSH" : "DELAYED")
                 .param("enabled", enabled).param("reason", reason).param("staff", staff == null ? null : staff.credentialId())
-                .param("manager", manager).param("now", utc(now)).update();
+                .param("manager", manager).param("now", utc(now))
+                .param("previous", rush ? current.rush() : current.delayed(now))
+                .param("actor", staff == null ? null : staff.staffId()).update();
         outbox(order, version, "ORDER_UPDATED", now);
         return readOrders("WHERE o.id = :id", Map.of("id", order)).getFirst().ticket(now);
     }
 
-    private record PriorityState(String status, long version) {}
+    private record PriorityState(String status, long version, boolean rush, Boolean delayOverride, java.time.OffsetDateTime delayAt) {
+        boolean delayed(Instant now) {
+            return delayOverride != null ? delayOverride : delayAt != null && !delayAt.toInstant().isAfter(now);
+        }
+    }
 
     private record OrderView(ObjectNode order, String destination, Instant delayAt, long sequence, String completedAt,
                              boolean rush, Boolean delayedOverride, JsonNode stationCodes, JsonNode itemChefs,
@@ -973,6 +1006,7 @@ class OrderingService {
             boolean active = status.equals("RECEIVED") || status.equals("PREPARING");
             ObjectNode ticket = object().put("serviceDestination", destination).put("priority", rush ? "RUSH" : "NORMAL")
                     .put("delayed", active && (delayedOverride == null ? delayAt != null && !delayAt.isAfter(now) : delayedOverride));
+            if (delayAt != null) ticket.put("delayAt", delayAt.toString());
             if (!stationCodes.isEmpty()) ticket.set("stationCodes", stationCodes);
             if (!itemChefs.isEmpty()) ticket.set("itemChefs", itemChefs);
             if (handoff != null) ticket.set("handoff", handoff);

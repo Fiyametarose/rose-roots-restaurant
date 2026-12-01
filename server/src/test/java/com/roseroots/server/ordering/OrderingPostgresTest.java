@@ -673,12 +673,35 @@ class OrderingPostgresTest {
                     403, "FORBIDDEN");
             problem(send(PREP_TOKEN, "PATCH", itemPath(item), transition("PREPARING", 1), null),
                     409, "REVIEW_REQUIRED");
+            String beforeDelay = db.sql("SELECT accepted_at::text || '/' || coalesce(delay_at::text,'') FROM accepted_order WHERE id=CAST(:id AS uuid)")
+                    .param("id", order).query(String.class).single();
             var delay = object().put("delayed", true).put("reason", "Station paused").put("expectedVersion", 2);
             assertTrue(json(send(supervisor, "POST", path + "/delayed", delay, null), 200).path("delayed").asBoolean());
             var remove = request("/admin/orders/" + order + "/delayed", null).header("X-CSRF-TOKEN", csrf)
                     .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(
                             delay.put("delayed", false).put("expectedVersion", 3).toString())).build();
             assertFalse(json(manager.send(remove, HttpResponse.BodyHandlers.ofString()), 200).path("delayed").asBoolean());
+            assertEquals(beforeDelay, db.sql("SELECT accepted_at::text || '/' || coalesce(delay_at::text,'') FROM accepted_order WHERE id=CAST(:id AS uuid)")
+                    .param("id", order).query(String.class).single());
+            problem(send(CHEF_TOKEN, "GET", path + "/audit", null, null), 403, "FORBIDDEN");
+            problem(send(HANDOFF_TOKEN, "GET", path + "/audit", null, null), 403, "FORBIDDEN");
+            var scoped = get(supervisor, path + "/audit", 200);
+            assertEquals(3, scoped.path("events").size());
+            assertEquals("ON", scoped.at("/events/0/before").asText());
+            assertEquals("OFF", scoped.at("/events/0/after").asText());
+            assertEquals("priority-supervisor", scoped.at("/events/1/actor").asText());
+            assertEquals("SUPERVISOR", scoped.at("/events/1/role").asText());
+            assertTrue(scoped.at("/events/1/at").asText().endsWith("Z"));
+            assertTrue(scoped.at("/events/1/detail").isNull());
+            var audit = json(manager.send(request("/admin/orders/" + order + "/audit", null).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()), 200);
+            assertEquals("Station paused", audit.at("/events/1/detail").asText());
+            var managerQueue = json(manager.send(request("/admin/kitchen/priority", null).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()), 200);
+            var priorityTicket = managerQueue.path("tickets").valueStream()
+                    .filter(row -> order.equals(row.at("/order/id").asText())).findFirst().orElseThrow();
+            assertEquals(accepted.path("orderNumber"), priorityTicket.at("/order/orderNumber"));
+            assertTrue(priorityTicket.path("chefProgress").isArray());
             assertEquals(3L, db.sql("SELECT count(*) FROM order_priority_audit WHERE order_id = CAST(:id AS uuid)")
                     .param("id", order).query(Long.class).single());
         }
@@ -2806,6 +2829,15 @@ class OrderingPostgresTest {
             assertEquals(receipt, detail.at("/payments/0/receipt/number").asText());
             assertEquals("WAITER", detail.at("/payments/0/cash/role").asText());
             assertEquals(22000, detail.at("/payments/0/cash/receivedMinor").asLong());
+            var audit = json(manager.send(request("/admin/orders/" + order + "/audit", null).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()), 200);
+            assertEquals(2, audit.path("events").valueStream()
+                    .filter(event -> "Cash".equals(event.path("category").asText())).count());
+            assertTrue(audit.path("events").valueStream().anyMatch(event ->
+                    "VERIFIED".equals(event.path("action").asText()) && "MANAGER".equals(event.path("role").asText())));
+            assertTrue(audit.path("events").valueStream().anyMatch(event ->
+                    "Handoff".equals(event.path("category").asText()) && "WAITER".equals(event.path("role").asText())));
+
             assertTrue(detail.at("/payments/0/cash").hasNonNull("verifier"));
             assertTrue(detail.at("/payments/0/cash").hasNonNull("verifiedAt"));
             assertEquals(0, detail.at("/sessionBill/outstandingMinor").asLong());

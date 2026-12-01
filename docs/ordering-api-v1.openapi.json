@@ -2466,6 +2466,92 @@
         "description": "This slice accepts APPROVE and DECLINE on held, unstarted items. A same-restaurant Kitchen bearer with the individually provisioned allergy-review permission is required. expectedVersion refers to the item. Replays using the previous version return VERSION_CONFLICT. A decline requires a private reason. Approval does not require a written reason. Decisions apply to the entire accepted line and the audit records the affected quantity. Customer sees a separate safe reviewMessage. Decline cancels only the affected item and removes it from the payable bill."
       }
     },
+    "/admin/orders/{id}/audit": {
+      "get": {
+        "operationId": "readManagerOrderAudit",
+        "description": "Manager audit includes verified cash and internal allergy and priority reasons.",
+        "security": [
+          {
+            "managerCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 200 newest audited actions with UTC timestamps.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderOperationalAudit"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          }
+        }
+      }
+    },
+    "/kitchen/orders/{id}/audit": {
+      "get": {
+        "operationId": "readSupervisorOrderAudit",
+        "description": "Restricted to a personally authenticated Supervisor in the same restaurant. Financial records and private reasons are excluded.",
+        "security": [
+          {
+            "kitchenStaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 200 newest audited actions with UTC timestamps.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderOperationalAudit"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          }
+        }
+      }
+    },
     "/kitchen/orders/{id}/rush": {
       "parameters": [
         {
@@ -5227,6 +5313,39 @@
           }
         }
       },
+      "OrderOperationalAudit": {
+        "type": "object",
+        "required": ["orderNumber", "destination", "acceptedAt", "events", "truncated"],
+        "properties": {
+          "orderNumber": {"type": "string"},
+          "destination": {"type": "string"},
+          "acceptedAt": {"type": "string", "format": "date-time"},
+          "delayAt": {"type": ["string", "null"], "format": "date-time"},
+          "truncated": {"type": "boolean"},
+          "events": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "required": ["at", "category", "action", "version"],
+              "properties": {
+                "at": {"type": "string", "format": "date-time"},
+                "category": {"type": "string"},
+                "action": {"type": "string"},
+                "actor": {"type": ["string", "null"]},
+                "role": {"type": ["string", "null"]},
+                "subject": {"type": ["string", "null"]},
+                "before": {"type": ["string", "null"]},
+                "after": {"type": ["string", "null"]},
+                "assignment": {"type": ["string", "null"]},
+                "quantity": {"type": ["integer", "null"]},
+                "detail": {"type": ["string", "null"]},
+                "version": {"type": "integer"}
+              }
+            }
+          }
+        }
+      },
       "KitchenTicket": {
         "type": "object",
         "additionalProperties": false,
@@ -5237,6 +5356,21 @@
           "delayed"
         ],
         "properties": {
+          "delayAt": {"type": "string", "format": "date-time", "description": "Scheduled delay threshold. Clearing a delay marker leaves this instant unchanged."},
+          "chefProgress": {
+            "type": "array",
+            "description": "Manager priority queue only. Current progress by Chef and dish.",
+            "items": {
+              "type": "object",
+              "required": ["itemId", "chef", "status", "quantity"],
+              "properties": {
+                "itemId": {"type": "string", "format": "uuid"},
+                "chef": {"type": "string"},
+                "status": {"type": "string"},
+                "quantity": {"type": "integer", "minimum": 1}
+              }
+            }
+          },
           "readyAt": {"type": "string", "format": "date-time", "description": "Committed order event time when the current order version is READY."},
           "itemChefs": {"type": "object", "additionalProperties": {"type": "object", "required": ["id", "username"], "properties": {"id": {"type": "string", "format": "uuid"}, "username": {"type": "string"}, "onDuty": {"type": "boolean"}}}},
           "handoff": {

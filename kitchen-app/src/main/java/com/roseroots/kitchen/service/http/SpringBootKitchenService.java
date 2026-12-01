@@ -683,6 +683,11 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                 .thenApply(snapshot -> rejectOlderVersions(previous, snapshot));
     }
 
+    public CompletableFuture<JsonObject> orderAudit(String order) {
+        return exchange("/api/v1/kitchen/orders/" + order + "/audit", null, "GET", staff, 200)
+                .thenApply(KitchenTicketJson::object);
+    }
+
     public CompletableFuture<com.google.gson.JsonArray> cashRequests() {
         return send("/api/v1/kitchen/cash-payments", null)
                 .thenApply(raw -> com.google.gson.JsonParser.parseString(raw).getAsJsonArray());

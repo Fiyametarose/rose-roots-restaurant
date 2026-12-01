@@ -77,7 +77,7 @@ final class OperationsWorkspace extends VBox {
                 new Choice("Order number", "ORDER_NUMBER"));
         sort.getSelectionModel().selectFirst();
 
-        var filtersRow = new FlowPane(10, 10, field("Search orders", search), field("From", from), field("Through", to),
+        var filtersRow = new FlowPane(10, 10, field("Search orders", search), field("From (Nairobi)", from), field("Through (Nairobi)", to),
                 field("Order status", orderStatus), field("Payment status", paymentStatus),
                 field("Service type", serviceType), field("Payment method", paymentMethod), field("Sort by", sort));
 
@@ -227,6 +227,14 @@ final class OperationsWorkspace extends VBox {
         }, status::setText);
     }
 
+    private void openAudit(String id) {
+        new com.roseroots.kitchen.components.OrderAuditDialog(getScene().getWindow(), () ->
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    try { return api.orderAudit(id); }
+                    catch (Exception error) { throw new java.util.concurrent.CompletionException(error); }
+                })).show();
+    }
+
     private void openOrder(JsonObject selected) {
         UUID id;
         try {
@@ -251,11 +259,13 @@ final class OperationsWorkspace extends VBox {
         updates.cancel();
         loading = true;
         JsonObject[] shown = {null};
+        var paymentsSelected = new javafx.beans.property.SimpleBooleanProperty();
         java.util.function.Consumer<JsonObject> show = detail -> {
             if (detail.equals(shown[0]) || windowHasModal()) return;
             shown[0] = detail;
             body.getChildren().setAll(new OperationsDetails(detail, scrollToTop, (receipt, session) ->
-                    new ReceiptRecoveryWorkspace(getScene().getWindow(), api, receipt, session).show()));
+                    new ReceiptRecoveryWorkspace(getScene().getWindow(), api, receipt, session).show(),
+                    () -> openAudit(id.toString()), paymentsSelected));
         };
         liveDetails = () -> updates.read(() -> api.order(id), show, connection::setText);
         AdminWorkspace.background(() -> api.order(id), (detail, failure) -> {

@@ -24,7 +24,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 public final class HistoryView extends VBox {
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("MMM d · h:mm a", Locale.ENGLISH);
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("MMM d · h:mm a", Locale.ENGLISH).withZone(java.time.ZoneId.systemDefault());
     private final KitchenService service;
     private final KitchenSync sync;
     private final TextField search = new TextField();
@@ -180,6 +180,13 @@ public final class HistoryView extends VBox {
                 card.getChildren().add(label(ticket.server().handoff().summary(), "metadata"));
             }
             card.getChildren().add(inspect);
+            if (service instanceof SpringBootKitchenService remote && remote.signedInStaff() != null
+                    && "SUPERVISOR".equals(remote.signedInStaff().role())) {
+                var audit = new Button("Operational audit");
+                audit.setOnAction(event -> com.roseroots.kitchen.components.OrderAuditDialog.showForSupervisor(
+                        getScene().getWindow(), remote, ticket.server().id().toString()));
+                card.getChildren().add(audit);
+            }
         }
         if (service instanceof com.roseroots.kitchen.service.http.SpringBootKitchenService remote
                 && remote.signedInStaff() != null && !remote.signedInStaff().role().equals("WAITER")) {

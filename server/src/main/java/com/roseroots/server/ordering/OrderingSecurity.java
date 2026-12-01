@@ -49,6 +49,7 @@ class OrderingSecurity {
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/kitchen/staff-session").hasAuthority("PERSONAL_SESSION")
                         .requestMatchers("/api/v1/kitchen/cash-payments", "/api/v1/kitchen/cash-payments/{id}")
                         .hasAnyAuthority("PERSONAL_WAITER", "PERSONAL_SUPERVISOR")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/kitchen/orders/{id}/audit").hasAuthority("PERSONAL_SUPERVISOR")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kitchen/orders/{id}/handoff").hasAuthority("PERSONAL_WAITER")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/kitchen/items/{id}/status").hasAuthority("CHEF")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kitchen/items/{id}/ownership")

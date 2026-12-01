@@ -19,25 +19,28 @@ final class OperationsDetails extends VBox {
     private final String currency;
     private final java.util.function.BiConsumer<String, String> recover;
 
-    OperationsDetails(JsonObject detail, Runnable scrollToTop, java.util.function.BiConsumer<String, String> recover) {
+    OperationsDetails(JsonObject detail, Runnable scrollToTop, java.util.function.BiConsumer<String, String> recover, Runnable audit,
+                      javafx.beans.property.BooleanProperty paymentsSelected) {
         super(14);
         this.detail = detail;
         this.recover = recover;
         order = object(detail, "order");
         currency = text(detail, "currency");
-        var area = new VBox(orderDetails());
+        var area = new VBox(paymentsSelected.get() ? paymentDetails() : orderDetails());
         ToggleGroup tabs = new ToggleGroup();
         ToggleButton summary = tab("Order details", tabs, () -> {
+            paymentsSelected.set(false);
             area.getChildren().setAll(orderDetails());
             scrollToTop.run();
         });
         ToggleButton payments = tab("Payment details", tabs, () -> {
+            paymentsSelected.set(true);
             area.getChildren().setAll(paymentDetails());
             scrollToTop.run();
         });
-        summary.setSelected(true);
+        (paymentsSelected.get() ? payments : summary).setSelected(true);
         getChildren().setAll(label("Order " + value(order, "orderNumber"), "catalog-emphasis"),
-                new FlowPane(8, 8, summary, payments), area);
+                new FlowPane(8, 8, summary, payments, button("Operational audit", audit)), area);
     }
 
     private Node orderDetails() {

@@ -34,14 +34,16 @@ class OrderingController {
     private final VisitReviews reviews;
     private final WaitEstimates estimates;
     private final OrderFeedback feedback;
+    private final OrderAudit audit;
 
     OrderingController(OrderingService ordering, AssistanceRequests assistance, VisitReviews reviews,
-                       WaitEstimates estimates, OrderFeedback feedback) {
+                       WaitEstimates estimates, OrderFeedback feedback, OrderAudit audit) {
         this.ordering = ordering;
         this.assistance = assistance;
         this.reviews = reviews;
         this.estimates = estimates;
         this.feedback = feedback;
+        this.audit = audit;
     }
 
     @PostMapping(path = "/wait-estimates", consumes = JSON_MEDIA)
@@ -201,6 +203,16 @@ class OrderingController {
     @PostMapping(path = {"/admin/orders/{id}/rush", "/admin/orders/{id}/delayed"}, consumes = JSON_MEDIA)
     ResponseEntity<String> managerPriority(Principal actor, @PathVariable("id") String order, HttpServletRequest request) {
         return priority(null, actor.getName(), order, request);
+    }
+
+    @GetMapping("/admin/orders/{id}/audit")
+    ResponseEntity<String> managerOrderAudit(@PathVariable("id") String order) {
+        return response(200, audit.read(id(order), null));
+    }
+
+    @GetMapping("/kitchen/orders/{id}/audit")
+    ResponseEntity<String> supervisorOrderAudit(@AuthenticationPrincipal Actor actor, @PathVariable("id") String order) {
+        return response(200, audit.read(id(order), actor.restaurantId()));
     }
 
     @GetMapping("/admin/kitchen/priority")

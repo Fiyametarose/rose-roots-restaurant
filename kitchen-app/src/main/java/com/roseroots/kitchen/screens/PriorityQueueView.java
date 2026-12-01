@@ -32,7 +32,7 @@ import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
 
 public final class PriorityQueueView extends ScrollPane {
-    private static final DateTimeFormatter CHANGED = DateTimeFormatter.ofPattern("MMM d · h:mm a xxx", Locale.ENGLISH);
+    private static final DateTimeFormatter CHANGED = DateTimeFormatter.ofPattern("MMM d · h:mm a xxx", Locale.ENGLISH).withZone(java.time.ZoneId.systemDefault());
     private final KitchenService service;
     private final Clock clock;
     private final VBox pending = new VBox(5);
@@ -152,13 +152,21 @@ public final class PriorityQueueView extends ScrollPane {
             }
             badges.getChildren().add(elapsed);
             ToggleButton row = new ToggleButton();
-            row.setGraphic(new VBox(4, id, badges));
+            var detail = new VBox(4, id, badges);
+            if (service instanceof SpringBootKitchenService remote && remote.signedInStaff() != null
+                    && "SUPERVISOR".equals(remote.signedInStaff().role()) && ticket.server() != null) {
+                var audit = new Button("Operational audit");
+                audit.setOnAction(event -> com.roseroots.kitchen.components.OrderAuditDialog.showForSupervisor(
+                        getScene().getWindow(), remote, ticket.server().id().toString()));
+                detail.getChildren().add(audit);
+            }
+            row.setGraphic(detail);
             row.setAccessibleText(ticket.displayReference() + ", " + ticket.destination() + ", " + ticket.status().label
                     + (ticket.rush() ? ", Rush" : "") + (entry.delayed() ? ", Delayed" : ""));
             row.getStyleClass().add("priority-row");
             row.setMaxWidth(Double.MAX_VALUE);
             row.setMinHeight(Region.USE_PREF_SIZE);
-            row.setPrefHeight(60);
+            row.setPrefHeight(detail.getChildren().size() > 2 ? Region.USE_COMPUTED_SIZE : 60);
             row.setMaxHeight(Region.USE_PREF_SIZE);
             row.setToggleGroup(rows);
             row.setUserData(ticket);
