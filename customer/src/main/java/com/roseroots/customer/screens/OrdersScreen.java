@@ -374,6 +374,13 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
                         + digits.format(ready) + " / " + digits.format(required), "orders-review"));
             }
         }
+        int handedOff = order.lines().stream().mapToInt(Ordering.AcceptedLine::handedOffQuantity).sum();
+        int outstanding = order.lines().stream().mapToInt(Ordering.AcceptedLine::outstandingQuantity).sum();
+        int ready = order.lines().stream().mapToInt(Ordering.AcceptedLine::readyQuantity).sum();
+        if (handedOff > 0 && (ready > 0 || outstanding > 0)) {
+            box.getChildren().add(FoodCard.label(
+                    handoffProgress(handedOff, ready, outstanding, order.mode()), "orders-review"));
+        }
         if (order.status() == Ordering.Status.RECEIVED || order.status() == Ordering.Status.PREPARING) {
             var eta = new Label();
             eta.getStyleClass().add("orders-estimate");
@@ -414,6 +421,11 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         if (line.billable()) detail += "  ·  " + money(price.extendedMinor());
         var item = new VBox(3, row(price.name() + "  ×" + price.quantity(), detail, "dish-description"));
         item.getStyleClass().add("orders-item");
+        if (line.handedOffQuantity() > 0
+                && (line.readyQuantity() > 0 || line.outstandingQuantity() > 0)) {
+            item.getChildren().add(FoodCard.label(handoffProgress(line.handedOffQuantity(), line.readyQuantity(),
+                    line.outstandingQuantity(), order.mode()), "orders-review"));
+        }
         price.options().forEach(option -> item.getChildren().add(FoodCard.label(option.name(), "catalog-muted")));
         if (line.preparation() != Ordering.Status.CANCELLED && line.review() != Ordering.Review.NOT_REQUIRED) {
             String key = "orders.review." + line.review().name().toLowerCase(Locale.ROOT);
@@ -460,6 +472,13 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         }
         if (feedback != null) item.getChildren().add(feedbackAction(order, line));
         return item;
+    }
+
+    private String handoffProgress(int handedOff, int ready, int outstanding, ServiceMode mode) {
+        String key = mode == ServiceMode.DINE_IN
+                ? "orders.handedOffProgress.dineIn" : "orders.handedOffProgress.takeaway";
+        return new java.text.MessageFormat(messages.text(key), customer.locale())
+                .format(new Object[]{handedOff, ready, outstanding});
     }
 
     private VBox declinedItem(Ordering.Accepted order, Ordering.AcceptedLine line) {

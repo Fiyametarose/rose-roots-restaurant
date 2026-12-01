@@ -14,11 +14,8 @@ final class HandoffConfirmation {
     private HandoffConfirmation() {}
 
     static void show(Window owner, Ticket ticket, Runnable confirm) {
-        if (ticket.status() != Ticket.Status.READY
-                || ticket.items().stream().noneMatch(item -> item.status() == Ticket.Status.READY)
-                || ticket.items().stream().anyMatch(item -> item.status() != Ticket.Status.READY
-                    && item.status() != Ticket.Status.CANCELLED)) {
-            explain(owner, "Wait until every eligible item is ready and any allergy hold is resolved.");
+        if (ticket.readyQuantity() == 0) {
+            explain(owner, "No cleared, ready units are available to hand off.");
             return;
         }
         boolean takeaway = ticket.type() == Ticket.Type.TAKEAWAY;
@@ -28,15 +25,30 @@ final class HandoffConfirmation {
         dialog.setTitle(action);
         dialog.setHeaderText((takeaway ? "Takeaway pickup" : "Dine-in service") + " | " + ticket.displayReference());
         var lines = new VBox(8, wrapping(ticket.destination()),
-                wrapping(takeaway ? "Verify the pickup reference before handing over the ready items."
-                        : "Verify the table before handing over the ready items."));
+                wrapping((takeaway ? "Verify the pickup reference" : "Verify the table")
+                        + " before handing over only the ready units."));
         for (var item : ticket.items()) {
-            String state = item.status() == Ticket.Status.READY ? "Ready"
-                    : "DECLINED".equals(item.server().allergyReviewStatus())
-                        ? "Declined for allergy safety. Do not hand off." : "Cancelled. Do not hand off.";
-            lines.getChildren().add(wrapping(item.quantity() + " x " + item.name() + " | " + state));
+            int ready = item.readyQuantity();
+            if (ready > 0) {
+                lines.getChildren().add(wrapping(ready + " of " + item.quantity() + " x " + item.name()
+                        + " | Ready to " + (takeaway ? "collect" : "serve")));
+            } else if (item.status() == Ticket.Status.CANCELLED) {
+                lines.getChildren().add(wrapping(item.quantity() + " x " + item.name() + " | Cancelled. Do not hand off."));
+            } else if (item.handedOffQuantity() > 0) {
+                lines.getChildren().add(wrapping(item.handedOffQuantity() + " x " + item.name() + " | Already handed off"));
+            } else if (item.server() != null && "DECLINED".equals(item.server().allergyReviewStatus())) {
+                lines.getChildren().add(wrapping(item.quantity() + " x " + item.name()
+                        + " | Declined for allergy safety. Do not hand off."));
+            } else if (item.server() != null && "PENDING_ALLERGY_REVIEW".equals(item.server().allergyReviewStatus())) {
+                lines.getChildren().add(wrapping(item.quantity() + " x " + item.name()
+                        + " | On allergy hold. Do not hand off."));
+            } else if (item.status() != Ticket.Status.READY) {
+                lines.getChildren().add(wrapping(item.quantity() + " x " + item.name()
+                        + " | Not ready. It will remain in preparation."));
+            }
         }
-        lines.getChildren().add(wrapping("Records " + (takeaway ? "COLLECTED" : "SERVED") + " for this order."));
+        lines.getChildren().add(wrapping("Only the ready units will be recorded as "
+                + (takeaway ? "COLLECTED" : "SERVED") + ". Other units remain in preparation."));
         var scroll = new ScrollPane(lines);
         scroll.setFitToWidth(true);
         scroll.setPrefViewportHeight(225);

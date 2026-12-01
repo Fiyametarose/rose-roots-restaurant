@@ -54,23 +54,44 @@ public final class Ordering {
     public record AcceptedLine(UUID id, Price pricing, AllergyDeclaration allergy, String instructions,
                                Status preparation, Review review, boolean billable, String reviewMessage,
                                long version, boolean changeAllowed, String changeBlockedReason, Feedback feedback,
-                               Integer allocatedReadyQuantity) {
+                               Integer allocatedReadyQuantity, Integer allocatedHandedOffQuantity,
+                               Integer allocatedOutstandingQuantity) {
+        public AcceptedLine(UUID id, Price pricing, AllergyDeclaration allergy, String instructions,
+                            Status preparation, Review review, boolean billable, String reviewMessage,
+                            long version, boolean changeAllowed, String changeBlockedReason, Feedback feedback,
+                            Integer allocatedReadyQuantity) {
+            this(id, pricing, allergy, instructions, preparation, review, billable, reviewMessage, version,
+                    changeAllowed, changeBlockedReason, feedback, allocatedReadyQuantity, null, null);
+        }
+
         public AcceptedLine(UUID id, Price pricing, AllergyDeclaration allergy, String instructions,
                             Status preparation, Review review, boolean billable, String reviewMessage,
                             long version, boolean changeAllowed, String changeBlockedReason, Feedback feedback) {
             this(id, pricing, allergy, instructions, preparation, review, billable, reviewMessage,
-                    version, changeAllowed, changeBlockedReason, feedback, null);
+                    version, changeAllowed, changeBlockedReason, feedback, null, null, null);
         }
 
         public int readyQuantity() {
             if (allocatedReadyQuantity != null) return allocatedReadyQuantity;
-            return preparation == Status.READY || preparation == Status.SERVED || preparation == Status.COLLECTED
-                    ? pricing.quantity() : 0;
+            return preparation == Status.READY ? pricing.quantity() : 0;
+        }
+
+        public int handedOffQuantity() {
+            if (allocatedHandedOffQuantity != null) return allocatedHandedOffQuantity;
+            return preparation == Status.SERVED || preparation == Status.COLLECTED ? pricing.quantity() : 0;
+        }
+
+        public int outstandingQuantity() {
+            if (allocatedOutstandingQuantity != null) return allocatedOutstandingQuantity;
+            return switch (preparation) {
+                case RECEIVED, PREPARING -> pricing.quantity();
+                case READY, SERVED, COLLECTED, CANCELLED -> 0;
+            };
         }
         public AcceptedLine(UUID id, Price pricing, AllergyDeclaration allergy, String instructions,
                             Status preparation, Review review, boolean billable, String reviewMessage) {
             this(id, pricing, allergy, instructions, preparation, review, billable, reviewMessage,
-                    0, false, "", new Feedback(false, null));
+                    0, false, "", new Feedback(false, null), null, null, null);
         }
     }
 

@@ -44,7 +44,11 @@ public record Ticket(long id, Type type, String destination, OffsetDateTime orde
         }
     }
 
-    public record QuantityProgress(int allocated, int preparing, int ready, int available, int outstanding) {}
+    public record QuantityProgress(int allocated, int preparing, int ready, int handedOff, int available, int outstanding) {
+        public QuantityProgress(int allocated, int preparing, int ready, int available, int outstanding) {
+            this(allocated, preparing, ready, 0, available, outstanding);
+        }
+    }
 
     public record ServerItem(UUID id, long version, String allergyReviewStatus, boolean unresolvedRisk, UUID chefId,
                              String chefName, Boolean chefOnDuty, QuantityProgress quantityProgress) {
@@ -140,6 +144,24 @@ public record Ticket(long id, Type type, String destination, OffsetDateTime orde
                     && (server == null || server.cleared());
         }
 
+        public int readyQuantity() {
+            if (server != null && !server.cleared()) return 0;
+            var progress = server == null ? null : server.quantityProgress();
+            return progress != null ? progress.ready() : status == Status.READY ? quantity : 0;
+        }
+
+        public int handedOffQuantity() {
+            var progress = server == null ? null : server.quantityProgress();
+            return progress != null ? progress.handedOff()
+                    : status == Status.SERVED || status == Status.COLLECTED ? quantity : 0;
+        }
+
+        public int outstandingQuantity() {
+            var progress = server == null ? null : server.quantityProgress();
+            if (progress != null) return progress.outstanding();
+            return status == Status.RECEIVED || status == Status.PREPARING ? quantity : 0;
+        }
+
         public Item {
             Objects.requireNonNull(status);
         }
@@ -171,6 +193,18 @@ public record Ticket(long id, Type type, String destination, OffsetDateTime orde
 
     public Status status() {
         return server == null ? statusOf(items) : server.status();
+    }
+
+    public int readyQuantity() {
+        return items.stream().mapToInt(Item::readyQuantity).sum();
+    }
+
+    public int handedOffQuantity() {
+        return items.stream().mapToInt(Item::handedOffQuantity).sum();
+    }
+
+    public int outstandingQuantity() {
+        return items.stream().mapToInt(Item::outstandingQuantity).sum();
     }
 
     public static Status statusOf(List<Item> items) {

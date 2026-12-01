@@ -35,6 +35,35 @@ class OrderHistoryTest {
         assertEquals(145000, history.orderTotals().get(OrderTrackingFixture.ACTIVE_ORDER).totalMinor());
     }
 
+    @Test void connectedPartialHandoffIsNotCountedAsReadyOrOutstandingPreparation() {
+        var response = JsonParser.parseString("""
+                {
+                  "id":"00000102-0000-4000-8000-000000000001",
+                  "sessionId":"00000077-0000-4000-8000-000000000001",
+                  "mode":"DINE_IN","status":"PREPARING","acceptedAt":"2026-11-20T18:00:00Z",
+                  "visitAllergy":{"kind":"NONE","allergens":[],"other":""},
+                  "lines":[{
+                    "id":"00000021-0000-4000-8000-000000000001",
+                    "pricing":{"clientLineId":"00001021-0000-4000-8000-000000000001",
+                      "menuItemId":"00000011-0000-4000-8000-000000000001","name":"Tea","quantity":5,
+                      "baseUnitMinor":100,"options":[],"extendedMinor":500},
+                    "allergy":{"kind":"NONE","allergens":[],"other":""},
+                    "preparationInstructions":"","preparationStatus":"PREPARING",
+                    "allergyReviewStatus":"NOT_REQUIRED","billable":true,
+                    "quantityProgress":{"allocated":5,"preparing":3,"ready":0,"handedOff":2,
+                      "available":0,"outstanding":3}
+                  }],
+                  "totals":{"subtotalMinor":500,"serviceMinor":0,"taxMinor":0,"totalMinor":500,"currency":"KES"}
+                }
+                """).getAsJsonObject();
+        var order = SpringBootOrderService.readAccepted(response);
+        var line = order.lines().getFirst();
+        assertEquals(0, line.readyQuantity());
+        assertEquals(2, line.handedOffQuantity());
+        assertEquals(3, line.outstandingQuantity());
+        assertEquals(Ordering.Status.PREPARING, order.status());
+    }
+
     @Test void serverReviewUpdatesKeepTheSameLineAndOnlyTheServerChangesThePayableBill() {
         var first = OrderTrackingFixture.history(now).orders().getFirst();
         var pending = first.lines().getFirst();

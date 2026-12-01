@@ -140,10 +140,12 @@ final class WaiterOrders extends VBox {
             shown = ticket;
             reference.setText(ticket.displayReference() + " · " + ticket.destination());
             var eligible = ticket.items().stream().filter(item -> item.status() != Status.CANCELLED).toList();
-            int total = eligible.stream().mapToInt(Ticket.Item::quantity).sum();
             int ready = eligible.stream().mapToInt(WaiterOrders::prepared).sum();
-            status.setText(ticket.status() == Status.PREPARING && ready > 0 && ready < total
-                    ? "Partially ready" : state(ticket.status()));
+            int handedOff = eligible.stream().mapToInt(Ticket.Item::handedOffQuantity).sum();
+            status.setText(ready > 0 && ticket.status() != Status.READY ? "Partially ready"
+                    : handedOff > 0 && ticket.outstandingQuantity() > 0
+                            ? ticket.type() == Ticket.Type.DINE_IN ? "Partially served" : "Partially collected"
+                            : state(ticket.status()));
             if (ticket.status() == Status.READY && !status.getStyleClass().contains("detail-stage-current")) {
                 status.getStyleClass().add("detail-stage-current");
             } else if (ticket.status() != Status.READY) status.getStyleClass().remove("detail-stage-current");
@@ -152,12 +154,13 @@ final class WaiterOrders extends VBox {
                     + (ticket.items().size() > 3 ? " · +" + (ticket.items().size() - 3) + " more" : ""));
             int excluded = ticket.items().stream().filter(item -> item.status() == Status.CANCELLED)
                     .mapToInt(Ticket.Item::quantity).sum();
-            summary.setText(ready + " of " + total + " units prepared · " + (total - ready) + " outstanding"
+            summary.setText(ready + " ready · " + handedOff + (ticket.type() == Ticket.Type.DINE_IN
+                    ? " served · " : " collected · ") + ticket.outstandingQuantity() + " outstanding"
                     + (excluded == 0 ? "" : " · " + excluded + " excluded from handoff"));
             details.setText("Item details for " + ticket.displayReference());
-            lines.getChildren().setAll(ticket.items().stream().map(item -> label(line(item), "item-name")).toList());
+            lines.getChildren().setAll(ticket.items().stream().map(item -> label(line(ticket, item), "item-name")).toList());
             confirm.setText(ticket.type() == Ticket.Type.DINE_IN ? "Confirm served" : "Confirm collected");
-            confirm.setVisible(ticket.status() == Status.READY);
+            confirm.setVisible(ticket.readyQuantity() > 0);
             confirm.setManaged(confirm.isVisible());
             updateElapsed();
         }
@@ -186,12 +189,7 @@ final class WaiterOrders extends VBox {
     }
 
     private static int prepared(Ticket.Item item) {
-        var progress = item.server().quantityProgress();
-        if (progress != null) return progress.ready();
-        return switch (item.status()) {
-            case READY, SERVED, COLLECTED -> item.quantity();
-            default -> 0;
-        };
+        return item.readyQuantity();
     }
 
     private static String shortItem(Ticket.Item item) {
@@ -202,7 +200,7 @@ final class WaiterOrders extends VBox {
         return item.quantity() + " × " + item.name() + qualifier;
     }
 
-    private static String line(Ticket.Item item) {
+    private static String line(Ticket ticket, Ticket.Item item) {
         String safety = item.server().allergyReviewStatus();
         String status = switch (safety) {
             case "DECLINED" -> "Declined — Allergy Safety. Do not hand off.";
@@ -212,13 +210,19 @@ final class WaiterOrders extends VBox {
         int ready = prepared(item);
         if (item.status() == Status.PREPARING && ready > 0) status = "Partially ready";
         var progress = item.server().quantityProgress();
+        int handedOff = item.handedOffQuantity();
+        int outstanding = item.outstandingQuantity();
         if (item.status() == Status.RECEIVED && progress != null && progress.allocated() > 0) {
             status += " · " + progress.allocated() + " assigned";
         }
+        if (handedOff > 0 && outstanding > 0) {
+            status += (ticket.type() == Ticket.Type.DINE_IN ? " · Partially served" : " · Partially collected")
+                    + " · " + handedOff + " already handed off";
+        }
         return item.quantity() + " × " + item.name()
                 + (item.station() == null ? "" : " · " + item.station().label) + " · " + status
-                + (item.status() == Status.CANCELLED ? "" : " · " + ready + " prepared, "
-                    + (item.quantity() - ready) + " outstanding");
+                + (item.status() == Status.CANCELLED ? "" : " · " + ready + " ready, "
+                    + handedOff + " handed off, " + outstanding + " outstanding");
     }
 
     private static String state(Status status) {

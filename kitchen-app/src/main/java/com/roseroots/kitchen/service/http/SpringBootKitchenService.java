@@ -488,7 +488,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         }
         var current = tickets.stream().filter(ticket -> ticket.id() == displayed.id()).findFirst();
         if (current.isEmpty() || current.get().server().version() != displayed.server().version()
-                || current.get().status() != Ticket.Status.READY) {
+                || current.get().readyQuantity() == 0) {
             message = "The order changed. Review the current ticket before confirming handoff.";
             notifyListeners();
             return;
@@ -504,7 +504,10 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                 .thenApply(raw -> {
                     var result = parse(() -> json.ticket(KitchenTicketJson.object(raw)));
                     if (!result.server().id().equals(displayed.server().id())
-                            || result.server().version() <= displayed.server().version() || result.status() != target) {
+                            || result.server().version() <= displayed.server().version()
+                            || result.handedOffQuantity() <= displayed.handedOffQuantity()
+                            || result.status() != Ticket.Status.PREPARING && result.status() != Ticket.Status.READY
+                                    && result.status() != target) {
                         throw unreadable();
                     }
                     return rejectOlderVersions(List.of(displayed), List.of(result)).getFirst();

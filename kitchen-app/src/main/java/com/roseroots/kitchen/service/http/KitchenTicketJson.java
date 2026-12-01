@@ -49,8 +49,8 @@ final class KitchenTicketJson {
         if (items.stream().map(line -> line.server().id()).distinct().count() != items.size()) {
             throw new IllegalArgumentException("Duplicate item");
         }
-        if (status == Status.READY && (items.stream().noneMatch(line -> line.status() == Status.READY)
-                || items.stream().anyMatch(line -> line.status() != Status.READY && line.status() != Status.CANCELLED))) {
+        if (status == Status.READY && (items.stream().noneMatch(line -> line.readyQuantity() > 0)
+                || items.stream().anyMatch(line -> line.status() != Status.CANCELLED && line.outstandingQuantity() > 0))) {
             throw new IllegalArgumentException("Inconsistent ready state");
         }
         boolean rush = switch (text(wrapper, "priority")) {
@@ -101,7 +101,9 @@ final class KitchenTicketJson {
         var progress = value != null && value.isJsonObject() ? value.getAsJsonObject() : null;
         var quantities = progress == null ? null : new com.roseroots.kitchen.model.Ticket.QuantityProgress(
                 Math.toIntExact(integer(progress, "allocated")), Math.toIntExact(integer(progress, "preparing")),
-                Math.toIntExact(integer(progress, "ready")), Math.toIntExact(integer(progress, "available")),
+                Math.toIntExact(integer(progress, "ready")),
+                progress.has("handedOff") ? Math.toIntExact(integer(progress, "handedOff")) : 0,
+                Math.toIntExact(integer(progress, "available")),
                 Math.toIntExact(integer(progress, "outstanding")));
         return new Item(handle.applyAsLong(id), text(pricing, "name"), quantity, station, options,
                 text(line, "preparationInstructions"), allergens, arrayText(risk, "crossContactMatches"),

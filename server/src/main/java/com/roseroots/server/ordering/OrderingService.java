@@ -620,18 +620,7 @@ class OrderingService {
     }
 
     private ObjectNode refreshAllocatedItem(Actor actor, UUID order, UUID item, Instant time) {
-        jdbc.sql("""
-                WITH progress AS (
-                    SELECT coalesce(sum(quantity) FILTER (WHERE status='READY'),0) AS ready,
-                           min(started_at) AS started
-                    FROM order_item_allocation WHERE item_id=:item
-                )
-                UPDATE accepted_order_item i SET version=i.version+1, updated_by=:actor,
-                    preparation_started_at=progress.started,
-                    preparation_status=CASE WHEN progress.ready=(i.pricing->>'quantity')::int THEN 'READY'
-                        WHEN progress.started IS NOT NULL THEN 'PREPARING' ELSE 'RECEIVED' END
-                FROM progress WHERE i.id=:item
-                """).param("item", item).param("actor", actor.credentialId()).update();
+        refreshAllocationItem(actor, item);
         updateOrder(order, time);
         return readOrders("WHERE o.id=:id", Map.of("id", order)).getFirst().ticket(time);
     }
@@ -732,12 +721,17 @@ class OrderingService {
                 SELECT h.*, actor.username, previous.username AS previous_chef, next.username AS next_chef
                 FROM (
                     SELECT item_version, action, actor_staff_id, previous_chef_id, next_chef_id,
-                        previous_status, next_status, reason, occurred_at, NULL::integer AS quantity
+                        previous_status, next_status, reason, occurred_at, quantity
                     FROM item_preparation_history WHERE item_id=:item
                     UNION ALL
                     SELECT e.item_version,e.action,e.actor_staff_id,e.previous_chef_id,e.next_chef_id,
-                        NULL,NULL,e.reason,e.occurred_at,e.quantity
+                        CASE WHEN e.action='HANDOFF' THEN 'READY' END,
+                        CASE WHEN e.action='HANDOFF' THEN CASE s.mode WHEN 'DINE_IN' THEN 'SERVED' ELSE 'COLLECTED' END END,
+                        e.reason,e.occurred_at,e.quantity
                     FROM order_item_allocation_event e JOIN order_item_allocation a ON a.id=e.allocation_id
+                    JOIN accepted_order_item i ON i.id=a.item_id
+                    JOIN accepted_order o ON o.id=i.order_id
+                    JOIN dining_session s ON s.id=o.session_id
                     WHERE a.item_id=:item
                 ) h LEFT JOIN staff_account actor ON actor.id=h.actor_staff_id
                 LEFT JOIN staff_account previous ON previous.id=h.previous_chef_id
@@ -886,40 +880,62 @@ class OrderingService {
             throw conflict("VERSION_CONFLICT", "The order version changed. Reload the ticket.");
         }
         StaffDuty.requireWaiter(jdbc, actor.staffId(), actor.restaurantId(), current.session());
-        if (!current.status().equals("READY") || !target.equals(current.mode().equals("DINE_IN") ? "SERVED" : "COLLECTED")) {
-            throw conflict("INVALID_TRANSITION", "Handoff requires a ready order and the correct service mode.");
-        }
-        var remaining = jdbc.sql("""
-                SELECT count(*) AS total, count(*) FILTER (WHERE preparation_status = 'READY'
-                    AND allergy_review_status IN ('NOT_REQUIRED','APPROVED_FOR_PREPARATION')) AS eligible
-                FROM accepted_order_item WHERE order_id = :id AND preparation_status <> 'CANCELLED'
-                """).param("id", orderId)
-                .query((row, index) -> new long[]{row.getLong("total"), row.getLong("eligible")}).single();
-        if (remaining[0] == 0 || remaining[0] != remaining[1]) {
-            throw conflict("REVIEW_REQUIRED", "Every remaining item must be ready and cleared before handoff.");
+        String expectedTarget = current.mode().equals("DINE_IN") ? "SERVED" : "COLLECTED";
+        if (!target.equals(expectedTarget)) {
+            throw conflict("INVALID_TRANSITION", "Handoff must match the service mode.");
         }
         Instant now = now();
-        jdbc.sql("""
-                INSERT INTO item_preparation_history (item_id,order_id,item_version,action,actor_staff_id,actor_credential_id,
-                    previous_chef_id,next_chef_id,previous_status,next_status,occurred_at)
-                SELECT id,order_id,version+1,'HANDOFF',:staff,:actor,claimed_by,claimed_by,preparation_status,:target,:time
-                FROM accepted_order_item WHERE order_id=:id AND preparation_status='READY'
-                """).param("staff", actor.staffId()).param("actor", actor.credentialId()).param("target", target)
-                .param("time", utc(now)).param("id", orderId).update();
-        jdbc.sql("""
-                UPDATE accepted_order_item SET preparation_status = :status, version = version + 1, updated_by = :actor
-                WHERE order_id = :id AND preparation_status = 'READY'
-                """).param("id", orderId).param("status", target).param("actor", actor.credentialId()).update();
-        jdbc.sql("UPDATE accepted_order SET status = :status, version = version + 1 WHERE id = :id")
-                .param("id", orderId).param("status", target).update();
-        jdbc.sql("""
-                INSERT INTO order_handoff (order_id, staff_credential_id, status, previous_version, version, completed_at,
-                    actor_staff_id, actor_role, previous_status)
-                VALUES (:id, :actor, :status, :previous, :version, :now, :staff, :role, :priorStatus)
-                """).param("id", orderId).param("actor", actor.credentialId()).param("status", target)
-                .param("staff", actor.staffId()).param("role", actor.staffRole()).param("priorStatus", current.status())
-                .param("previous", current.version()).param("version", current.version() + 1).param("now", utc(now)).update();
-        outbox(orderId, current.version() + 1, "ORDER_UPDATED", now);
+        var candidates = jdbc.sql("""
+                SELECT i.id,i.version,i.preparation_status,i.allergy_review_status,
+                    EXISTS(SELECT 1 FROM order_item_allocation a WHERE a.item_id=i.id) AS allocated,
+                    (i.pricing->>'quantity')::int AS quantity,i.claimed_by
+                FROM accepted_order_item i
+                WHERE i.order_id=:id AND i.preparation_status<>'CANCELLED'
+                ORDER BY i.position FOR UPDATE OF i
+                """).param("id", orderId).query((row, index) -> new HandoffItem(
+                row.getObject("id", UUID.class), row.getLong("version"), row.getString("preparation_status"),
+                row.getString("allergy_review_status"), row.getBoolean("allocated"), row.getInt("quantity"),
+                row.getObject("claimed_by", UUID.class))).list();
+        int handedOff = 0;
+        boolean held = false;
+        for (var item : candidates) {
+            if (!item.allergyCleared()) {
+                held = true;
+                continue;
+            }
+            if (item.allocated()) {
+                var ready = allocations(item.id()).stream().filter(allocation -> allocation.status().equals("READY")).toList();
+                if (ready.isEmpty()) continue;
+                for (var allocation : ready) {
+                    jdbc.sql("UPDATE order_item_allocation SET status=:target,version=version+1 WHERE id=:id AND status='READY'")
+                            .param("target", target).param("id", allocation.id()).update();
+                    allocationEvent(actor, new Allocation(allocation.id(), allocation.chef(), allocation.quantity(),
+                                    target, allocation.version()+1), item.version()+1, "HANDOFF",
+                            allocation.chef(), allocation.chef(), null, now);
+                    handedOff += allocation.quantity();
+                }
+                refreshAllocationItem(actor, item.id());
+            } else if (item.preparation().equals("READY")) {
+                jdbc.sql("""
+                        INSERT INTO item_preparation_history (item_id,order_id,item_version,action,actor_staff_id,
+                            actor_credential_id,previous_chef_id,next_chef_id,previous_status,next_status,occurred_at,quantity)
+                        VALUES (:item,:order,:version,'HANDOFF',:staff,:actor,:chef,:chef,'READY',:target,:time,:quantity)
+                        """).param("item", item.id()).param("order", orderId).param("version", item.version()+1)
+                        .param("staff", actor.staffId()).param("actor", actor.credentialId()).param("chef", item.chef())
+                        .param("target", target).param("time", utc(now)).param("quantity", item.quantity()).update();
+                jdbc.sql("""
+                        UPDATE accepted_order_item SET preparation_status=:target,version=version+1,updated_by=:actor
+                        WHERE id=:item AND preparation_status='READY'
+                        """).param("target", target).param("actor", actor.credentialId()).param("item", item.id()).update();
+                handedOff += item.quantity();
+            }
+        }
+        if (handedOff == 0) {
+            throw conflict(held ? "REVIEW_REQUIRED" : "INVALID_TRANSITION",
+                    held ? "No ready, allergy-cleared units are available for handoff."
+                            : "There are no ready units available for handoff.");
+        }
+        updateOrder(orderId, now);
         Payments.autoClose(jdbc, current.session());
         var completed = readOrders("WHERE o.id = :id", Map.of("id", orderId)).getFirst();
         var ticket = completed.ticket(now);
@@ -929,23 +945,90 @@ class OrderingService {
 
     private record HandoffState(String status, long version, String mode, UUID session) {}
 
+    private record HandoffItem(UUID id, long version, String preparation, String review, boolean allocated,
+                               int quantity, UUID chef) {
+        boolean allergyCleared() {
+            return review.equals("NOT_REQUIRED") || review.equals("APPROVED_FOR_PREPARATION");
+        }
+    }
+
+    private void refreshAllocationItem(Actor actor, UUID item) {
+        jdbc.sql("""
+                WITH progress AS (
+                    SELECT coalesce(sum(quantity) FILTER (WHERE status='READY'),0) AS ready,
+                        coalesce(sum(quantity) FILTER (WHERE status IN ('SERVED','COLLECTED')),0) AS handed_off,
+                        min(started_at) AS started
+                    FROM order_item_allocation WHERE item_id=:item
+                )
+                UPDATE accepted_order_item i SET version=i.version+1,updated_by=:actor,
+                    preparation_started_at=progress.started,
+                    preparation_status=CASE
+                        WHEN progress.handed_off=(i.pricing->>'quantity')::int
+                            THEN (SELECT CASE WHEN s.mode='DINE_IN' THEN 'SERVED' ELSE 'COLLECTED' END
+                                FROM accepted_order o JOIN dining_session s ON s.id=o.session_id WHERE o.id=i.order_id)
+                        WHEN progress.ready+progress.handed_off=(i.pricing->>'quantity')::int THEN 'READY'
+                        WHEN progress.started IS NOT NULL OR progress.handed_off>0 THEN 'PREPARING'
+                        ELSE 'RECEIVED' END
+                FROM progress WHERE i.id=:item
+                """).param("item", item).param("actor", actor.credentialId()).update();
+    }
+
     private long updateOrder(UUID orderId, Instant now) {
-        long version = jdbc.sql("""
+        var previous = jdbc.sql("""
+                SELECT o.status,s.mode FROM accepted_order o JOIN dining_session s ON s.id=o.session_id
+                WHERE o.id=:id FOR UPDATE OF o
+                """).param("id", orderId).query((row, index) -> new String[]{row.getString(1), row.getString(2)}).single();
+        var updated = jdbc.sql("""
                 WITH remaining AS (
-                    SELECT count(*) AS total, count(*) FILTER (WHERE preparation_status = 'READY') AS ready,
+                    SELECT count(*) AS total,
+                        count(*) FILTER (WHERE preparation_status IN ('READY','SERVED','COLLECTED')) AS ready_or_handed_off,
+                        count(*) FILTER (WHERE preparation_status IN ('SERVED','COLLECTED')) AS handed_off,
                         count(*) FILTER (WHERE preparation_status = 'RECEIVED') AS received,
                         COALESCE(sum((pricing->>'extendedMinor')::bigint), 0) AS payable
                     FROM accepted_order_item WHERE order_id = :id AND preparation_status <> 'CANCELLED'
                 )
                 UPDATE accepted_order SET version = version + 1, payable_minor = remaining.payable,
                     status = CASE WHEN remaining.total = 0 THEN 'CANCELLED'
-                                  WHEN remaining.ready = remaining.total THEN 'READY'
+                                  WHEN remaining.handed_off = remaining.total
+                                      THEN CASE WHEN :mode='DINE_IN' THEN 'SERVED' ELSE 'COLLECTED' END
+                                  WHEN remaining.ready_or_handed_off = remaining.total THEN 'READY'
                                   WHEN remaining.received = remaining.total THEN 'RECEIVED'
                                   ELSE 'PREPARING' END
-                FROM remaining WHERE id = :id RETURNING version
-                """).param("id", orderId).query(Long.class).single();
-        outbox(orderId, version, "ORDER_UPDATED", now);
-        return version;
+                FROM remaining WHERE id = :id RETURNING version,status
+                """).param("id", orderId).param("mode", previous[1])
+                .query((row, index) -> new OrderUpdate(row.getLong(1), row.getString(2))).single();
+        outbox(orderId, updated.version(), "ORDER_UPDATED", now);
+        String target = previous[1].equals("DINE_IN") ? "SERVED" : "COLLECTED";
+        if (updated.status().equals(target)) {
+            recordCompletedHandoff(orderId, previous[0], updated.version(), target, now);
+        }
+        return updated.version();
+    }
+
+    private record OrderUpdate(long version, String status) {}
+
+    private void recordCompletedHandoff(UUID orderId, String previousStatus, long version, String target, Instant now) {
+        var actor = jdbc.sql("""
+                SELECT actor_credential_id,actor_staff_id FROM (
+                    SELECT e.actor_credential_id,e.actor_staff_id,e.occurred_at
+                    FROM order_item_allocation_event e JOIN order_item_allocation a ON a.id=e.allocation_id
+                    JOIN accepted_order_item i ON i.id=a.item_id
+                    WHERE i.order_id=:id AND e.action='HANDOFF'
+                    UNION ALL
+                    SELECT h.actor_credential_id,h.actor_staff_id,h.occurred_at
+                    FROM item_preparation_history h WHERE h.order_id=:id AND h.action='HANDOFF'
+                ) events ORDER BY occurred_at DESC,actor_credential_id DESC LIMIT 1
+                """).param("id", orderId).query((row, index) -> new UUID[]{
+                row.getObject(1, UUID.class), row.getObject(2, UUID.class)}).optional();
+        if (actor.isEmpty()) return;
+        jdbc.sql("""
+                INSERT INTO order_handoff (order_id,staff_credential_id,status,previous_version,version,completed_at,
+                    actor_staff_id,actor_role,previous_status)
+                VALUES (:id,:credential,:status,:previous,:version,:now,:staff,'WAITER',:prior)
+                ON CONFLICT (order_id) DO NOTHING
+                """).param("id", orderId).param("credential", actor.get()[0]).param("status", target)
+                .param("previous", version-1).param("version", version).param("now", utc(now))
+                .param("staff", actor.get()[1]).param("prior", previousStatus).update();
     }
 
     private record ItemState(String preparation, String review, long version, boolean knownIngredientConflict,
@@ -1111,10 +1194,13 @@ class OrderingService {
                     && !"CANCELLED".equals(line.path("preparationStatus").asText())) {
                 int quantity = line.path("pricing").path("quantity").asInt();
                 String state = line.path("preparationStatus").asText();
-                int prepared = state.equals("READY") || state.equals("SERVED") || state.equals("COLLECTED") ? quantity : 0;
                 line.putObject("quantityProgress").put("allocated", quantity)
                         .put("preparing", state.equals("PREPARING") ? quantity : 0)
-                        .put("ready", prepared).put("available", 0).put("outstanding", quantity - prepared);
+                        .put("ready", state.equals("READY") ? quantity : 0)
+                        .put("handedOff", state.equals("SERVED") || state.equals("COLLECTED") ? quantity : 0)
+                        .put("available", 0)
+                        .put("outstanding", state.equals("SERVED") || state.equals("COLLECTED")
+                                || state.equals("READY") || state.equals("CANCELLED") ? 0 : quantity);
             }
             line.put("preparationInstructions", "").put("allergyReviewStatus", discloseStatus ? review : "NOT_REQUIRED");
             line.putObject("allergy").put("other", "").putArray("allergens");
@@ -1182,12 +1268,13 @@ class OrderingService {
                             'allocated', coalesce(sum(a.quantity) FILTER (WHERE a.status<>'RELEASED'),0),
                             'preparing', coalesce(sum(a.quantity) FILTER (WHERE a.status='PREPARING'),0),
                             'ready', coalesce(sum(a.quantity) FILTER (WHERE a.status='READY'),0),
+                            'handedOff', coalesce(sum(a.quantity) FILTER (WHERE a.status IN ('SERVED','COLLECTED')),0),
                             'available', CASE WHEN i.preparation_status='CANCELLED' THEN 0
                                 ELSE (i.pricing->>'quantity')::int -
                                     coalesce(sum(a.quantity) FILTER (WHERE a.status<>'RELEASED'),0) END,
                             'outstanding', CASE WHEN i.preparation_status='CANCELLED' THEN 0
                                 ELSE (i.pricing->>'quantity')::int -
-                                    coalesce(sum(a.quantity) FILTER (WHERE a.status='READY'),0) END)
+                                    coalesce(sum(a.quantity) FILTER (WHERE a.status IN ('READY','SERVED','COLLECTED')),0) END)
                             END FROM order_item_allocation a WHERE a.item_id=i.id),
                         'feedbackEligible', h.order_id IS NOT NULL AND i.preparation_status IN ('SERVED','COLLECTED'),
                         'feedbackRating', (SELECT f.rating FROM accepted_order_feedback f WHERE f.item_id=i.id),

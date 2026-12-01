@@ -191,6 +191,99 @@ class SpringBootKitchenServiceTest {
         }
     }
 
+    @Test
+    void acceptsPartialHandoffResponseAndKeepsTheRemainingUnitsActive() throws Exception {
+        var writes = new AtomicInteger();
+        try (var server = new KitchenHttpFixture(exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            if (exchange.getRequestMethod().equals("DELETE")) {
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            } else if (path.endsWith("/staff-session")) {
+                reply(exchange, 201, """
+                        {"id":"b1b15c33-6603-4c5c-807b-52939ce60ac7","username":"fixture-waiter",
+                        "role":"WAITER","allergyReviewer":false,"expiresAt":"2099-01-01T00:00:00Z","sessionToken":"fixture-personal"}
+                        """);
+            } else if (path.endsWith("/handoff")) {
+                assertTrue(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)
+                        .contains("\"expectedVersion\":3"));
+                writes.incrementAndGet();
+                reply(exchange, 200, partialHandoffTicket().toString());
+            } else {
+                reply(exchange, 200, page(ticket("READY", 3, false), null));
+            }
+        })) {
+            var service = server.service(Duration.ofSeconds(4), Runnable::run);
+            try {
+                var waiter = service.signIn("fixture-waiter", "fixture-password").get(5, TimeUnit.SECONDS);
+                awaitOperation(service, service::refresh);
+                service.displayDuty(waiter, true, java.util.Set.of());
+                var shown = service.activeTickets().getFirst();
+                assertEquals(2, shown.readyQuantity());
+                awaitOperation(service, () -> service.handoff(shown));
+                var updated = service.activeTickets().getFirst();
+                assertEquals(Status.PREPARING, updated.status());
+                assertEquals(0, updated.readyQuantity());
+                assertEquals(2, updated.handedOffQuantity());
+                assertEquals(3, updated.outstandingQuantity());
+                assertEquals(1, writes.get());
+            } finally {
+                service.stop();
+            }
+        }
+    }
+
+    @Test
+    void lostHandoffResponseReloadsCommittedPartialProgressWithoutRetryingTheWrite() throws Exception {
+        var writes = new AtomicInteger();
+        try (var server = new KitchenHttpFixture(exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            if (exchange.getRequestMethod().equals("DELETE")) {
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            } else if (path.endsWith("/staff-session")) {
+                reply(exchange, 201, """
+                        {"id":"b1b15c33-6603-4c5c-807b-52939ce60ac7","username":"fixture-waiter",
+                        "role":"WAITER","allergyReviewer":false,"expiresAt":"2099-01-01T00:00:00Z","sessionToken":"fixture-personal"}
+                        """);
+            } else if (path.endsWith("/handoff")) {
+                exchange.getRequestBody().readAllBytes();
+                writes.incrementAndGet();
+                exchange.close();
+            } else {
+                reply(exchange, 200, page(writes.get() == 0 ? ticket("READY", 3, false)
+                        : partialHandoffTicket(), null));
+            }
+        })) {
+            var service = server.service(Duration.ofSeconds(3), Runnable::run);
+            try {
+                var waiter = service.signIn("fixture-waiter", "fixture-password").get(5, TimeUnit.SECONDS);
+                awaitOperation(service, service::refresh);
+                service.displayDuty(waiter, true, java.util.Set.of());
+                var shown = service.activeTickets().getFirst();
+                awaitOperation(service, () -> service.handoff(shown));
+                var reconciled = service.activeTickets().getFirst();
+                assertEquals(Status.PREPARING, reconciled.status());
+                assertEquals(2, reconciled.handedOffQuantity());
+                assertEquals(3, reconciled.outstandingQuantity());
+                assertEquals(1, writes.get());
+            } finally {
+                service.stop();
+            }
+        }
+    }
+
+    private static com.google.gson.JsonObject partialHandoffTicket() {
+        var ticket = KitchenHttpFixture.ticket("PREPARING", 4, false);
+        var order = ticket.getAsJsonObject("order");
+        var line = order.getAsJsonArray("lines").get(0).getAsJsonObject();
+        line.getAsJsonObject("pricing").addProperty("quantity", 5);
+        line.add("quantityProgress", com.google.gson.JsonParser.parseString("""
+                {"allocated":5,"preparing":3,"ready":0,"handedOff":2,"available":0,"outstanding":3}
+                """).getAsJsonObject());
+        return ticket;
+    }
+
     private static void await(BooleanSupplier condition) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
         while (!condition.getAsBoolean() && System.nanoTime() < deadline) {

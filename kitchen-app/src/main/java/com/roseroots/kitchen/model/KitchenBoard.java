@@ -86,7 +86,7 @@ public final class KitchenBoard {
         var groups = new EnumMap<Type, List<Ticket>>(Type.class);
         for (Type type : Type.values()) {
             groups.put(type, tickets.stream()
-                    .filter(ticket -> ticket.type() == type && ticket.status() == Status.READY
+                    .filter(ticket -> ticket.type() == type && ticket.readyQuantity() > 0
                             && (ticket.completion() == null || ticket.completion().active()))
                     .sorted(OLDEST)
                     .toList());
