@@ -42,7 +42,19 @@ Status is provisional where a workflow has yet to be checked against its full ac
 | 36 | Service-mode warning localization | Unverified | Check all four locales and preservation of open orders and payments. |
 | 37 | Mixed service and Takeaway fees | Blocked in part | Separate workflow design and transparent pricing. Billing-dependent changes wait for item 18. |
 | 38 | Takeaway handoff confirmation | Partial | V29 packaged collection verified with pickup reference. Confirm the complete dialog contents. |
-| 39 | Dynamic waiting-time calculation | Partial | The estimator schedules unclaimed units and outstanding Chef allocations from accepted workload snapshots, respects station capacity and Chef shifts, and omits completed units. Java 21 with disposable PostgreSQL 17 passed 195 tests, including concurrent allocations, started work, RUSH and missing profiles. Packaged run `30536321` showed the remaining estimate alongside partial progress and confirmed it disappears at READY. The three-Chef timing baseline and a dedicated network interruption walkthrough remain open. |
+| 39 | Dynamic waiting-time calculation | Verified | The estimator uses accepted workload snapshots, qualified Chefs, station capacity and actual elapsed work, and omits completed units. Java 21 with disposable PostgreSQL 17 passed 195 tests, including concurrent allocations, started work, RUSH and missing profiles. Packaged runs `30536321` and `686ae455` showed the estimate beside partial progress, removed it at READY, and recovered it after an actual backend stop and restart. The disposable fixture's upper estimate changed from four to three minutes when a third qualified Chef became available to the relevant station. The schema has no explicit batch capacity. |
+
+## Sequential development verification
+
+| Slice | Local implementation commit | Packaged Windows evidence |
+| --- | --- | --- |
+| Quantity-based Chef claiming | `eef16c6d5e97726aef353f394bbe4aa393468cdf` | `79559f0f` |
+| Dynamic waiting time | `a49962028b909f45164841b848e44a4d144673cc` | `30536321`, `686ae455` |
+| Kitchen Configuration layout | `82f5412e25b4fcbcc7be9f18a0b8f2c8593bdca7` | `4757cf70` |
+| Staff & Security | `c8facf6aef7ff6286ad9aa299bfb59fb12f2c48c` | `8924a334` |
+| Compact Customer review dialog | `79e42a378cb23d51753bb01d6b917caf7d50ad09` | `4eda9578` |
+
+A fresh local clone at the final implementation commit built all modules and packaged both desktop applications under Java 21. All 195 tests passed with disposable PostgreSQL 17, with zero failures and zero skips. The Customer JAR matched byte for byte. Kitchen CSS and server migration text differed only in local line endings. Other JAR entries matched.
 
 ## Delivery order
 
