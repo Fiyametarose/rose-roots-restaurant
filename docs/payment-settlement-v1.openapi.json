@@ -752,7 +752,7 @@
             }
           }
         ],
-        "description": "Record actual cash for a pending attempt. An identical replay by the same collector returns the existing record. Manager verification is separate.",
+        "description": "Record actual full cash collection and settle the pending attempt atomically, issuing its immutable receipt. Identical retries return the existing settlement.",
         "requestBody": {
           "required": true,
           "content": {
@@ -864,7 +864,7 @@
             }
           }
         ],
-        "description": "Record actual cash for a pending attempt. An identical replay by the same collector returns the existing record. Manager verification is separate.",
+        "description": "Record actual full cash collection and settle the pending attempt atomically, issuing its immutable receipt. Identical retries return the existing settlement.",
         "requestBody": {
           "required": true,
           "content": {
@@ -949,10 +949,10 @@
         }
       }
     },
-    "/staff/payments/{paymentId}/confirm-cash": {
+    "/admin/payments/{paymentId}/review-cash": {
       "post": {
-        "operationId": "confirmCash",
-        "description": "Verify an existing cash collection, record the Manager and verification time, and issue the immutable receipt.",
+        "operationId": "reviewCash",
+        "description": "Optionally acknowledge a settled cash payment. Records the first reviewing Manager and review time without changing the payment, bill, or receipt.",
         "security": [
           {
             "managerCookie": []
@@ -993,7 +993,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Attempt"
+                  "$ref": "#/components/schemas/CashQueueEntry"
                 }
               }
             }
@@ -1924,6 +1924,16 @@
             "format": "date-time"
           },
           "cashCollected": { "type": "boolean" },
+          "review": {
+            "type": "object",
+            "description": "Manager-only acknowledgment, independent of settlement.",
+            "required": ["manager", "reviewedAt"],
+            "properties": {
+              "manager": { "type": "string" },
+              "reviewedAt": { "type": "string", "format": "date-time" }
+            },
+            "additionalProperties": false
+          },
           "collection": {
             "type": "object",
             "description": "Staff-only collector, role, timestamp and tender amounts in minor units.",

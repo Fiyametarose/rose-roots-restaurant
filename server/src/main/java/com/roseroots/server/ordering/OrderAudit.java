@@ -78,7 +78,7 @@ class OrderAudit {
                 JOIN staff_account next ON next.id=h.waiter_id
               UNION ALL
               SELECT c.collected_at,'Cash','COLLECTED',c.collector_name,c.collector_role,'Visit payment',
-                'AWAITING COLLECTION','PENDING MANAGER VERIFICATION',NULL,NULL,
+                'AWAITING COLLECTION',CASE WHEN p.status='SUCCEEDED' THEN 'SUCCEEDED' ELSE 'PENDING' END,NULL,NULL,
                 'Received KSh ' || (c.received_minor::numeric/100)::numeric(18,2)
                   || ' | Change KSh ' || (c.change_minor::numeric/100)::numeric(18,2),c.payment_version
               FROM cash_collection c JOIN payment_attempt p ON p.id=c.payment_id JOIN selected o ON o.session_id=p.session_id
@@ -89,6 +89,12 @@ class OrderAudit {
               FROM payment_audit h JOIN payment_receipt r ON r.payment_id=h.payment_id
                 JOIN payment_attempt p ON p.id=h.payment_id JOIN selected o ON o.session_id=p.session_id
                 WHERE :manager AND h.event='CASH_CONFIRMED'
+              UNION ALL
+              SELECT h.reviewed_at,'Cash','REVIEWED',h.manager_username,'MANAGER','Visit payment',
+                'SUCCEEDED','SUCCEEDED',NULL,NULL,NULL,p.version
+              FROM cash_payment_review h JOIN payment_attempt p ON p.id=h.payment_id
+                JOIN selected o ON o.session_id=p.session_id
+                WHERE :manager
             )
             SELECT * FROM events ORDER BY happened_at DESC, category, version DESC, action, subject, actor LIMIT 201
             """;

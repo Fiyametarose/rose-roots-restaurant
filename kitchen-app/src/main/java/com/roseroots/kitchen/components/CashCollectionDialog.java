@@ -26,14 +26,13 @@ public final class CashCollectionDialog {
         input.setPromptText("Amount received in KSh");
         var change = new Label();
         change.setWrapText(true);
-        var note = new Label("Record after taking cash and returning change.");
+        var note = new Label("Confirm after taking cash and returning change. The receipt is issued immediately.");
         note.setWrapText(true);
         dialog.getDialogPane().setContent(new VBox(8, new Label("Amount due  " + money(due)),
-                new Label("Cash received in KSh"), input, change, note,
-                new Label("A Manager must verify this payment.")));
+                new Label("Cash received in KSh"), input, change, note));
         dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
         var save = (javafx.scene.control.Button) dialog.getDialogPane().lookupButton(ButtonType.OK);
-        save.setText("Record cash");
+        save.setText("Confirm cash and settle");
         Runnable validate = () -> {
             var amount = parse(input.getText());
             boolean sufficient = amount.isPresent() && amount.get() >= due;

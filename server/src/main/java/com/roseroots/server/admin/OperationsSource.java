@@ -61,7 +61,7 @@ public interface OperationsSource {
     }
 
     record CashAccountability(String collector, String role, Instant collectedAt, Long receivedMinor,
-                              Long changeMinor, String verifier, Instant verifiedAt) {}
+                              Long changeMinor, String verifier, Instant verifiedAt, String reviewer, Instant reviewedAt) {}
 
     record Receipt(String number, Instant issuedAt, Long amountMinor) {}
     record SessionBill(UUID sessionId, Totals totals, Long outstandingMinor) {}

@@ -138,14 +138,16 @@ class Payments {
         boolean waiter = actor != null && "WAITER".equals(actor.staffRole());
         var query = jdbc.sql(ATTEMPTS + """
                  JOIN dining_session s ON s.id=p.session_id
-                 WHERE p.method='CASH' AND p.status='PENDING'
+                 WHERE p.method='CASH'
+                """ + (actor == null ? " AND (p.status='PENDING' OR (p.status='SUCCEEDED' AND EXISTS (SELECT 1 FROM cash_collection c WHERE c.payment_id=p.id)))"
+                        : " AND p.status='PENDING'") + """
                 """ + (actor == null ? "" : " AND s.restaurant_id=:restaurant")
                 + (waiter ? " AND EXISTS (SELECT 1 FROM staff_account a WHERE a.id=:staff AND "
                         + StaffDuty.VISIT_COVERAGE + ")" : "")
-                + " ORDER BY p.created_at,p.id LIMIT 200");
+                + " ORDER BY (p.status='PENDING') DESC,p.created_at DESC,p.id LIMIT 200");
         if (actor != null) query.param("restaurant", actor.restaurantId());
         if (waiter) query.param("staff", actor.staffId());
-        query.query(Payments::attemptRow).list().forEach(payment -> result.add(staffPayment(payment)));
+        query.query(Payments::attemptRow).list().forEach(payment -> result.add(actor == null ? managerPayment(payment) : staffPayment(payment)));
         return result;
     }
 
@@ -162,6 +164,18 @@ class Payments {
             result.put("cashCollected", true);
             result.set("collection", saved);
         });
+        return result;
+    }
+
+    private ObjectNode managerPayment(Attempt payment) {
+        var result = staffPayment(payment);
+        if (payment.status().equals("SUCCEEDED")) {
+            jdbc.sql("""
+                    SELECT jsonb_build_object('manager', manager_username, 'reviewedAt', reviewed_at)::text
+                    FROM cash_payment_review WHERE payment_id=:id
+                    """).param("id", UUID.fromString(payment.id())).query(String.class).optional()
+                    .ifPresent(review -> result.set("review", parse(review)));
+        }
         return result;
     }
 
@@ -190,21 +204,18 @@ class Payments {
         var saved = collection(id);
         if (saved.isPresent()) {
             var record = saved.get();
-            if (record.path("paymentVersion").asLong() == expected && record.path("receivedMinor").asLong() == received
-                    && record.path("collector").asText().equals(name) && record.path("role").asText().equals(role)) {
-                return staffPayment(payment);
+            boolean sameTender = record.path("paymentVersion").asLong() == expected
+                    && record.path("receivedMinor").asLong() == received;
+            boolean sameCollector = record.path("collector").asText().equals(name)
+                    && record.path("role").asText().equals(role);
+            if (sameTender && (sameCollector || actor == null) && payment.status().equals("SUCCEEDED")) return staffPayment(payment);
+            if (sameTender && payment.status().equals("PENDING") && (sameCollector || actor == null)) {
+                validateCashSettlement(payment, expected, session);
+                return settleCollectedCash(payment, session, id);
             }
             throw conflict("CASH_ALREADY_COLLECTED", "Cash collection has already been recorded.");
         }
-        pending(payment, expected);
-        if (!payment.method().equals("CASH") || payment.cancellationRequested()) {
-            throw conflict("INVALID_TRANSITION", "Only pending cash without a cancellation request can be collected.");
-        }
-        var facts = facts(session);
-        checkBill(facts, payment.billVersion());
-        if (facts.held() || payment.amount() != facts.payable()) {
-            throw conflict("BILL_VERSION_CONFLICT", "Review the current payable balance.");
-        }
+        validateCashSettlement(payment, expected, session);
         if (received < payment.amount()) {
             throw new OrderingProblem(422, "INSUFFICIENT_CASH", "Cash received must cover the exact amount due.");
         }
@@ -214,26 +225,40 @@ class Payments {
                 """).param("id", id).param("staff", actor == null ? null : actor.staffId())
                 .param("name", name).param("role", role).param("due", payment.amount())
                 .param("received", received).param("version", expected).update();
-        return staffPayment(payment);
+        return settleCollectedCash(payment, session, id);
+    }
+
+    private void validateCashSettlement(Attempt payment, long expected, UUID session) {
+        pending(payment, expected);
+        if (!payment.method().equals("CASH") || payment.cancellationRequested()) {
+            throw conflict("INVALID_TRANSITION", "Only pending cash without a cancellation request can be collected.");
+        }
+        var facts = facts(session);
+        checkBill(facts, payment.billVersion());
+        if (facts.held()) throw conflict("CHEF_DECISION_PENDING", "A Chef decision is still outstanding.");
+        if (payment.amount() != facts.payable()) {
+            throw conflict("BILL_VERSION_CONFLICT", "Review the current payable balance.");
+        }
     }
 
     @Transactional
-    public ObjectNode confirmCash(UUID id, long expected, long reviewedBill, String manager) {
+    public ObjectNode reviewCash(UUID id, long expected, long reviewedBill, String manager) {
         UUID session = lockPaymentSession(id);
         var payment = attempt(session, id);
-        if (payment.status().equals("SUCCEEDED") && payment.version() == expected + 1 && payment.billVersion() == reviewedBill) {
-            autoClose(jdbc, session);
-            return payment.json();
+        if (!payment.method().equals("CASH") || !payment.status().equals("SUCCEEDED") || collection(id).isEmpty()) {
+            throw conflict("CASH_SETTLEMENT_REQUIRED", "Only settled cash collections can be reviewed.");
         }
-        pending(payment, expected);
-        if (!payment.method().equals("CASH")) throw conflict("INVALID_TRANSITION", "Only collected cash can be confirmed here.");
-        var facts = facts(session);
-        checkBill(facts, reviewedBill);
-        if (payment.billVersion() != reviewedBill || facts.payable() != payment.amount()) {
-            throw conflict("BILL_VERSION_CONFLICT", "The verified payment amount no longer matches the balance.");
+        if (payment.version() != expected || payment.billVersion() != reviewedBill) {
+            throw conflict("VERSION_CONFLICT", "Reload the settled payment before reviewing.");
         }
-        if (facts.held()) throw conflict("CHEF_DECISION_PENDING", "A Chef decision is still outstanding.");
-        if (collection(id).isEmpty()) throw conflict("CASH_COLLECTION_REQUIRED", "Record actual cash collection before verification.");
+        jdbc.sql("""
+                INSERT INTO cash_payment_review(payment_id,manager_username)
+                VALUES (:id,:manager) ON CONFLICT (payment_id) DO NOTHING
+                """).param("id", id).param("manager", manager).update();
+        return managerPayment(payment);
+    }
+
+    private ObjectNode settleCollectedCash(Attempt payment, UUID session, UUID id) {
         var now = Instant.now();
         UUID receiptId = UUID.randomUUID();
         var receipt = object().put("id", receiptId.toString()).put("sessionId", session.toString())
@@ -253,9 +278,8 @@ class Payments {
                 """).param("id", receiptId).param("session", session).param("payment", id)
                 .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC)).param("receipt", receipt.toString()).update();
         advanceBill(jdbc, session);
-        audit(id, expected + 1, "CASH_CONFIRMED", null, manager, null);
         autoClose(jdbc, session);
-        return attempt(session, id).json();
+        return staffPayment(attempt(session, id));
     }
 
     @Transactional

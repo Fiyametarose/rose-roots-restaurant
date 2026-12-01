@@ -126,7 +126,8 @@ final class OperationsDetails extends VBox {
                     entry("Collector role", value(cash, "role")), entry("Collected at", timestamp(cash, "collectedAt")),
                     entry("Cash received", amount(cash, "receivedMinor", currency)),
                     entry("Change returned", amount(cash, "changeMinor", currency)),
-                    entry("Verified by", value(cash, "verifier")), entry("Verified at", timestamp(cash, "verifiedAt"))));
+                    entry("Original verifier", value(cash, "verifier")), entry("Original verification", timestamp(cash, "verifiedAt")),
+                    entry("Reviewed by", value(cash, "reviewer")), entry("Reviewed at", timestamp(cash, "reviewedAt"))));
         }
         var receipt = object(transaction, "receipt");
         if (receipt == null) {

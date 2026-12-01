@@ -120,10 +120,10 @@ class PaymentController {
                 integer(input, "receivedMinor", 1, MAX_SAFE), actor, manager));
     }
 
-    @PostMapping(path = "/staff/payments/{paymentId}/confirm-cash", consumes = JSON)
-    ResponseEntity<String> confirm(@PathVariable("paymentId") String payment, Principal manager, HttpServletRequest request) {
+    @PostMapping(path = "/admin/payments/{paymentId}/review-cash", consumes = JSON)
+    ResponseEntity<String> review(@PathVariable("paymentId") String payment, Principal manager, HttpServletRequest request) {
         var input = fields(body(request), "expectedVersion", "expectedBillVersion");
-        return response(200, payments.confirmCash(id(payment), integer(input, "expectedVersion", 1, MAX_SAFE),
+        return response(200, payments.reviewCash(id(payment), integer(input, "expectedVersion", 1, MAX_SAFE),
                 integer(input, "expectedBillVersion", 1, MAX_SAFE), manager.getName()));
     }
 

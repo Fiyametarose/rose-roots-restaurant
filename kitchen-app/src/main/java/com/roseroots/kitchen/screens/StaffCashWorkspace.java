@@ -79,7 +79,7 @@ public final class StaffCashWorkspace extends VBox {
         box.getStyleClass().add("ticket");
         if (request.has("collection")) {
             var saved = request.getAsJsonObject("collection");
-            var details = new Label("Pending Manager verification | " + saved.get("collector").getAsString()
+            var details = new Label("Earlier cash record | " + saved.get("collector").getAsString()
                     + " | Received " + CashCollectionDialog.money(saved.get("receivedMinor").getAsLong())
                     + " | Change " + CashCollectionDialog.money(saved.get("changeMinor").getAsLong()));
             details.setWrapText(true);
@@ -87,9 +87,9 @@ public final class StaffCashWorkspace extends VBox {
         } else if (request.get("cancellationRequested").getAsBoolean()) {
             box.getChildren().add(new Label("Cancellation requested. Ask a Manager to review."));
         } else {
-            var collect = new Button("Record cash");
+            var collect = new Button("Collect cash");
             collect.setDisable("WAITER".equals(service.signedInStaff().role()) && !service.waiterOnDuty());
-            collect.setAccessibleText("Record cash for " + destination + ", orders " + orders);
+            collect.setAccessibleText("Collect cash for " + destination + ", orders " + orders);
             collect.setOnAction(event -> {
                 var actor = service.signedInStaff();
                 busy = true;

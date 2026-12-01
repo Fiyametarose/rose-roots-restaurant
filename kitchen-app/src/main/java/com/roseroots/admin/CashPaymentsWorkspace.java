@@ -53,18 +53,24 @@ final class CashPaymentsWorkspace extends VBox {
             displayed = data;
             requests.getChildren().setAll(data.asList().stream().map(entry -> row(entry.getAsJsonObject())).toList());
         }
-        status.setText(data.isEmpty() ? "No pending cash requests." : "Connected to shared services.");
+        status.setText(data.isEmpty() ? "No cash payments to display." : "Connected to shared services.");
     }
 
     private VBox row(JsonObject request) {
         String amount = "KSh " + BigDecimal.valueOf(request.get("amountMinor").getAsLong(), 2).toPlainString();
         boolean cancellation = request.get("cancellationRequested").getAsBoolean();
-        var confirm = new Button("Confirm collected cash");
         boolean collected = request.has("collection");
-        confirm.setDisable(!collected);
-        confirm.setOnAction(event -> confirm(request, amount));
+        boolean settled = "SUCCEEDED".equals(request.get("status").getAsString());
+        boolean reviewed = request.has("review");
+        var confirm = new Button(settled ? "Acknowledge review" : "Settle previously recorded cash");
+        confirm.setDisable(!collected || reviewed);
+        confirm.setVisible(collected);
+        confirm.setManaged(collected);
+        confirm.setOnAction(event -> confirm(request, amount, settled));
         var collect = new Button("Record cash");
-        collect.setDisable(collected || cancellation);
+        collect.setDisable(collected || cancellation || settled);
+        collect.setVisible(!settled);
+        collect.setManaged(!settled);
         collect.setOnAction(event -> com.roseroots.kitchen.components.CashCollectionDialog.show(getScene().getWindow(),
                 location(request) + " | " + orderNumbers(request), request.get("amountMinor").getAsLong())
                 .ifPresent(received -> {
@@ -74,6 +80,8 @@ final class CashPaymentsWorkspace extends VBox {
                 }));
         var failed = new Button(cancellation ? "Resolve cancellation" : "Record failed collection");
         failed.setDisable(collected);
+        failed.setVisible(!settled);
+        failed.setManaged(!settled);
         failed.setOnAction(event -> resolve(request, cancellation));
         var info = new Label(cancellation ? "Cancellation requested. Verify whether cash was collected." : "Awaiting cash collection");
         var heading = new Label(location(request) + " · " + amount);
@@ -81,8 +89,13 @@ final class CashPaymentsWorkspace extends VBox {
         orders.setWrapText(true);
         if (collected) {
             var record = request.getAsJsonObject("collection");
-            info.setText("Pending Manager verification | Collected by " + record.get("collector").getAsString()
+            info.setText((settled ? "Succeeded" : "Pending") + " | Collected by " + record.get("collector").getAsString()
                     + " (" + record.get("role").getAsString() + ")\n" + collectionDetails(record));
+        }
+        if (reviewed) {
+            var review = request.getAsJsonObject("review");
+            info.setText(info.getText() + "\nReviewed by " + review.get("manager").getAsString()
+                    + " | " + localTime(review.get("reviewedAt").getAsString()));
         }
         info.setWrapText(true);
         return new VBox(5, heading, orders, info, new FlowPane(8, 5, collect, confirm, failed));
@@ -107,29 +120,40 @@ final class CashPaymentsWorkspace extends VBox {
     private static String collectionDetails(JsonObject record) {
         return "Received " + com.roseroots.kitchen.components.CashCollectionDialog.money(record.get("receivedMinor").getAsLong())
                 + " | Change " + com.roseroots.kitchen.components.CashCollectionDialog.money(record.get("changeMinor").getAsLong())
-                + "\n" + java.time.OffsetDateTime.parse(record.get("collectedAt").getAsString())
-                    .atZoneSameInstant(java.time.ZoneId.systemDefault())
-                    .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm:ss a"));
+                + "\n" + localTime(record.get("collectedAt").getAsString());
     }
 
-    private void confirm(JsonObject request, String amount) {
-        var prompt = new Alert(Alert.AlertType.CONFIRMATION, "",
-                ButtonType.CANCEL, ButtonType.OK);
+    private static String localTime(String instant) {
+        return java.time.OffsetDateTime.parse(instant)
+                .atZoneSameInstant(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm:ss a z"));
+    }
+
+    private void confirm(JsonObject request, String amount, boolean settled) {
+        String action = settled ? "Acknowledge review" : "Settle previously recorded cash";
+        var prompt = new Alert(Alert.AlertType.CONFIRMATION, "", ButtonType.CANCEL, ButtonType.OK);
         var summary = new Label(location(request) + "\n" + orderNumbers(request) + "\n"
                 + "Amount due " + amount + "\n" + collectionDetails(request.getAsJsonObject("collection"))
-                + "\nVerify the recorded cash to issue a receipt.");
+                + (settled ? "\nThis records your review. The payment and receipt stay as issued."
+                        : "\nConfirm that the recorded cash was actually received. This settles the payment and issues its receipt."));
         summary.setWrapText(true);
         prompt.getDialogPane().setContent(summary);
-        ((Button) prompt.getDialogPane().lookupButton(ButtonType.OK)).setText("Verify cash");
+        ((Button) prompt.getDialogPane().lookupButton(ButtonType.OK)).setText(action);
         prompt.initOwner(getScene().getWindow());
-        prompt.setHeaderText("Confirm collected cash");
+        prompt.setHeaderText(action);
         StaffDialogs.theme(prompt);
         StaffDialogs.destructive(prompt, ButtonType.OK);
-        prompt.setTitle("Confirm collected cash");
+        prompt.setTitle(action);
         prompt.showAndWait().filter(button -> button == ButtonType.OK).ifPresent(button -> {
             var body = version(request);
-            body.addProperty("expectedBillVersion", request.get("billVersion").getAsLong());
-            run(() -> api.confirmCash(request.get("id").getAsString(), body), saved -> load());
+            String id = request.get("id").getAsString();
+            if (settled) {
+                body.addProperty("expectedBillVersion", request.get("billVersion").getAsLong());
+                run(() -> api.reviewCash(id, body), saved -> load());
+            } else {
+                body.addProperty("receivedMinor", request.getAsJsonObject("collection").get("receivedMinor").getAsLong());
+                run(() -> api.collectCash(id, body), saved -> load());
+            }
         });
     }
 

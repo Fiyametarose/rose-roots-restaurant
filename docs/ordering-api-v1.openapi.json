@@ -5832,7 +5832,7 @@
               "BILL_VERSION_CONFLICT",
               "CHEF_DECISION_PENDING",
               "PAYMENT_PENDING",
-              "CASH_COLLECTION_REQUIRED",
+              "CASH_SETTLEMENT_REQUIRED",
               "CASH_ALREADY_COLLECTED",
               "INSUFFICIENT_CASH",
               "ALREADY_SETTLED",

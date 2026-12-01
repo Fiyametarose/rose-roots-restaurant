@@ -1367,7 +1367,7 @@ class OrderingPostgresTest {
             }
             assertEquals(401, send(token, "GET", path, null, null).statusCode());
             assertEquals(401, send(token, "GET", "/admin/staff", null, null).statusCode());
-            assertEquals(403, send(token, "POST", "/staff/payments/" + UUID.randomUUID() + "/confirm-cash",
+            assertEquals(403, send(token, "POST", "/admin/payments/" + UUID.randomUUID() + "/review-cash",
                     object(), null).statusCode());
             var revoke = request(path + "/" + id, null).header("X-CSRF-TOKEN", csrf).DELETE().build();
             assertEquals(204, manager.send(revoke, HttpResponse.BodyHandlers.discarding()).statusCode());
@@ -1438,8 +1438,10 @@ class OrderingPostgresTest {
             var collectedCash = json(send(supervisor, "POST", "/kitchen/cash-payments/" + payment.path("id").asText(),
                     object().put("receivedMinor", payment.path("amountMinor").asLong()).put("expectedVersion", 1), null), 200);
             assertEquals("SUPERVISOR", collectedCash.at("/collection/role").asText());
-            json(manager.send(managerPost("/staff/payments/" + payment.path("id").asText() + "/confirm-cash", csrf,
-                    object().put("expectedVersion", 1).put("expectedBillVersion", billVersion)),
+            assertEquals("SUCCEEDED", collectedCash.path("status").asText());
+            assertTrue(collectedCash.hasNonNull("receiptId"));
+            json(manager.send(managerPost("/admin/payments/" + payment.path("id").asText() + "/review-cash", csrf,
+                    object().put("expectedVersion", 2).put("expectedBillVersion", billVersion)),
                     HttpResponse.BodyHandlers.ofString()), 200);
             assertTrue(statusIs(customer, visit, id, "ESCALATED"));
             assertEquals("OPEN", get(customer, prefix, 200).path("status").asText());
@@ -2062,8 +2064,8 @@ class OrderingPostgresTest {
             managerLogin(manager);
             var csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
             collectManagerCash(manager, csrf, payment.path("id").asText());
-            var settled = json(manager.send(managerPost("/staff/payments/" + payment.path("id").asText()
-                    + "/confirm-cash", csrf, object().put("expectedVersion", 1).put("expectedBillVersion", billVersion)),
+            var settled = json(manager.send(managerPost("/admin/payments/" + payment.path("id").asText()
+                    + "/review-cash", csrf, object().put("expectedVersion", 2).put("expectedBillVersion", billVersion)),
                     HttpResponse.BodyHandlers.ofString()), 200);
             var receipt = get(terminal, prefix + "/receipts/" + settled.path("receiptId").asText(), 200);
             assertEquals(21025, receipt.path("amountMinor").asLong());
@@ -2314,8 +2316,8 @@ class OrderingPostgresTest {
             managerLogin(manager);
             String csrf=manager.send(request("/admin/csrf",null).GET().build(),HttpResponse.BodyHandlers.ofString()).body();
             collectManagerCash(manager, csrf, attempt.path("id").asText());
-            json(manager.send(managerPost("/staff/payments/"+attempt.path("id").asText()+"/confirm-cash",csrf,
-                    object().put("expectedVersion",1).put("expectedBillVersion",2)),HttpResponse.BodyHandlers.ofString()),200);
+            json(manager.send(managerPost("/admin/payments/"+attempt.path("id").asText()+"/review-cash",csrf,
+                    object().put("expectedVersion",2).put("expectedBillVersion",2)),HttpResponse.BodyHandlers.ofString()),200);
         }
         String paidPath="/sessions/"+paidSession+"/orders/"+paidOrder+"/items/"+paidItem;
         problem(send(paying,"POST",paidPath+"/preview",input,null),409,"ALREADY_SETTLED");
@@ -2596,8 +2598,8 @@ class OrderingPostgresTest {
             var attempt = json(send(terminal, "POST", prefix + "/payments",
                     object().put("method", "CASH").put("expectedBillVersion", billVersion), UUID.randomUUID()), 201);
             collectManagerCash(manager, csrf, attempt.path("id").asText());
-            var paid = json(manager.send(managerPost("/staff/payments/" + attempt.path("id").asText()
-                    + "/confirm-cash", csrf, object().put("expectedVersion", 1).put("expectedBillVersion", billVersion)),
+            var paid = json(manager.send(managerPost("/admin/payments/" + attempt.path("id").asText()
+                    + "/review-cash", csrf, object().put("expectedVersion", 2).put("expectedBillVersion", billVersion)),
                     HttpResponse.BodyHandlers.ofString()), 200);
             assertEquals("OPEN", get(terminal, prefix, 200).path("status").asText());
             assertTrue(get(personal, "/kitchen/orders", 200).path("tickets").valueStream()
@@ -2653,8 +2655,8 @@ class OrderingPostgresTest {
                 managerLogin(manager);
                 String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
                 collectManagerCash(manager, csrf, pending.path("id").asText());
-                var call = managerPost("/staff/payments/" + pending.path("id").asText() + "/confirm-cash", csrf,
-                        object().put("expectedVersion", 1).put("expectedBillVersion", version));
+                var call = managerPost("/admin/payments/" + pending.path("id").asText() + "/review-cash", csrf,
+                        object().put("expectedVersion", 2).put("expectedBillVersion", version));
                 assertEquals("SUCCEEDED", json(manager.send(call, HttpResponse.BodyHandlers.ofString()), 200).path("status").asText());
             }
             assertEquals("CLOSED", json(send(terminal, "POST", prefix + "/close",
@@ -2748,8 +2750,8 @@ class OrderingPostgresTest {
         problem(send(terminal, "POST", prefix + "/payments", request, UUID.randomUUID()), 409, "PAYMENT_PENDING");
         problem(send(terminal, "POST", "/orders", submitBody(draft, quote), UUID.randomUUID()), 409, "PAYMENT_PENDING");
         String payment = attempt.path("id").asText();
-        String path = "/staff/payments/" + payment + "/confirm-cash";
-        var confirmation = object().put("expectedVersion", 1).put("expectedBillVersion", version);
+        String path = "/admin/payments/" + payment + "/review-cash";
+        var confirmation = object().put("expectedVersion", 2).put("expectedBillVersion", version);
         assertEquals(403, send(STAFF_TOKEN, "POST", path, confirmation, null).statusCode());
         problem(send(terminal(true), "GET", prefix + "/payments/" + payment, null, null), 404, "NOT_FOUND");
         try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
@@ -2764,7 +2766,7 @@ class OrderingPostgresTest {
             assertEquals(order, listed.at("/orders/0/orderId").asText());
             assertEquals(get(terminal, "/orders/" + order, 200).path("orderNumber"), listed.at("/orders/0/orderNumber"));
             problem(manager.send(managerPost(path, csrf, confirmation), HttpResponse.BodyHandlers.ofString()),
-                    409, "CASH_COLLECTION_REQUIRED");
+                    409, "CASH_SETTLEMENT_REQUIRED");
             String collectPath = "/kitchen/cash-payments/" + payment;
             var tender = object().put("expectedVersion", 1).put("receivedMinor", 22000);
             problem(send(STAFF_TOKEN, "POST", collectPath, tender, null), 403, "FORBIDDEN");
@@ -2777,15 +2779,22 @@ class OrderingPostgresTest {
                 var two = workers.submit(() -> send(HANDOFF_TOKEN, "POST", collectPath, tender, null));
                 var recorded = json(one.get(), 200);
                 assertEquals(recorded, json(two.get(), 200));
-                assertEquals("PENDING", recorded.path("status").asText());
+                assertEquals("SUCCEEDED", recorded.path("status").asText());
                 assertEquals("WAITER", recorded.at("/collection/role").asText());
                 assertEquals(975, recorded.at("/collection/changeMinor").asLong());
-                assertFalse(recorded.hasNonNull("receiptId"));
+                assertTrue(recorded.hasNonNull("receiptId"));
             }
             problem(send(HANDOFF_TOKEN, "POST", collectPath, tender.deepCopy().put("receivedMinor", 23000), null),
                     409, "CASH_ALREADY_COLLECTED");
             problem(send(terminal, "POST", prefix + "/payments/" + payment + "/cancel",
-                    object().put("expectedVersion", 1), null), 409, "CASH_ALREADY_COLLECTED");
+                    object().put("expectedVersion", 1), null), 404, "NOT_FOUND");
+            var settledBeforeReview = get(terminal, prefix + "/payments/" + payment, 200);
+            assertEquals("SUCCEEDED", settledBeforeReview.path("status").asText());
+            var originalReceipt = get(terminal, prefix + "/receipts/" + settledBeforeReview.path("receiptId").asText(), 200);
+            assertEquals(1, db.sql("SELECT count(*) FROM payment_receipt WHERE payment_id=CAST(:id AS uuid)")
+                    .param("id", payment).query(Integer.class).single());
+            problem(manager.send(managerPost(path, csrf, confirmation.deepCopy().put("expectedVersion", 1)),
+                    HttpResponse.BodyHandlers.ofString()), 409, "VERSION_CONFLICT");
             var call = managerPost(path, csrf, confirmation);
             var first = manager.sendAsync(call, HttpResponse.BodyHandlers.ofString());
             var second = manager.sendAsync(call, HttpResponse.BodyHandlers.ofString());
@@ -2795,6 +2804,9 @@ class OrderingPostgresTest {
             assertEquals("CLOSED", get(terminal, prefix, 200).path("status").asText());
             String receipt = paid.path("receiptId").asText();
             var document = get(terminal, prefix + "/receipts/" + receipt, 200);
+            assertEquals(originalReceipt, document);
+            assertEquals(settledBeforeReview.path("version"), paid.path("version"));
+            assertTrue(paid.at("/review/reviewedAt").isTextual());
             var export = System.getenv("ROSE_TEST_PAYMENT_CONTRACT_DIR");
             if (export != null) java.nio.file.Files.writeString(java.nio.file.Path.of(export, "receipt.json"), document.toString());
             assertEquals(21025, document.path("amountMinor").asLong());
@@ -2834,12 +2846,12 @@ class OrderingPostgresTest {
             assertEquals(2, audit.path("events").valueStream()
                     .filter(event -> "Cash".equals(event.path("category").asText())).count());
             assertTrue(audit.path("events").valueStream().anyMatch(event ->
-                    "VERIFIED".equals(event.path("action").asText()) && "MANAGER".equals(event.path("role").asText())));
+                    "REVIEWED".equals(event.path("action").asText()) && "MANAGER".equals(event.path("role").asText())));
             assertTrue(audit.path("events").valueStream().anyMatch(event ->
                     "Handoff".equals(event.path("category").asText()) && "WAITER".equals(event.path("role").asText())));
 
-            assertTrue(detail.at("/payments/0/cash").hasNonNull("verifier"));
-            assertTrue(detail.at("/payments/0/cash").hasNonNull("verifiedAt"));
+            assertTrue(detail.at("/payments/0/cash").hasNonNull("reviewer"));
+            assertTrue(detail.at("/payments/0/cash").hasNonNull("reviewedAt"));
             assertEquals(0, detail.at("/sessionBill/outstandingMinor").asLong());
             var page = json(manager.send(request("/admin/orders?q=" + order, null).GET().build(),
                     HttpResponse.BodyHandlers.ofString()), 200);
@@ -2955,8 +2967,8 @@ class OrderingPostgresTest {
                     .path("id").asText();
             assertEquals("ACTIVE_SESSION", configWrite(manager, csrf, devicePath, move, 409).path("code").asText());
             collectManagerCash(manager, csrf, payment);
-            var confirmed = json(manager.send(managerPost("/staff/payments/" + payment + "/confirm-cash", csrf,
-                    object().put("expectedVersion", 1).put("expectedBillVersion", version)), HttpResponse.BodyHandlers.ofString()), 200);
+            var confirmed = json(manager.send(managerPost("/admin/payments/" + payment + "/review-cash", csrf,
+                    object().put("expectedVersion", 2).put("expectedBillVersion", version)), HttpResponse.BodyHandlers.ofString()), 200);
             String receipt = confirmed.path("receiptId").asText();
             json(manager.send(managerPost("/admin/sessions/" + session + "/close", csrf,
                     object().put("expectedBillVersion", version + 1)), HttpResponse.BodyHandlers.ofString()), 200);
@@ -3010,7 +3022,7 @@ class OrderingPostgresTest {
         var saved = json(manager.send(managerPost("/admin/payments/" + payment + "/collect-cash", csrf,
                 object().put("expectedVersion", 1).put("receivedMinor", due)), HttpResponse.BodyHandlers.ofString()), 200);
         assertEquals("MANAGER", saved.at("/collection/role").asText());
-        assertEquals("PENDING", saved.path("status").asText());
+        assertEquals("SUCCEEDED", saved.path("status").asText());
     }
 
     private static HttpRequest managerPost(String path, String csrf, JsonNode value) {

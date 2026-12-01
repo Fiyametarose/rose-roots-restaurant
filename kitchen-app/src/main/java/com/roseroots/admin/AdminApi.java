@@ -147,8 +147,8 @@ final class AdminApi {
         return JsonParser.parseString(send(endpoint("payments").GET(), 200)).getAsJsonArray();
     }
 
-    JsonObject confirmCash(String id, JsonObject body) throws IOException, InterruptedException {
-        var call = HttpRequest.newBuilder(base.resolve("/api/v1/staff/payments/" + id + "/confirm-cash"))
+    JsonObject reviewCash(String id, JsonObject body) throws IOException, InterruptedException {
+        var call = HttpRequest.newBuilder(base.resolve("/api/v1/admin/payments/" + id + "/review-cash"))
                 .timeout(Duration.ofSeconds(8));
         return cashAction(call, body);
     }
