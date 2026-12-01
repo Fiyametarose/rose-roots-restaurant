@@ -73,6 +73,7 @@ public final class MenuScreen extends StackPane {
         shell.showOrdersAccess(goOrders, false);
         filterOverlay.getStyleClass().add("filter-overlay");
         filterOverlay.setAlignment(Pos.CENTER);
+        messages.applyDirection(filterOverlay);
         if (messages.language().equals("am")) {
             filterOverlay.getStyleClass().add("ethiopic");
         }

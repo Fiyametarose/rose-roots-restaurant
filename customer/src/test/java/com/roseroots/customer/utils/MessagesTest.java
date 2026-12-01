@@ -21,4 +21,10 @@ class MessagesTest {
         assertEquals("en", jubaArabic.language());
         assertEquals("Menu", jubaArabic.text("menu.heading"));
     }
+
+    @Test
+    void missingLocalizedKeysFallBackToEnglishThenTheStableKey() {
+        var arabic = new Messages(Locale.forLanguageTag("ar"));
+        assertEquals("missing.untranslated", arabic.text("missing.untranslated"));
+    }
 }

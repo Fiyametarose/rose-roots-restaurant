@@ -160,7 +160,7 @@ public final class CustomerShell extends BorderPane {
         BorderPane.setAlignment(identity, Pos.CENTER_LEFT);
         BorderPane.setMargin(identity, new Insets(0, 12, 0, 0));
         widthProperty().addListener((property, previous, width) -> {
-            boolean compact = width.doubleValue() < 875;
+            boolean compact = width.doubleValue() < 875 || heightProperty().get() < 560;
             pseudoClassStateChanged(COMPACT, width.doubleValue() < 720);
             if (compact && header.getLeft() != null) {
                 header.setLeft(null);

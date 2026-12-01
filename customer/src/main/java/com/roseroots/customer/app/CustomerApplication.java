@@ -177,10 +177,13 @@ public final class CustomerApplication extends Application {
         var workArea = Screen.getPrimary().getVisualBounds();
         var scene = new Scene(content, Math.min(DESIGN_WIDTH, workArea.getWidth() - 32),
                 Math.min(DESIGN_HEIGHT, workArea.getHeight() - 80));
+        new Messages(state.locale()).applyDirection(content);
         scene.getStylesheets().add(Objects.requireNonNull(
                 getClass().getResource("/styles/theme.css")).toExternalForm());
 
         stage.setTitle(settings.brand().windowTitle());
+        stage.getIcons().setAll(new javafx.scene.image.Image(Objects.requireNonNull(
+                getClass().getResource("/images/rose-mark.png")).toExternalForm()));
         stage.setMinWidth(480);
         stage.setMinHeight(320);
         stage.setScene(scene);

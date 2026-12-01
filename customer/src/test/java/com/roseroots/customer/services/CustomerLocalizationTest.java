@@ -41,6 +41,11 @@ class CustomerLocalizationTest {
         var locale = Locale.forLanguageTag("sw-KE");
         assertEquals("Chai", name.in(locale));
         assertEquals("Served hot", description.in(locale));
+        assertEquals("Fallback", new com.roseroots.customer.models.LocalizedText("Fallback",
+                java.util.Map.of("sw", "  ")).in(locale));
+        var catalog = new com.roseroots.customer.services.mock.MockMenuService().loadCatalog().toCompletableFuture().join();
+        assertEquals("Vinywaji vya Moto", catalog.category("hot-drinks").name().in(locale));
+        assertEquals("Vinywaji Baridi", catalog.category("cold-drinks").name().in(locale));
     }
 
     @Test void ArabicDirectionDoesNotLeakWhenSwitchingLanguage() {

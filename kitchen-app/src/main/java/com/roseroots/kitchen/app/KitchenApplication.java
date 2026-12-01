@@ -67,6 +67,8 @@ public final class KitchenApplication extends Application {
         Scene scene = new Scene(board, 1280, 760);
         scene.getStylesheets().add(getClass().getResource("/kitchen/board.css").toExternalForm());
         stage.setTitle("Rose & Roots | Kitchen Display Board");
+        stage.getIcons().setAll(new javafx.scene.image.Image(java.util.Objects.requireNonNull(
+                getClass().getResource("/admin/rose-mark.png")).toExternalForm()));
         stage.setMinWidth(755);
         stage.setMinHeight(420);
         stage.setScene(scene);
