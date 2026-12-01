@@ -46,6 +46,10 @@ final class TranslationsWorkspace extends VBox {
     private Data displayed;
     private String savedName = "";
     private String savedDescription = "";
+    private Map<String, String> savedContent = Map.of();
+    private Entry savedEntry;
+    private Language savedLanguage;
+    private boolean updatingSelection;
     private boolean working;
 
     TranslationsWorkspace(AdminApi api, Runnable expired) {
@@ -59,8 +63,8 @@ final class TranslationsWorkspace extends VBox {
         entry.setPromptText("Catalog entry");
         language.getItems().setAll(new Language("am", "Amharic"), new Language("ar", "Arabic"), new Language("sw", "Kiswahili"));
         language.getSelectionModel().selectFirst();
-        entry.setOnAction(event -> fill());
-        language.setOnAction(event -> fill());
+        entry.setOnAction(event -> selectionChanged());
+        language.setOnAction(event -> selectionChanged());
         name.setPromptText("Translated name");
         description.setPromptText("Translated description");
         description.setWrapText(true);
@@ -95,7 +99,36 @@ final class TranslationsWorkspace extends VBox {
     }
 
     private boolean hasEdits() {
-        return !name.getText().equals(savedName) || !description.getText().equals(savedDescription);
+        return hasEdits(name.getText(), savedName, description.getText(), savedDescription,
+                contentValues(), savedContent);
+    }
+
+    static boolean hasEdits(String displayedName, String savedName, String displayedDescription,
+                            String savedDescription, Map<String, String> displayedContent,
+                            Map<String, String> savedContent) {
+        return !displayedName.equals(savedName) || !displayedDescription.equals(savedDescription)
+                || !displayedContent.equals(savedContent);
+    }
+
+    private Map<String, String> contentValues() {
+        var values = new LinkedHashMap<String, String>();
+        contentEditors.forEach((key, editor) -> values.put(key, editor.getText()));
+        return Map.copyOf(values);
+    }
+
+    private void selectionChanged() {
+        if (updatingSelection) return;
+        if (hasEdits() && !ManagerRefresh.confirmReload(this)) {
+            updatingSelection = true;
+            try {
+                entry.setValue(savedEntry);
+                language.setValue(savedLanguage);
+            } finally {
+                updatingSelection = false;
+            }
+            return;
+        }
+        fill();
     }
 
     private Data readTranslations() throws java.io.IOException, InterruptedException {
@@ -136,13 +169,18 @@ final class TranslationsWorkspace extends VBox {
 
     private void show(Data data) {
         var selected = entry.getValue();
-        records = data.translations();
-        entry.getItems().setAll(data.entries());
-        if (selected != null) entry.setValue(data.entries().stream().filter(row -> row.id().equals(selected.id())
-                && row.type().equals(selected.type())).findFirst().orElse(null));
-        fill();
-        displayed = data;
-        status.setText("");
+        updatingSelection = true;
+        try {
+            records = data.translations();
+            entry.getItems().setAll(data.entries());
+            if (selected != null) entry.setValue(data.entries().stream().filter(row -> row.id().equals(selected.id())
+                    && row.type().equals(selected.type())).findFirst().orElse(null));
+            fill();
+            displayed = data;
+            status.setText("");
+        } finally {
+            updatingSelection = false;
+        }
     }
 
     private void fill() {
@@ -173,6 +211,9 @@ final class TranslationsWorkspace extends VBox {
         contentScroll.setManaged(contentScroll.isVisible());
         savedName = name.getText();
         savedDescription = description.getText();
+        this.savedContent = contentValues();
+        savedEntry = selected;
+        savedLanguage = language.getValue();
         description.setDisable(selected == null || !selected.type().equals("DISH"));
     }
 
@@ -189,7 +230,27 @@ final class TranslationsWorkspace extends VBox {
         var translatedContent = new JsonObject();
         body.add("content", translatedContent);
         contentEditors.forEach((key, editor) -> translatedContent.addProperty(key, editor.getText().strip()));
-        run(() -> api.adminWrite("translations", "PATCH", body, 200), saved -> load());
+        run(() -> api.adminWrite("translations", "PATCH", body, 200), saved -> {
+            acceptSavedTranslation(saved);
+            load();
+        });
+    }
+
+    private void acceptSavedTranslation(JsonObject translation) {
+        var updated = new ArrayList<JsonObject>(records);
+        updated.removeIf(row -> value(row, "targetType").equals(value(translation, "targetType"))
+                && value(row, "targetId").equals(value(translation, "targetId"))
+                && value(row, "locale").equals(value(translation, "locale")));
+        updated.add(translation);
+        records = List.copyOf(updated);
+        name.setText(value(translation, "name"));
+        description.setText(value(translation, "description"));
+        var translatedContent = translation.getAsJsonObject("content");
+        contentEditors.forEach((key, editor) -> editor.setText(translatedContent.has(key)
+                ? translatedContent.get(key).getAsString() : ""));
+        savedName = name.getText();
+        savedDescription = description.getText();
+        savedContent = contentValues();
     }
 
     private JsonObject current() {

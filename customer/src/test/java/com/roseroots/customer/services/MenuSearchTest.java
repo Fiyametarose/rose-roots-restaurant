@@ -67,6 +67,22 @@ class MenuSearchTest {
     }
 
     @Test
+    void connectedAllergenExclusionsRequireVerifiedCompleteDataAndExcludeKnownConflicts() {
+        var connected = new MenuCatalog(catalog.categories(), List.of(
+                connected("verified-safe", MenuItem.SafetyStatus.VERIFIED, true, Set.of(Allergen.MILK), Set.of()),
+                connected("verified-conflict", MenuItem.SafetyStatus.VERIFIED, true, Set.of(Allergen.NUTS), Set.of()),
+                connected("verified-cross-contact", MenuItem.SafetyStatus.VERIFIED, true, Set.of(), Set.of(Allergen.NUTS)),
+                connected("verified-incomplete", MenuItem.SafetyStatus.VERIFIED, false, Set.of(), Set.of()),
+                connected("incomplete", MenuItem.SafetyStatus.INCOMPLETE, false, Set.of(), Set.of()),
+                connected("needs-review", MenuItem.SafetyStatus.NEEDS_REVIEW, true, Set.of(), Set.of()),
+                connected("review-required", MenuItem.SafetyStatus.REVIEW_REQUIRED, true, Set.of(), Set.of())), false);
+        var excludesNuts = new Filters("", Set.of(), Set.of(), Set.of(Allergen.NUTS),
+                Set.of(), Set.of(), Set.of(), Sort.FEATURED);
+
+        assertEquals(List.of("verified-safe"), ids(connected, "desserts", excludesNuts));
+    }
+
+    @Test
     void parentCategoryIncludesDrinkSubcategoriesAndPriceSortUsesNumericValue() {
         assertEquals(6, ids(catalog, "drinks", Filters.defaults()).size());
         assertEquals(List.of("hibiscus-tea", "mango-juice"), ids(catalog, "cold-drinks", Filters.defaults()));
@@ -99,6 +115,15 @@ class MenuSearchTest {
 
     private static Filters query(String query) {
         return new Filters(query, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Sort.FEATURED);
+    }
+
+    private static MenuItem connected(String id, MenuItem.SafetyStatus status, boolean complete,
+                                      Set<Allergen> contains, Set<Allergen> crossContact) {
+        return new MenuItem(id, "desserts", Cuisine.INTERNATIONAL,
+                new LocalizedText(id), new LocalizedText(""), new LocalizedText(""),
+                BigDecimal.ONE, null, List.of(),
+                new FoodSafety(Set.of(), contains, crossContact, complete, status),
+                null, Availability.AVAILABLE, Set.of(), null, List.of());
     }
 
     private static List<String> ids(MenuCatalog catalog, String category, Filters filters) {
