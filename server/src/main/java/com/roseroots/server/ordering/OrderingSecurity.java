@@ -69,6 +69,8 @@ class OrderingSecurity {
                         .hasAnyAuthority("KITCHEN", "KITCHEN_WORKSTATION", "PERSONAL_WAITER")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/kitchen/assistance/{id}")
                         .hasAuthority("PERSONAL_WAITER")
+                        .requestMatchers(HttpMethod.PATCH, "/api/v1/kitchen/assistance/{id}/concern")
+                        .hasAnyAuthority("PERSONAL_WAITER", "PERSONAL_SUPERVISOR")
                         .requestMatchers("/api/v1/kitchen/**").hasAuthority("KITCHEN")
                         .anyRequest().hasAuthority("TERMINAL"))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

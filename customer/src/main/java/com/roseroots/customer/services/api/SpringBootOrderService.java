@@ -61,10 +61,14 @@ public final class SpringBootOrderService implements OrderService, WaitEstimateS
     /** Rebuild the current session view after subscribing or reconnecting. */
     public CompletionStage<OrderHistory> snapshot(UUID session) {
         String prefix = "sessions/" + session;
-        return history(session, prefix + "/orders", null, new java.util.HashSet<>(), new java.util.ArrayList<>())
+        return sessionOrders(session)
                 .thenCombine(get(prefix + "/bill"), (orders, bill) -> {
                     return readHistory(session, orders, bill);
                 });
+    }
+
+    CompletionStage<List<Ordering.Accepted>> sessionOrders(UUID session) {
+        return history(session, "sessions/" + session + "/orders", null, new java.util.HashSet<>(), new java.util.ArrayList<>());
     }
 
     static OrderHistory readHistory(UUID session, List<Ordering.Accepted> orders, JsonObject bill) {

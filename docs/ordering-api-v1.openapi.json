@@ -2893,7 +2893,7 @@
     "/assistance": {
       "post": {
         "operationId": "submitAssistance",
-        "description": "Open owned session required for first submission. Scope idempotency to session and UUID key. Identical replay returns the original acceptance, even if the request has advanced; history returns current state.",
+        "description": "First submission requires an open, owned visit. Idempotency is scoped to visit and UUID key. An identical replay returns the original general-assistance acceptance or the current order concern with the same request ID. Only one unresolved concern of a given category may exist for the same order.",
         "security": [
           {
             "terminalBearer": []
@@ -3116,7 +3116,7 @@
       ],
       "get": {
         "operationId": "listKitchenAssistance",
-        "description": "Current and completed requests scoped to the staff restaurant. Personal Waiter queues include their owned requests and their table coverage. Shared workstation access is read-only.",
+        "description": "Current and completed requests scoped to the staff restaurant. Waiter results are restricted by table and Takeaway coverage. Order concerns and their messages are only available to scoped personal Waiters and personally authenticated Supervisors. Shared workstations receive general requests without customer notes.",
         "security": [
           {
             "staffBearer": []
@@ -3183,6 +3183,98 @@
         }
       }
     },
+    "/kitchen/assistance/{id}/concern": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "actOnOrderConcern",
+        "description": "An on-duty Waiter with visit coverage acknowledges an unassigned request, then may respond, escalate or resolve as its owner. A personally authenticated Supervisor may respond to or resolve an escalated request. Responses and resolutions require a customer-visible message. Each action requires the current version. Preparation and handoff never resolve a concern.",
+        "security": [
+          {
+            "kitchenStaffSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action",
+                  "expectedVersion"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "ACKNOWLEDGE",
+                      "ESCALATE",
+                      "RESPOND",
+                      "RESOLVE"
+                    ]
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240
+                  }
+                }
+              },
+              "example": {
+                "action": "RESOLVE",
+                "expectedVersion": 4,
+                "message": "We checked the order and brought it to your table."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated order concern",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistanceRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          }
+        }
+      }
+    },
     "/kitchen/assistance/{id}": {
       "parameters": [
         {
@@ -3196,7 +3288,7 @@
       ],
       "patch": {
         "operationId": "transitionAssistance",
-        "description": "A personally authenticated on-duty Waiter with visit coverage may claim an unassigned Submitted request by acknowledging it, then advance their own request to IN_PROGRESS and COMPLETED. Requires the current request version.",
+        "description": "General Assistance only. A personally authenticated on-duty Waiter with visit coverage may acknowledge an unassigned request, then advance their own request to IN_PROGRESS and COMPLETED using the current request version.",
         "security": [
           {
             "kitchenStaffSession": []
@@ -5590,6 +5682,8 @@
               "QUOTE_EXPIRED",
               "IDEMPOTENCY_CONFLICT",
               "IDEMPOTENCY_IN_PROGRESS",
+              "OPEN_CONCERN_EXISTS",
+              "ASSISTANCE_OWNERSHIP_REQUIRED",
               "VERSION_CONFLICT",
               "REVIEW_REQUIRED",
               "INVALID_TRANSITION",
@@ -5748,7 +5842,9 @@
           "NAPKINS",
           "ORDER_HELP",
           "BILL",
-          "OTHER"
+          "OTHER",
+          "ORDER_ENQUIRY",
+          "ORDER_DELAY"
         ]
       },
       "AssistanceStatus": {
@@ -5757,7 +5853,8 @@
           "SUBMITTED",
           "ACKNOWLEDGED",
           "IN_PROGRESS",
-          "COMPLETED"
+          "COMPLETED",
+          "ESCALATED"
         ]
       },
       "AssistanceCreate": {
@@ -5774,10 +5871,14 @@
           "type": {
             "$ref": "#/components/schemas/AssistanceType"
           },
+          "orderId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "Required for an order enquiry or delay; must belong to the terminal-owned visit. Otherwise omit."
+          },
           "note": {
             "type": "string",
             "maxLength": 240,
-            "description": "Trimmed text for OTHER only. Omit or use an empty string for the other six types."
+            "description": "Optional plain text for OTHER, ORDER_ENQUIRY or ORDER_DELAY. Other types must omit it or send an empty string."
           }
         }
       },
@@ -5854,6 +5955,25 @@
             "description": "Current owner on Kitchen responses only. Absent from Customer responses.",
             "type": ["string", "null"],
             "format": "uuid"
+          },
+          "orderId": { "$ref": "#/components/schemas/Id" },
+          "orderNumber": { "type": "string" },
+          "orderStatus": { "type": "string", "description": "Current authoritative order status." },
+          "orderAcceptedAt": { "$ref": "#/components/schemas/Timestamp" },
+          "orderRush": { "type": "boolean" },
+          "orderDelayed": { "type": "boolean" },
+          "events": {
+            "type": "array",
+            "description": "Order-linked requests only. Staff identities are retained in the audit, outside this projection.",
+            "items": {
+              "type": "object",
+              "required": ["action", "at", "message"],
+              "properties": {
+                "action": { "enum": ["ACKNOWLEDGE", "ESCALATE", "RESPOND", "RESOLVE"] },
+                "at": { "$ref": "#/components/schemas/Timestamp" },
+                "message": { "type": ["string", "null"], "maxLength": 240 }
+              }
+            }
           },
           "version": {
             "type": "integer",

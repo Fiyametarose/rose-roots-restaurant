@@ -755,6 +755,20 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                 }));
     }
 
+    public CompletableFuture<ConnectedAssistanceRequest> updateConcern(ConnectedAssistanceRequest displayed, String action, String message) {
+        var body = new JsonObject();
+        body.addProperty("action", action);
+        body.addProperty("expectedVersion", displayed.version());
+        if (message != null) body.addProperty("message", message);
+        return send("/api/v1/kitchen/assistance/" + displayed.id() + "/concern", body)
+                .thenApply(raw -> parse(() -> {
+                    var updated = ConnectedAssistanceRequest.parse(KitchenTicketJson.object(raw));
+                    if (!updated.id().equals(displayed.id()) || !updated.sessionId().equals(displayed.sessionId())
+                            || updated.version() != displayed.version() + 1) throw unreadable();
+                    return updated;
+                }));
+    }
+
     private CompletableFuture<List<ConnectedAssistanceRequest>> assistancePage(String cursor,
             List<ConnectedAssistanceRequest> rows, HashSet<String> cursors, HashSet<UUID> ids) {
         String suffix = cursor == null ? "" : "&cursor=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8);
@@ -840,7 +854,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                 || path.startsWith("/api/v1/kitchen/food-feedback?");
         boolean dutyRead = path.equals("/api/v1/kitchen/staff-duty") || path.endsWith("/eligible-waiters");
         boolean waiterQueue = path.startsWith("/api/v1/kitchen/assistance?") && staff != null
-                && "WAITER".equals(staff.role());
+                && ("WAITER".equals(staff.role()) || "SUPERVISOR".equals(staff.role()));
         var session = personalRead || dutyRead || waiterQueue || path.startsWith(ORDERS) || body != null ? staff : null;
         return exchange(path, body, body == null ? "GET" : method, session, 200);
     }

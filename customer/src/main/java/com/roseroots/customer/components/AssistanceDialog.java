@@ -2,6 +2,8 @@ package com.roseroots.customer.components;
 
 import com.roseroots.customer.services.AssistanceService.Context;
 import com.roseroots.customer.services.AssistanceService.Type;
+import com.roseroots.customer.services.AssistanceService.Status;
+import com.roseroots.customer.models.Ordering;
 import com.roseroots.customer.state.AssistanceState;
 import com.roseroots.customer.state.CustomerState;
 import com.roseroots.customer.utils.Messages;
@@ -42,13 +44,36 @@ public final class AssistanceDialog extends Dialog<Void> {
     private final javafx.scene.control.Button retry;
     private final ToggleGroup types = new ToggleGroup();
     private final DateTimeFormatter time;
+    private final javafx.scene.control.ComboBox<OrderChoice> orders = new javafx.scene.control.ComboBox<>();
+    private final Label orderHint;
+    private final java.util.UUID preselected;
+    private boolean loadingOrders;
+    private long nextOrdersRead;
+
+    private record OrderChoice(java.util.UUID id, String display) {
+        @Override public String toString() { return display; }
+    }
 
     public AssistanceDialog(Window owner, CustomerState state, boolean fixture) {
+        this(owner, state, fixture, null);
+    }
+
+    public AssistanceDialog(Window owner, CustomerState state, boolean fixture, Ordering.Accepted order) {
         initOwner(owner);
         messages = new Messages(state.locale());
         time = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(state.locale())
                 .withZone(ZoneId.systemDefault());
         visit = state.assistance().visit(Context.from(state.terminalSession()));
+        preselected = order == null ? null : order.id();
+        orderHint = FoodCard.label(messages.text("assistance.orderRequired"), "catalog-muted");
+        orders.setPromptText(messages.text("assistance.selectOrder"));
+        orders.setAccessibleText(messages.text("assistance.selectOrder"));
+        orders.setId("assistance-order");
+        orders.setMaxWidth(Double.MAX_VALUE);
+        if (order != null) {
+            orders.getItems().add(choice(order));
+            orders.getSelectionModel().selectFirst();
+        }
         setTitle(messages.text("catalog.assistance"));
         var pane = getDialogPane();
         pane.getStylesheets().add(Objects.requireNonNull(getClass().getResource("/styles/theme.css")).toExternalForm());
@@ -85,12 +110,14 @@ public final class AssistanceDialog extends Dialog<Void> {
                 case DRINKING_WATER -> InterfaceIcon.Kind.DRINK;
                 case CUTLERY -> InterfaceIcon.Kind.CUTLERY;
                 case NAPKINS -> InterfaceIcon.Kind.NAPKINS;
-                case ORDER_HELP -> InterfaceIcon.Kind.HELP;
+                case ORDER_HELP, ORDER_ENQUIRY -> InterfaceIcon.Kind.HELP;
+                case ORDER_DELAY -> InterfaceIcon.Kind.ORDERS;
                 case BILL -> InterfaceIcon.Kind.ORDERS;
                 case OTHER -> InterfaceIcon.Kind.EDIT;
             }));
             choice.getStyleClass().add("assistance-choice");
             grid.getChildren().add(choice);
+            if (preselected != null && type == Type.ORDER_ENQUIRY) choice.setSelected(true);
         }
         message.setPromptText(messages.text("assistance.message"));
         message.setAccessibleText(messages.text("assistance.message"));
@@ -98,7 +125,7 @@ public final class AssistanceDialog extends Dialog<Void> {
         message.setWrapText(true);
         message.setPrefRowCount(2);
         send = CustomerShell.action(messages.text("assistance.send"), true,
-                () -> visit.send(selected(), selected() == Type.OTHER ? message.getText() : ""));
+                () -> visit.send(selected(), acceptsMessage(selected()) ? message.getText() : "", selectedOrder()));
         send.setId("assistance-send");
         retry = CustomerShell.action(messages.text("assistance.retry"), true, visit::retry);
         retry.setId("assistance-retry");
@@ -112,7 +139,7 @@ public final class AssistanceDialog extends Dialog<Void> {
         statusPane.getChildren().add(back);
         var actions = new FlowPane(8, 6, send, retry, viewStatus);
         actions.setAlignment(Pos.CENTER);
-        form.getChildren().addAll(grid, message, actions);
+        form.getChildren().addAll(grid, orders, orderHint, message, actions);
         body = new VBox(9, title, context, connection, result, form, statusPane);
         body.getStyleClass().add("assistance-body");
         body.setAlignment(Pos.TOP_CENTER);
@@ -126,8 +153,9 @@ public final class AssistanceDialog extends Dialog<Void> {
         pane.setContent(scroll);
         types.selectedToggleProperty().addListener((property, old, value) -> render());
         message.textProperty().addListener((property, old, value) -> render());
+        orders.valueProperty().addListener((property, old, value) -> render());
         setOnShown(event -> {
-            showExisting = true;
+            showExisting = preselected == null;
             observation = visit.observe(this::render);
             grid.getChildren().getFirst().requestFocus();
         });
@@ -150,8 +178,12 @@ public final class AssistanceDialog extends Dialog<Void> {
 
     private void render() {
         var type = selected();
-        visible(message, type == Type.OTHER);
-        send.setDisable(!visit.canSend(type) || (type == Type.OTHER && message.getText().strip().length() > 240));
+        boolean related = type != null && type.orderRelated();
+        visible(orders, related);
+        visible(orderHint, related && orders.getValue() == null);
+        visible(message, acceptsMessage(type));
+        if (related && isShowing() && visit.connection() == com.roseroots.customer.services.AssistanceService.Connection.LIVE) refreshOrders();
+        send.setDisable(!visit.canSend(type, selectedOrder()) || (acceptsMessage(type) && message.getText().strip().length() > 240));
         var outcome = visit.outcome();
         visible(retry, outcome == AssistanceState.Outcome.UNCERTAIN);
         retry.setDisable(!visit.canRetry());
@@ -160,17 +192,25 @@ public final class AssistanceDialog extends Dialog<Void> {
             showExisting = false;
             if (!visit.requests().isEmpty()) viewStatus(true);
         }
-        String feedback = type == Type.OTHER && message.getText().strip().length() > 240 ? "assistance.tooLong"
+        String feedback = acceptsMessage(type) && message.getText().strip().length() > 240 ? "assistance.tooLong"
                 : outcome != AssistanceState.Outcome.IDLE ? key("outcome", outcome)
-                : type != null && visit.duplicate(type) ? "assistance.duplicate" : "";
+                : type != null && visit.duplicate(type, selectedOrder()) ? "assistance.duplicate" : "";
         result.setText(feedback.isEmpty() ? "" : messages.text(feedback));
         visible(result, !feedback.isEmpty());
         requestList.getChildren().clear();
         for (var item : visit.requests()) {
             var card = new VBox(4, FoodCard.label(typeLabel(item.type()), "dish-section-heading"),
-                    FoodCard.label(messages.text(key("status", item.status())), "assistance-result"),
-                    FoodCard.label(item.id() + "  ·  " + time.format(item.submittedAt()), "catalog-muted"));
+                    FoodCard.label(messages.text(item.type().orderRelated() && item.status() == com.roseroots.customer.services.AssistanceService.Status.COMPLETED
+                            ? "assistance.status.resolved" : item.orderId() != null && item.status() == Status.SUBMITTED
+                            ? "assistance.status.received" : key("status", item.status())), "assistance-result"),
+                    FoodCard.label(time.format(item.submittedAt()), "catalog-muted"));
+            if (item.orderId() != null) card.getChildren().add(FoodCard.label(messages.text("orders.number") + " "
+                    + item.orderNumber() + " · " + messages.text("orders.status." + item.orderStatus().name().toLowerCase(Locale.ROOT)), "catalog-muted"));
             if (!item.message().isBlank()) card.getChildren().add(FoodCard.label(item.message(), "dish-description"));
+            item.events().forEach(entry -> {
+                var heading = messages.text("assistance.event." + entry.action().toLowerCase(Locale.ROOT)) + " · " + time.format(entry.at());
+                card.getChildren().add(FoodCard.label(heading + (entry.message().isBlank() ? "" : "\n" + entry.message()), "dish-description"));
+            });
             card.getStyleClass().add("dish-information");
             requestList.getChildren().add(card);
         }
@@ -178,6 +218,35 @@ public final class AssistanceDialog extends Dialog<Void> {
             requestList.getChildren().add(FoodCard.label(messages.text("assistance.empty"), "catalog-muted"));
         }
         fitPanel();
+    }
+
+    private void refreshOrders() {
+        if (loadingOrders || orders.isShowing() || System.nanoTime() < nextOrdersRead) return;
+        loadingOrders = true;
+        visit.orders().whenComplete((choices, failure) -> javafx.application.Platform.runLater(() -> {
+            loadingOrders = false;
+            nextOrdersRead = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+            if (!isShowing() || failure != null) return;
+            var selected = orders.getValue() == null ? preselected : orders.getValue().id();
+            var available = choices.stream().map(this::choice).toList();
+            if (!available.equals(orders.getItems())) orders.getItems().setAll(available);
+            orders.setValue(available.stream().filter(entry -> entry.id().equals(selected)).findFirst()
+                    .orElse(available.size() == 1 ? available.getFirst() : null));
+            render();
+        }));
+    }
+
+    private OrderChoice choice(Ordering.Accepted order) {
+        return new OrderChoice(order.id(), messages.text("orders.number") + " " + order.displayReference()
+                + " · " + messages.text("orders.status." + order.status().name().toLowerCase(Locale.ROOT)));
+    }
+
+    private java.util.UUID selectedOrder() {
+        return selected() != null && selected().orderRelated() && orders.getValue() != null ? orders.getValue().id() : null;
+    }
+
+    private static boolean acceptsMessage(Type type) {
+        return type == Type.OTHER || type != null && type.orderRelated();
     }
 
     private boolean sizing;

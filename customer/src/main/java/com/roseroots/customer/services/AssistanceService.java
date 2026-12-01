@@ -12,8 +12,12 @@ import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 
 public interface AssistanceService {
-    enum Type { WAITER, DRINKING_WATER, CUTLERY, NAPKINS, ORDER_HELP, BILL, OTHER }
-    enum Status { SUBMITTED, ACKNOWLEDGED, IN_PROGRESS, COMPLETED }
+    enum Type {
+        WAITER, DRINKING_WATER, CUTLERY, NAPKINS, ORDER_HELP, BILL, OTHER, ORDER_ENQUIRY, ORDER_DELAY;
+
+        public boolean orderRelated() { return this == ORDER_ENQUIRY || this == ORDER_DELAY; }
+    }
+    enum Status { SUBMITTED, ACKNOWLEDGED, IN_PROGRESS, ESCALATED, COMPLETED }
     enum Connection { LOADING, LIVE, DISCONNECTED, RECONNECTING, ERROR }
 
     record Context(UUID session, String device, ServiceMode mode, String destination) {
@@ -28,21 +32,32 @@ public interface AssistanceService {
         }
     }
 
-    record Command(Context context, UUID key, Type type, String message, Instant requestedAt) {
+    record Command(Context context, UUID key, Type type, String message, Instant requestedAt, UUID orderId) {
+        public Command(Context context, UUID key, Type type, String message, Instant requestedAt) {
+            this(context, key, type, message, requestedAt, null);
+        }
         public Command {
             Objects.requireNonNull(context);
             Objects.requireNonNull(key);
             Objects.requireNonNull(type);
             Objects.requireNonNull(requestedAt);
             message = Objects.requireNonNull(message).strip();
-            if (message.length() > 240 || (type != Type.OTHER && !message.isEmpty())) {
+            if (type.orderRelated() != (orderId != null) || message.length() > 240
+                    || (type != Type.OTHER && !type.orderRelated() && !message.isEmpty())) {
                 throw new IllegalArgumentException("Invalid assistance message");
             }
         }
     }
 
+    record Event(String action, String message, Instant at) {}
+
     record Request(String id, Context context, Type type, String message, Instant submittedAt,
-                   Instant updatedAt, Status status, long version) {
+                   Instant updatedAt, Status status, long version, UUID orderId, String orderNumber,
+                   Ordering.Status orderStatus, List<Event> events) {
+        public Request(String id, Context context, Type type, String message, Instant submittedAt,
+                       Instant updatedAt, Status status, long version) {
+            this(id, context, type, message, submittedAt, updatedAt, status, version, null, "", null, List.of());
+        }
         public Request(String id, Context context, Type type, String message, Instant submittedAt,
                        Instant updatedAt, Status status) {
             this(id, context, type, message, submittedAt, updatedAt, status, 0);
@@ -56,6 +71,7 @@ public interface AssistanceService {
             Objects.requireNonNull(type);
             Objects.requireNonNull(message);
             Objects.requireNonNull(status);
+            events = List.copyOf(events);
         }
     }
 
@@ -71,6 +87,9 @@ public interface AssistanceService {
     final class Rejected extends RuntimeException {}
 
     boolean available();
+    default CompletionStage<List<Ordering.Accepted>> orders(Context context) {
+        return CompletableFuture.completedFuture(List.of());
+    }
     CompletionStage<Request> send(Command command);
     Watch watch(Context context, Consumer<Update> listener);
 

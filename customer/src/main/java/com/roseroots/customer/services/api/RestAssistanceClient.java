@@ -31,16 +31,21 @@ public final class RestAssistanceClient implements SpringBootAssistanceService.A
 
     @Override public boolean compatible() { return rest.available(); }
 
+    @Override public CompletionStage<List<Ordering.Accepted>> orders(Context context) {
+        return rest.sessionOrders(context.session());
+    }
+
     @Override public CompletionStage<Request> submit(Command command) {
         var body = new JsonObject();
         body.addProperty("sessionId", command.context().session().toString());
         body.addProperty("type", command.type().name());
-        if (command.type() == Type.OTHER && !command.message().isBlank()) body.addProperty("note", command.message());
+        if (!command.message().isBlank()) body.addProperty("note", command.message());
+        if (command.orderId() != null) body.addProperty("orderId", command.orderId().toString());
         return rest.postAssistance(body, command.key()).handle((response, error) -> {
             if (error == null) return decode(response, command.context());
             Throwable cause = unwrap(error);
             if (cause instanceof OrderService.Problem problem && Set.of("BAD_REQUEST", "INVALID_SELECTION",
-                    "SESSION_CLOSED", "SESSION_EXPIRED", "IDEMPOTENCY_CONFLICT").contains(problem.code())) {
+                    "SESSION_CLOSED", "SESSION_EXPIRED", "IDEMPOTENCY_CONFLICT", "OPEN_CONCERN_EXISTS", "NOT_FOUND").contains(problem.code())) {
                 throw new Rejected();
             }
             throw new CompletionException(cause);
@@ -83,10 +88,19 @@ public final class RestAssistanceClient implements SpringBootAssistanceService.A
         if (destination.isBlank() || destination.length() > 60 || version < 1 || version > 9007199254740991L) {
             throw new IllegalArgumentException("Invalid assistance response");
         }
+        var order = body.has("orderId") ? Ordering.canonicalId(body.get("orderId").getAsString()) : null;
+        var events = new ArrayList<Event>();
+        if (order != null) body.getAsJsonArray("events").forEach(element -> {
+            var event = element.getAsJsonObject();
+            events.add(new Event(event.get("action").getAsString(), event.get("message").isJsonNull()
+                    ? "" : event.get("message").getAsString(), Instant.parse(event.get("at").getAsString())));
+        });
         return new Request(Ordering.canonicalId(body.get("id").getAsString()).toString(), context,
                 Type.valueOf(body.get("type").getAsString()), body.get("note").getAsString(),
                 Instant.parse(body.get("submittedAt").getAsString()), Instant.parse(body.get("updatedAt").getAsString()),
-                Status.valueOf(body.get("status").getAsString()), version);
+                Status.valueOf(body.get("status").getAsString()), version, order,
+                order == null ? "" : body.get("orderNumber").getAsString(),
+                order == null ? null : Ordering.Status.valueOf(body.get("orderStatus").getAsString()), events);
     }
 
     private static Throwable unwrap(Throwable error) {

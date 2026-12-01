@@ -18,7 +18,6 @@ import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
@@ -173,11 +172,15 @@ public final class ConnectedAssistanceView extends VBox {
     }
 
     private void write(ConnectedAssistanceRequest request) {
+        save(rest.advanceAssistance(request));
+    }
+
+    private void save(java.util.concurrent.CompletionStage<ConnectedAssistanceRequest> change) {
         next.stop();
         rows.setDisable(true);
         status.setText("Saving assistance status…");
         var actor = rest.signedInStaff();
-        rest.advanceAssistance(request).whenComplete((updated, failure) -> Platform.runLater(() -> {
+        change.whenComplete((updated, failure) -> Platform.runLater(() -> {
             if (stopped) return;
             if (actor != rest.signedInStaff()) {
                 snapshot = List.of();
@@ -199,6 +202,68 @@ public final class ConnectedAssistanceView extends VBox {
         }));
     }
 
+    private Button concernAction(ConnectedAssistanceRequest request, String title, String action, boolean textRequired) {
+        var button = new Button(title);
+        button.setOnAction(event -> {
+            var actor = rest.signedInStaff();
+            if (!textRequired) {
+                save(rest.updateConcern(request, action, null));
+                return;
+            }
+            var dialog = new javafx.scene.control.TextInputDialog();
+            dialog.initOwner(getScene().getWindow());
+            dialog.setTitle(title);
+            dialog.setHeaderText(title + " · " + request.orderNumber());
+            dialog.setContentText("Customer-visible message (1–240 characters)");
+            var confirm = dialog.getDialogPane().lookupButton(javafx.scene.control.ButtonType.OK);
+            confirm.disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
+                    () -> dialog.getEditor().getText().isBlank() || dialog.getEditor().getText().strip().length() > 240,
+                    dialog.getEditor().textProperty()));
+            StaffDialogs.theme(dialog);
+            dialog.showAndWait().filter(text -> rest.signedInStaff() == actor)
+                    .ifPresent(text -> save(rest.updateConcern(request, action, text.strip())));
+        });
+        return button;
+    }
+
+    private void concernCard(VBox card, ConnectedAssistanceRequest request) {
+        long elapsed = Math.max(0, java.time.Duration.between(request.orderAcceptedAt(), java.time.Instant.now()).toMinutes());
+        String orderState = request.orderStatus().replace('_', ' ').toLowerCase(java.util.Locale.ENGLISH);
+        card.getChildren().add(label(request.orderNumber() + " · " + orderState + " · " + elapsed + " min since ordering"
+                + (request.rush() ? " · Rush" : "") + (request.delayed() ? " · Delayed" : ""), "metadata"));
+        for (var event : request.events()) {
+            var action = switch (event.action()) {
+                case "ACKNOWLEDGE" -> "Acknowledged";
+                case "ESCALATE" -> "Escalated to a Supervisor";
+                case "RESPOND" -> "Staff response";
+                case "RESOLVE" -> "Resolution";
+                default -> "Update";
+            };
+            var stamp = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(event.at());
+            card.getChildren().add(label(action + " · " + stamp + (event.message().isEmpty() ? "" : "\n" + event.message()), "customer-note"));
+        }
+        var actor = shownStaff;
+        if (actor == null || request.status() == State.COMPLETED) return;
+        boolean assigned = shownDuty && actor.id().equals(request.ownerStaffId());
+        boolean supervisor = "SUPERVISOR".equals(actor.role());
+        var actions = new javafx.scene.layout.FlowPane(8, 5);
+        if (shownDuty && request.status() == State.SUBMITTED && (request.ownerStaffId() == null || assigned)) {
+            actions.getChildren().add(concernAction(request, "Acknowledge", "ACKNOWLEDGE", false));
+        }
+        if (assigned && request.status() == State.ACKNOWLEDGED
+                || (assigned || supervisor) && request.status() == State.ESCALATED) {
+            actions.getChildren().addAll(concernAction(request, "Respond", "RESPOND", true),
+                    concernAction(request, "Resolve", "RESOLVE", true));
+        }
+        if (assigned && request.status() == State.ACKNOWLEDGED) {
+            actions.getChildren().add(concernAction(request, "Escalate", "ESCALATE", false));
+        }
+        if (supervisor && request.status() == State.ESCALATED) {
+            card.getChildren().add(label("Check station workload in Kitchen Overview. Apply Rush there only if warranted.", "metadata"));
+        }
+        if (!actions.getChildren().isEmpty()) card.getChildren().add(actions);
+    }
+
     private void render() {
         rows.getChildren().clear();
         shownStaff = rest.signedInStaff();
@@ -207,14 +272,18 @@ public final class ConnectedAssistanceView extends VBox {
         snapshot.stream().sorted(Comparator.comparing((ConnectedAssistanceRequest row) -> row.status() == State.COMPLETED)
                 .thenComparing(ConnectedAssistanceRequest::updatedAt, Comparator.reverseOrder()))
                 .forEach(request -> {
-                    var header = new HBox(8, label(request.destination(), "destination"),
-                            label(request.type().label, "item-name"), label(request.status().label, "normal"));
-                    var card = new VBox(5, header, label(request.id().toString(), "metadata"),
+                    var header = new javafx.scene.layout.FlowPane(8, 4, label(request.destination(), "destination"),
+                            label(request.type().label, "item-name"), label(request.concern() && request.status() == State.COMPLETED
+                                    ? "Resolved" : request.concern() && request.status() == State.SUBMITTED ? "Received"
+                                    : request.status().label, "normal"));
+                    var card = new VBox(5, header,
                             label(DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
-                                    .format(request.updatedAt()), "metadata"));
+                                    .format(request.submittedAt()), "metadata"));
                     card.getStyleClass().addAll("ticket", "assistance-card");
                     if (!request.note().isBlank()) card.getChildren().add(label(request.note(), "customer-note"));
-                    if (request.status() != State.COMPLETED && shownStaff != null
+                    if (!request.concern()) card.getChildren().add(label(request.id().toString(), "metadata"));
+                    if (request.concern()) concernCard(card, request);
+                    else if (request.status() != State.COMPLETED && shownStaff != null
                             && shownDuty
                             && (shownStaff.id().equals(request.ownerStaffId())
                                || request.ownerStaffId() == null && request.status() == State.SUBMITTED)) {

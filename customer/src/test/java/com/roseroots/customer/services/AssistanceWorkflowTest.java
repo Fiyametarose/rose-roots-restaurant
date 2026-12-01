@@ -29,7 +29,10 @@ class AssistanceWorkflowTest {
             Clock.fixed(now, ZoneOffset.UTC), Runnable::run);
 
     @Test void selectionsAndOptionalOtherMessageAreValidated() {
-        assertEquals(7, Type.values().length);
+        assertEquals(7, java.util.Arrays.stream(Type.values()).filter(type -> !type.orderRelated()).count());
+        assertThrows(IllegalArgumentException.class, () -> new Command(visit, UUID.randomUUID(), Type.ORDER_DELAY, "", now));
+        assertEquals("Still waiting", new Command(visit, UUID.randomUUID(), Type.ORDER_DELAY, "Still waiting", now,
+                UUID.randomUUID()).message());
         assertEquals("", new Command(visit, UUID.randomUUID(), Type.OTHER, "", now).message());
         assertEquals("High chair", new Command(visit, UUID.randomUUID(), Type.OTHER, " High chair ", now).message());
         assertThrows(IllegalArgumentException.class, () -> new Command(visit, UUID.randomUUID(), Type.DRINKING_WATER, "note", now));

@@ -11,6 +11,9 @@ public final class SpringBootAssistanceService implements AssistanceService {
         boolean compatible();
         CompletionStage<Request> submit(Command command);
         Watch subscribeAndReload(Context context, Consumer<Update> listener);
+        default CompletionStage<java.util.List<com.roseroots.customer.models.Ordering.Accepted>> orders(Context context) {
+            return java.util.concurrent.CompletableFuture.completedFuture(java.util.List.of());
+        }
     }
 
     private final AuthenticatedClient client;
@@ -20,6 +23,9 @@ public final class SpringBootAssistanceService implements AssistanceService {
     }
 
     @Override public boolean available() { return client.compatible(); }
+    @Override public CompletionStage<java.util.List<com.roseroots.customer.models.Ordering.Accepted>> orders(Context context) {
+        return client.orders(context);
+    }
     @Override public CompletionStage<Request> send(Command command) {
         return available() ? client.submit(command) : AssistanceService.unavailable().send(command);
     }

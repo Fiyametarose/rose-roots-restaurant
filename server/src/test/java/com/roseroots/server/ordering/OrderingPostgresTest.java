@@ -1368,6 +1368,135 @@ class OrderingPostgresTest {
     }
 
     @Test
+    void orderConcernIsPrivateVersionedAndRequiresExplicitResolutionAfterHandoff() throws Exception {
+        String customer = terminal(true);
+        String visit = session(customer, "DINE_IN", 201);
+        String order = submitNew(customer, visit, dish());
+        String prefix = "/sessions/" + visit;
+        var orderBody = get(customer, "/orders/" + order, 200);
+        var input = object().put("sessionId", visit).put("type", "ORDER_DELAY")
+                .put("orderId", order).put("note", "Could you check our order?");
+        UUID key = UUID.randomUUID();
+        var opened = json(send(customer, "POST", "/assistance", input, key), 201);
+        String id = opened.path("id").asText();
+        String action = "/kitchen/assistance/" + id + "/concern";
+        assertEquals(orderBody.path("orderNumber"), opened.path("orderNumber"));
+        assertEquals(opened, json(send(customer, "POST", "/assistance", input, key), 200));
+        problem(send(customer, "POST", "/assistance", input, UUID.randomUUID()), 409, "OPEN_CONCERN_EXISTS");
+        problem(send(terminal(true), "GET", prefix + "/assistance", null, null), 404, "NOT_FOUND");
+        assertFalse(get(STAFF_TOKEN, "/kitchen/assistance", 200).path("requests").valueStream()
+                .anyMatch(request -> id.equals(request.path("id").asText())));
+        problem(send(STAFF_TOKEN, "PATCH", action, object().put("action", "ACKNOWLEDGE")
+                .put("expectedVersion", 1), null), 403, "FORBIDDEN");
+        assertEquals("ACKNOWLEDGED", json(send(HANDOFF_TOKEN, "PATCH", action,
+                object().put("action", "ACKNOWLEDGE").put("expectedVersion", 1), null), 200).path("status").asText());
+        var response = object().put("action", "RESPOND").put("message", "We are checking.").put("expectedVersion", 2);
+        json(send(HANDOFF_TOKEN, "PATCH", action, response, null), 200);
+        problem(send(HANDOFF_TOKEN, "PATCH", action, response, null), 409, "VERSION_CONFLICT");
+        assertEquals("ESCALATED", json(send(HANDOFF_TOKEN, "PATCH", action,
+                object().put("action", "ESCALATE").put("expectedVersion", 3), null), 200).path("status").asText());
+
+        String item = orderBody.at("/lines/0/id").asText();
+        patch(item, "PREPARING", 1, 200);
+        patch(item, "READY", 2, 200);
+        assertTrue(statusIs(customer, visit, id, "ESCALATED"));
+        json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff",
+                transition("SERVED", 3), null), 200);
+
+        try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
+            managerLogin(manager);
+            String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+            String password = token();
+            kitchenAccount(manager, csrf, "concern-supervisor", "SUPERVISOR", password);
+            String supervisor = kitchenSignIn(STAFF_TOKEN, "concern-supervisor", password);
+            long billVersion = get(customer, prefix + "/payable-balance", 200).path("billVersion").asLong();
+            var payment = json(send(customer, "POST", prefix + "/payments",
+                    object().put("method", "CASH").put("expectedBillVersion", billVersion), UUID.randomUUID()), 201);
+            json(manager.send(managerPost("/staff/payments/" + payment.path("id").asText() + "/confirm-cash", csrf,
+                    object().put("expectedVersion", 1).put("expectedBillVersion", billVersion)),
+                    HttpResponse.BodyHandlers.ofString()), 200);
+            assertTrue(statusIs(customer, visit, id, "ESCALATED"));
+            assertEquals("OPEN", get(customer, prefix, 200).path("status").asText());
+            var resolution = object().put("action", "RESOLVE").put("expectedVersion", 4)
+                    .put("message", "We confirmed that the order was served.");
+            json(send(supervisor, "PATCH", action, resolution, null), 200);
+            problem(send(supervisor, "PATCH", action, resolution, null), 409, "VERSION_CONFLICT");
+            assertEquals("CLOSED", get(customer, prefix, 200).path("status").asText());
+        }
+        var history = get(customer, prefix + "/assistance", 200).at("/requests/0");
+        assertEquals("COMPLETED", history.path("status").asText());
+        assertEquals("SERVED", history.path("orderStatus").asText());
+        assertFalse(history.has("ownerStaffId"));
+        assertEquals("We are checking.", history.at("/events/1/message").asText());
+        assertEquals("RESOLVE", history.at("/events/3/action").asText());
+        assertFalse(history.toString().contains("actorStaffId"));
+        assertEquals(4L, db.sql("""
+                SELECT count(*) FROM assistance_transition WHERE request_id=CAST(:id AS uuid)
+                  AND actor_staff_id IS NOT NULL AND occurred_at IS NOT NULL AND concern_action IS NOT NULL
+                """).param("id", id).query(Long.class).single());
+    }
+
+    @Test
+    void orderConcernFollowsWaiterTableAndTakeawayCoverageAndReassignment() throws Exception {
+        String customer = terminal(true);
+        String dineIn = session(customer, "DINE_IN", 201);
+        String dineOrder = submitNew(customer, dineIn, dish());
+        String pickupCustomer = terminal(true);
+        String pickup = session(pickupCustomer, "TAKEAWAY", 201);
+        String pickupOrder = submitNew(pickupCustomer, pickup, dish());
+        String item = get(pickupCustomer, "/orders/" + pickupOrder, 200).at("/lines/0/id").asText();
+        patch(item, "PREPARING", 1, 200);
+        db.sql("UPDATE accepted_order SET delay_at=NULL,delayed_override=NULL WHERE id=CAST(:id AS uuid)")
+                .param("id", pickupOrder).update();
+
+        var tableConcern = json(send(customer, "POST", "/assistance", object().put("sessionId", dineIn)
+                .put("type", "ORDER_ENQUIRY").put("orderId", dineOrder), UUID.randomUUID()), 201);
+        var concern = json(send(pickupCustomer, "POST", "/assistance", object().put("sessionId", pickup)
+                .put("type", "ORDER_DELAY").put("orderId", pickupOrder), UUID.randomUUID()), 201);
+        assertEquals("PREPARING", concern.path("orderStatus").asText());
+        assertFalse(concern.path("orderDelayed").asBoolean());
+        assertFalse(concern.path("orderRush").asBoolean());
+        String id = concern.path("id").asText();
+        String path = "/kitchen/assistance/" + id;
+        var acknowledgement = object().put("action", "ACKNOWLEDGE").put("expectedVersion", 1);
+
+        try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
+            managerLogin(manager);
+            String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+            String password = token();
+            String waiterId = kitchenAccount(manager, csrf, "concern-service", "WAITER", password);
+            kitchenAccount(manager, csrf, "concern-lead", "SUPERVISOR", password);
+            String waiter = kitchenSignIn(STAFF_TOKEN, "concern-service", password);
+            String supervisor = kitchenSignIn(STAFF_TOKEN, "concern-lead", password);
+            assertFalse(get(waiter, "/kitchen/assistance", 200).path("requests").toString()
+                    .contains(tableConcern.path("id").asText()));
+            var area = object().put("expectedVersion", 1).put("takeawayAllowed", false);
+            area.putArray("tableIds").add(TABLE.toString());
+            configWrite(manager, csrf, "/service-duty/" + waiterId, area, 200);
+            duty(waiter, 8, 2);
+            String requests = get(waiter, "/kitchen/assistance", 200).path("requests").toString();
+            assertTrue(requests.contains(tableConcern.path("id").asText()));
+            assertFalse(requests.contains(id));
+            problem(send(waiter, "PATCH", path + "/concern", acknowledgement, null), 409, "WAITER_NOT_AVAILABLE");
+            configWrite(manager, csrf, "/service-duty/" + waiterId,
+                    area.put("expectedVersion", 3).put("takeawayAllowed", true), 200);
+            assertTrue(get(waiter, "/kitchen/assistance", 200).path("requests").toString().contains(id));
+
+            json(send(HANDOFF_TOKEN, "PATCH", path + "/concern", acknowledgement, null), 200);
+            var assigned = json(send(supervisor, "POST", path + "/reassign", object().put("waiterId", waiterId)
+                    .put("reason", "This Waiter is covering pickup").put("expectedVersion", 2), null), 200);
+            assertEquals(waiterId, assigned.path("ownerStaffId").asText());
+            var resolution = object().put("action", "RESOLVE").put("message", "We checked at the pickup counter.")
+                    .put("expectedVersion", 3);
+            problem(send(HANDOFF_TOKEN, "PATCH", path + "/concern", resolution, null), 409, "ASSISTANCE_OWNERSHIP_REQUIRED");
+            json(send(waiter, "PATCH", path + "/concern", resolution, null), 200);
+        }
+        assertTrue(statusIs(pickupCustomer, pickup, id, "COMPLETED"));
+        json(send(pickupCustomer, "POST", "/assistance", object().put("sessionId", pickup)
+                .put("type", "ORDER_DELAY").put("orderId", pickupOrder).put("note", "Following up"), UUID.randomUUID()), 201);
+    }
+
+    @Test
     void javaFxKitchenDiscoversPersistedAssistanceAndCustomerReadsEveryTransition() throws Exception {
         startFx();
         String terminal = terminal(true);

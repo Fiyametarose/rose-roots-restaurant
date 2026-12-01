@@ -391,6 +391,12 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
             box.getChildren().add(row);
         }
         if (feedback != null) box.getChildren().add(feedbackAction(order, null));
+        if (session != null && session.allowsCart()) {
+            var assistance = CustomerShell.action(messages.text("assistance.type.order_enquiry"), false, () ->
+                    new com.roseroots.customer.components.AssistanceDialog(getScene().getWindow(), customer, false, order).show());
+            assistance.setId("assistance-for-order");
+            box.getChildren().add(assistance);
+        }
         return box;
     }
 
@@ -464,7 +470,7 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         }
         actions.getChildren().addAll(CustomerShell.action(messages.text("orders.viewBill"), false, () -> showBill(true)),
                 CustomerShell.action(messages.text("catalog.assistance"), false, () ->
-                        new com.roseroots.customer.components.AssistanceDialog(getScene().getWindow(), customer, false).show()));
+                        new com.roseroots.customer.components.AssistanceDialog(getScene().getWindow(), customer, false, order).show()));
         item.getChildren().add(actions);
         return item;
     }

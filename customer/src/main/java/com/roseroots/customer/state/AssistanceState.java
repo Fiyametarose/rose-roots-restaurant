@@ -53,13 +53,20 @@ public final class AssistanceState {
         }
 
         public boolean duplicate(Type type) {
+            return duplicate(type, null);
+        }
+        public boolean duplicate(Type type, UUID order) {
             return requests.values().stream().anyMatch(request -> request.type() == type
+                    && java.util.Objects.equals(request.orderId(), order)
                     && request.status() != Status.COMPLETED);
         }
 
         public boolean canSend(Type type) {
+            return canSend(type, null);
+        }
+        public boolean canSend(Type type, UUID order) {
             return context != null && service.available() && connection == Connection.LIVE
-                    && pending == null && type != null && !duplicate(type);
+                    && pending == null && type != null && type.orderRelated() == (order != null) && !duplicate(type, order);
         }
 
         public boolean canRetry() {
@@ -101,9 +108,16 @@ public final class AssistanceState {
         }
 
         public void send(Type type, String message) {
-            if (!canSend(type)) return;
-            pending = new Command(context, UUID.randomUUID(), type, message, clock.instant());
+            send(type, message, null);
+        }
+        public void send(Type type, String message, UUID order) {
+            if (!canSend(type, order)) return;
+            pending = new Command(context, UUID.randomUUID(), type, message, clock.instant(), order);
             transmit();
+        }
+
+        public java.util.concurrent.CompletionStage<List<com.roseroots.customer.models.Ordering.Accepted>> orders() {
+            return context == null ? java.util.concurrent.CompletableFuture.completedFuture(List.of()) : service.orders(context);
         }
 
         public void retry() {
@@ -129,7 +143,8 @@ public final class AssistanceState {
                 pending = null;
                 outcome = Outcome.REJECTED;
             } else if (failure == null && request != null && context.equals(request.context())
-                    && command.type() == request.type() && command.message().equals(request.message())) {
+                    && command.type() == request.type() && command.message().equals(request.message())
+                    && java.util.Objects.equals(command.orderId(), request.orderId())) {
                 merge(request);
                 pending = null;
                 outcome = Outcome.SENT;

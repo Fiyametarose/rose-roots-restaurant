@@ -270,10 +270,16 @@ class OrderingController {
             @RequestHeader(name = "Idempotency-Key", required = false) String key) {
         JsonNode input = body(request);
         boolean noteProvided = input != null && input.has("note");
-        fields(input, noteProvided ? new String[]{"sessionId", "type", "note"} : new String[]{"sessionId", "type"});
+        boolean orderProvided = input != null && input.has("orderId");
+        var keys = new java.util.ArrayList<>(java.util.List.of("sessionId", "type"));
+        if (noteProvided) keys.add("note");
+        if (orderProvided) keys.add("orderId");
+        fields(input, keys.toArray(String[]::new));
         return response(assistance.submit(actor, id(input, "sessionId"), id(key),
-                choice(input, "type", "WAITER", "DRINKING_WATER", "CUTLERY", "NAPKINS", "ORDER_HELP", "BILL", "OTHER"),
-                noteProvided ? text(input, "note", 240).strip() : ""));
+                choice(input, "type", "WAITER", "DRINKING_WATER", "CUTLERY", "NAPKINS", "ORDER_HELP", "BILL", "OTHER",
+                        "ORDER_ENQUIRY", "ORDER_DELAY"),
+                noteProvided ? VisitReviews.plain(text(input, "note", 240)).strip() : "",
+                orderProvided ? id(input, "orderId") : null));
     }
 
     @GetMapping("/sessions/{id}/assistance")
@@ -378,6 +384,20 @@ class OrderingController {
     @GetMapping("/kitchen/assistance/{id}/eligible-waiters")
     ResponseEntity<String> eligibleWaiters(@AuthenticationPrincipal Actor actor, @PathVariable("id") String requestId) {
         return response(200, assistance.eligibleWaiters(actor, id(requestId)));
+    }
+
+    @PatchMapping(path = "/kitchen/assistance/{id}/concern", consumes = JSON_MEDIA)
+    ResponseEntity<String> updateConcern(@AuthenticationPrincipal Actor actor, @PathVariable("id") String requestId,
+                                         HttpServletRequest request) {
+        var input = body(request);
+        String action = choice(input, "action", "ACKNOWLEDGE", "RESPOND", "ESCALATE", "RESOLVE");
+        boolean needsMessage = action.equals("RESPOND") || action.equals("RESOLVE");
+        fields(input, needsMessage ? new String[]{"action", "expectedVersion", "message"}
+                : new String[]{"action", "expectedVersion"});
+        String message = needsMessage ? VisitReviews.plain(text(input, "message", 240)).strip() : null;
+        if (needsMessage && message.isEmpty()) throw OrderingProblem.bad("Enter a response or resolution outcome.");
+        return response(200, assistance.concern(actor, id(requestId), action,
+                integer(input, "expectedVersion", 1, MAX_SAFE), message));
     }
 
     @PostMapping(path = "/kitchen/assistance/{id}/reassign", consumes = JSON_MEDIA)
