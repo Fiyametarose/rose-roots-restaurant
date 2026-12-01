@@ -17,8 +17,8 @@ Status is provisional where a workflow has yet to be checked against its full ac
 | 11 | Shared READY notifications | Partial | Workstation alerts implemented in `0623253`. Dedicated shared-mode acceptance remains. |
 | 12 | Sound and speech reliability | Partial | Packaged V29 sent a chime and speech to Windows audio. Human listening, settings and simultaneous events remain. |
 | 13 | Disconnection recovery | Partial | `a254814f0a2eb0d8faf4011600246d5d2ae3703d` keeps Customer tracking attached to the same terminal and visit across session refresh and rejects older order and item versions. The 200-test Java 21 regression suite passed with disposable PostgreSQL 17. Packaged Windows run `ef26f20b` showed COLLECTED in Customer and the Waiter history after handoff. The HTTPS fault-injection run did not reach disconnected collection, and the full interruption matrix remains open. |
-| 14 | Authorized Waiter cash collection | Outstanding | Manager confirmation exists. Waiter authorization and actual collector workflow need review with item 15. |
-| 15 | Cash accountability | Outstanding | Existing audit records the confirming Manager. Collector and verifier separation remains. |
+| 14 | Authorized Waiter cash collection | Verified in isolation | V35 adds separate collection for covered on-duty Waiters, restaurant-scoped Supervisors, and authenticated Managers. Packaged Windows HTTPS runs `8dd764bf`, `2f420023`, and `33068621` exercised all three roles. The Waiter and Supervisor runs rejected KSh 90 against KSh 100 due and calculated KSh 20 change for KSh 120 received. PostgreSQL tests rejected unauthorized, stale, insufficient, and conflicting collection requests. |
+| 15 | Cash accountability | Verified in isolation | V35 preserves collector identity, role, exact tender and change, and the server timestamp. Manager verification remains separate and records the verifier and receipt time. Packaged run `2f420023` verified Manager transaction history. Run `33068621` verified pending collection survived backend restart before Manager verification. The Java 21 suite passed 200 tests, covering concurrent replays and historical attribution after closure. |
 | 16 | Manager operational audit | Partial | V30 `d5514cea90612ee392eec8864d48071fe46c6ac7` persisted the authenticated Chef ID in a packaged PostgreSQL walkthrough. Consolidated Manager history remains. |
 | 17 | Supervisor audit | Partial | Existing History & Sync and preparation details. Consolidated scope and redaction need verification. |
 | 18 | Multiple bills and visit closure | Deferred | Separate reviewed workflow before implementation. |
@@ -27,7 +27,7 @@ Status is provisional where a workflow has yet to be checked against its full ac
 | 21 | Reviews on each menu dish | Outstanding | Define public projection and permitted comments. |
 | 22 | Kitchen staff header | Partial | Role, duty, notifications and switching exist. Layout acceptance remains. Packaged run `fb0f259c` captured the larger Chef header and cards at compact and maximized sizes. Full keyboard and assistive-technology acceptance remains open. |
 | 23 | Windows application branding | Unverified | Check application, taskbar and shortcuts in packaged Windows clients. |
-| 24 | Receipt recovery | Partial | Secure recovery exists. Wording and Manager dialog usability remain. |
+| 24 | Receipt recovery | Partial | Packaged run `2f420023` verified Manager terminal selection, claimant confirmation, and issuing and revoking a five-minute code from the settled receipt view. PostgreSQL HTTPS regression covered terminal-bound redemption and replay rules. The updated compact Customer redemption dialog still needs a packaged redemption walkthrough. |
 | 25 | Timestamp consistency | Unverified | Compare UTC storage, local presentation and DELAYED calculations. |
 | 26 | Optional Hot/Cold filter | Outstanding | Decide on separate serving-temperature metadata. |
 | 27 | Full manual acceptance | Unverified | Packaged run `ef26f20b` verified connected Takeaway complaint, collection and settlement in isolation. A no-backend Windows package check `rr-handoff-ui-5e278bb0dec349deb7240ca65dde4f84` verified the full Collect label and safe Cancel activation. The native keyboard harness hit a JavaFX Glass failure. Complete keyboard, assistive technology, human audio and physical three-PC acceptance remain open. |
@@ -38,7 +38,7 @@ Status is provisional where a workflow has yet to be checked against its full ac
 | 32 | Incomplete translations | Partial | Four packaged welcome screens and four Assistance history locales were checked. The Arabic Assistance evidence in `ff928df0` shows correctly laid out English replies with order numbers and trailing punctuation. Mixed-language keyboard entry and broader dynamic translation coverage remain open. |
 | 33 | Restaurant logo changes | Partial | Branding persistence exists. Verify replacement/removal propagation and distinction from app icon. |
 | 34 | Review identification | Partial | Separate feedback types exist. Verify displayed dish attribution for order reviews. |
-| 35 | Payment and receipt window | Partial | Packaged verified receipts exist. Improve presentation without altering settlement. |
+| 35 | Payment and receipt window | Partial | Packaged runs `8dd764bf`, `2f420023`, and `33068621` showed cash collected pending Manager verification and the verified receipt at a compact Customer window size. Broader physical display and accessibility acceptance remains open. |
 | 36 | Service-mode warning localization | Unverified | Check all four locales and preservation of open orders and payments. |
 | 37 | Mixed service and Takeaway fees | Blocked in part | Separate workflow design and transparent pricing. Billing-dependent changes wait for item 18. |
 | 38 | Takeaway handoff confirmation | Partial | Packaged HTTPS run `ef26f20b` exercised the confirmation, the correctly scoped collection and Customer readback. The dialog shows order number, pickup reference, dish quantities, readiness and exclusions, and the recorded action. A rebuilt standalone Windows package fixture verified the final Collect label is fully visible and Cancel makes no confirmation call. Backend coverage includes authorization, early and concurrent handoffs. Disconnected and restarted collection, keyboard and all display sizes still need acceptance. |
@@ -55,6 +55,7 @@ Status is provisional where a workflow has yet to be checked against its full ac
 | Compact Customer review dialog | `79e42a378cb23d51753bb01d6b917caf7d50ad09` | `4eda9578` |
 
 | Chef Live Orders and whole-line allergy reviews | `1913dfcc3976d4dcabcfed974a7f33f98ae5a8b3` | `fb0f259c`, `3251f292` |
+| Cash collection and verification | `db266417be0e645631dd5fc1d9a1038de15d714e` | `8dd764bf`, `2f420023`, `33068621` |
 
 A fresh local clone at the final implementation commit built all modules and packaged both desktop applications under Java 21. All 195 tests passed with disposable PostgreSQL 17, with zero failures and zero skips. The Customer JAR matched byte for byte. Kitchen CSS and server migration text differed only in local line endings. Other JAR entries matched.
 
