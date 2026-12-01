@@ -137,6 +137,18 @@
 .detail-progress { -fx-padding: 2 0 1; }
 .detail-stage { -fx-background-color: #eee8d9; -fx-padding: 4 10; -fx-background-radius: 6; }
 .detail-stage-current { -fx-background-color: gold; -fx-font-weight: bold; }
+.waiter-item-details > .title {
+    -fx-background-color: #f1ead6;
+    -fx-background-radius: 5;
+    -fx-font-family: "Segoe UI";
+    -fx-font-size: 13px;
+    -fx-padding: 5 8;
+}
+.waiter-item-details > .content {
+    -fx-background-color: #fffdf5;
+    -fx-border-color: #e1d7bf;
+    -fx-padding: 7 8;
+}
 .view-details { -fx-background-color: transparent; -fx-border-color: #ded3b8; -fx-border-radius: 5; }
 .priority-content { -fx-padding: 1 2 3 0; }
 .priority-stat-count { -fx-font-family: Georgia; -fx-font-size: 20px; -fx-font-weight: bold; }

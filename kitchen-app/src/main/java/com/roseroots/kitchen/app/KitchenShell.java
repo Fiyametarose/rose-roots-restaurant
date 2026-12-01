@@ -192,7 +192,7 @@ final class KitchenShell extends BorderPane {
         });
         ToggleButton handoffButton = destination("Handoff", group, () -> {
             handoff.refresh();
-            show(workspace, handoff, "Service & Pickup Handoff");
+            show(workspace, handoff, local ? "Service & Pickup Handoff" : "Waiter Live Orders");
         });
         ToggleButton reviewsButton = destination("Reviews", group, () -> {
             if (local) {
@@ -360,7 +360,7 @@ final class KitchenShell extends BorderPane {
             boolean supervisor = role.equals("SUPERVISOR");
             live.sharedOverview(shared);
             liveDestination.setText(shared ? "Operations Dashboard" : supervisor ? "Kitchen Overview" : "Live Orders");
-            handoffDestination.setText("Ready for Service");
+            handoffDestination.setText("Waiter Live Orders");
             stationsDestination.setText(supervisor ? "Station Workload" : "Stations");
             visible(liveDestination, !waiter);
             visible(stationsDestination, chef || supervisor);

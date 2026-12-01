@@ -265,7 +265,17 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                         + (candidates ? "/eligible-chefs" : "/preparation-history"), null, "GET", session, 200)
                 .thenApply(KitchenTicketJson::object);
     }
-    @Override public List<Ticket> activeTickets() { return tickets; }
+    @Override public List<Ticket> activeTickets() {
+        var snapshot = tickets;
+        if (snapshot.stream().allMatch(ticket -> Ticket.Status.LANES.contains(ticket.status()))) return snapshot;
+        return snapshot.stream().filter(ticket -> Ticket.Status.LANES.contains(ticket.status())).toList();
+    }
+
+    public List<Ticket> recentWaiterOrders() {
+        var actor = staff;
+        if (actor == null || !"WAITER".equals(actor.role())) return List.of();
+        return tickets.stream().filter(ticket -> !Ticket.Status.LANES.contains(ticket.status())).toList();
+    }
 
     @Override
     public List<Ticket> historyTickets() {
@@ -488,8 +498,9 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
     private synchronized void completeAction(long ticketId, Ticket updated, Throwable error, boolean review, String success) {
         if (stopped) return;
         if (error == null) {
+            boolean waiter = staff != null && "WAITER".equals(staff.role());
             tickets = tickets.stream().map(entry -> entry.id() == ticketId ? updated : entry)
-                    .filter(entry -> Ticket.Status.LANES.contains(entry.status())).toList();
+                    .filter(entry -> waiter || Ticket.Status.LANES.contains(entry.status())).toList();
             finish(Status.CONNECTED, success);
             return;
         }
@@ -790,6 +801,16 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
             if (cursor == null && endpoint.equals(ORDERS)) {
                 JsonObject response = KitchenTicketJson.object(raw);
                 boardAsOf = response.has("asOf") ? java.time.Instant.parse(response.get("asOf").getAsString()) : null;
+                if (response.has("recentHandoffs")) {
+                    var recent = response.getAsJsonArray("recentHandoffs");
+                    if (recent.size() > 25) throw unreadable();
+                    for (var entry : recent) {
+                        Ticket ticket = parse(() -> json.ticket(entry.getAsJsonObject()));
+                        if (Ticket.Status.LANES.contains(ticket.status()) || ticket.completion() == null
+                                || !ids.add(ticket.server().id())) throw unreadable();
+                        complete.add(ticket);
+                    }
+                }
             }
             KitchenTicketJson.Page page = parse(() -> json.readPage(raw));
             for (Ticket ticket : page.tickets()) {

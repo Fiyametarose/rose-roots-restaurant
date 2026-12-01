@@ -809,11 +809,29 @@ class OrderingPostgresTest {
             String customer = terminal(true);
             String session = session(customer, "DINE_IN", 201);
             String order = submitNew(customer, session, dish());
+            UUID unassignedTable = UUID.randomUUID();
+            db.sql("INSERT INTO ordering_table(id,restaurant_id,display_number) VALUES (:id,:restaurant,'91')")
+                    .param("id", unassignedTable).param("restaurant", RESTAURANT).update();
+            String unrelated = terminal(false);
+            db.sql("""
+                    UPDATE ordering_terminal SET table_id=:table WHERE id=(
+                        SELECT terminal_id FROM ordering_credential WHERE token_sha256=:hash)
+                    """).param("table", unassignedTable).param("hash", digest(unrelated)).update();
+            String outsideOrder = submitNew(unrelated, session(unrelated, "DINE_IN", 201), dish());
             String path = "/kitchen/orders/" + order + "/handoff";
             String item = ticket(order).at("/order/lines/0/id").asText();
+            assertFalse(get(personal, "/kitchen/orders", 200).path("tickets").valueStream()
+                    .anyMatch(entry -> order.equals(entry.at("/order/id").asText())));
             problem(send(personal, "POST", path, transition("SERVED", 1), null), 409, "WAITER_NOT_AVAILABLE");
-            db.sql("UPDATE staff_account SET waiter_all_tables=true WHERE id=CAST(:id AS uuid)").param("id",waiter).update();
-            duty(personal, 8, 1);
+            var assigned = object().put("expectedVersion", 1).put("takeawayAllowed", false);
+            assigned.putArray("tableIds").add(TABLE.toString());
+            configWrite(manager, csrf, "/service-duty/" + waiter, assigned, 200);
+            duty(personal, 8, 2);
+            var assignedTickets = get(personal, "/kitchen/orders", 200).path("tickets");
+            assertFalse(assignedTickets.valueStream().anyMatch(entry -> outsideOrder.equals(entry.at("/order/id").asText())));
+            assertEquals("RECEIVED", assignedTickets.valueStream()
+                    .filter(entry -> order.equals(entry.at("/order/id").asText())).findFirst().orElseThrow()
+                    .at("/order/status").asText());
             problem(send(personal, "POST", path, transition("SERVED", 1), null), 409, "INVALID_TRANSITION");
             problem(send(personal, "PATCH", itemPath(item), transition("PREPARING", 1), null), 403, "FORBIDDEN");
             problem(send(personal, "POST", "/kitchen/items/" + item + "/ownership", object(), null), 403, "FORBIDDEN");
@@ -838,7 +856,15 @@ class OrderingPostgresTest {
             problem(send(personal, "POST", path, transition("SERVED", 3), null), 409, "REVIEW_REQUIRED");
             db.sql("UPDATE accepted_order_item SET allergy_review_status='NOT_REQUIRED' WHERE id=CAST(:id AS uuid)")
                     .param("id", item).update();
-            var result = json(send(personal, "POST", path, transition("SERVED", 3), null), 200);
+            var left = client.sendAsync(http(personal, "POST", path, transition("SERVED", 3), null),
+                    HttpResponse.BodyHandlers.ofString());
+            var right = client.sendAsync(http(personal, "POST", path, transition("SERVED", 3), null),
+                    HttpResponse.BodyHandlers.ofString());
+            var first = left.get(10, TimeUnit.SECONDS);
+            var second = right.get(10, TimeUnit.SECONDS);
+            boolean firstWon = first.statusCode() == 200;
+            var result = json(firstWon ? first : second, 200);
+            problem(firstWon ? second : first, 409, "VERSION_CONFLICT");
             assertEquals(waiter, result.at("/handoff/actorStaffId").asText());
             assertEquals("service-waiter", result.at("/handoff/actor").asText());
             assertEquals("WAITER", result.at("/handoff/actorRole").asText());
@@ -846,12 +872,20 @@ class OrderingPostgresTest {
             assertEquals("SERVED", result.at("/handoff/status").asText());
             assertEquals(3, result.at("/handoff/previousVersion").asInt());
             assertEquals(4, result.at("/handoff/version").asInt());
-            assertEquals(PREP_CHEF.toString(), result.path("itemChefs").path(item).path("id").asText());
+            assertFalse(result.has("itemChefs"));
+            assertFalse(result.path("order").has("totals"));
+            assertEquals(1, result.at("/order/lines/0/quantityProgress/ready").asInt());
+            var live = get(personal, "/kitchen/orders", 200);
+            assertFalse(live.path("tickets").valueStream().anyMatch(entry -> order.equals(entry.at("/order/id").asText())));
+            assertEquals("SERVED", live.path("recentHandoffs").valueStream()
+                    .filter(entry -> order.equals(entry.at("/order/id").asText())).findFirst().orElseThrow()
+                    .at("/order/status").asText());
+            assertFalse(get(workstation, "/kitchen/orders", 200).has("recentHandoffs"));
             assertTrue(get(customer, "/sessions/" + session + "/review", 200).path("eligible").asBoolean());
             assertFalse(get(customer, "/orders/" + order, 200).has("handoff"));
             assertTrue(get(personal, "/kitchen/history", 200).path("tickets").toString().contains("service-waiter"));
             problem(send(personal, "POST", path, transition("SERVED", 4), null), 409, "INVALID_TRANSITION");
-            staffWrite(manager, csrf, "PATCH", "/" + waiter, object().put("expectedVersion", 2).put("state", "ARCHIVED"), 200);
+            staffWrite(manager, csrf, "PATCH", "/" + waiter, object().put("expectedVersion", 3).put("state", "ARCHIVED"), 200);
             problem(send(personal, "POST", path, transition("SERVED", 4), null), 401, "UNAUTHENTICATED");
             assertEquals(waiter, db.sql("SELECT actor_staff_id FROM order_handoff WHERE order_id=CAST(:id AS uuid)")
                     .param("id", order).query(UUID.class).single().toString());
@@ -1104,6 +1138,11 @@ class OrderingPostgresTest {
                 assertEquals(ready, current.at("/lines/0/quantityProgress/ready").asInt());
                 assertEquals(14-ready, current.at("/lines/0/quantityProgress/outstanding").asInt());
                 assertEquals(ready == 14 ? "READY" : "PREPARING", current.path("status").asText());
+                var waiterView = get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("tickets").valueStream()
+                        .filter(entry -> orderId.equals(entry.at("/order/id").asText())).findFirst().orElseThrow();
+                assertEquals(ready, waiterView.at("/order/lines/0/quantityProgress/ready").asInt());
+                assertEquals(14-ready, waiterView.at("/order/lines/0/quantityProgress/outstanding").asInt());
+                assertFalse(waiterView.has("itemChefs"));
                 if (ready < 14) {
                     problem(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + orderId + "/handoff",
                             transition("SERVED", current.path("version").asInt()), null), 409, "INVALID_TRANSITION");
@@ -1128,6 +1167,12 @@ class OrderingPostgresTest {
             var heldQuote = json(send(terminal, "POST", "/order-quotes", held, null), 200);
             var heldOrder = json(send(terminal, "POST", "/orders", submitBody(held, heldQuote), UUID.randomUUID()), 201);
             String heldRoute = "/kitchen/items/" + heldOrder.at("/lines/0/id").asText();
+            var heldTicket = get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("tickets").valueStream()
+                    .filter(entry -> heldOrder.path("id").asText().equals(entry.at("/order/id").asText()))
+                    .findFirst().orElseThrow();
+            assertEquals("PENDING_ALLERGY_REVIEW", heldTicket.at("/order/lines/0/allergyReviewStatus").asText());
+            assertTrue(heldTicket.at("/order/visitAllergy/allergens").isEmpty());
+            assertTrue(heldTicket.at("/order/lines/0/allergyRisk/ingredientMatches").isEmpty());
             var one = object().put("quantity", 1).put("expectedVersion", 1);
             problem(send(chefs.get(0), "POST", heldRoute + "/allocations", one, null), 409, "REVIEW_REQUIRED");
             json(send(chefs.get(0), "POST", heldRoute + "/allergy-review",
@@ -1891,6 +1936,11 @@ class OrderingPostgresTest {
         assertFalse(read.toString().contains("Private fixture reason"));
         assertTrue(get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("tickets").valueStream()
                 .noneMatch(ticket -> order.equals(ticket.at("/order/id").asText())));
+        var recent = get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("recentHandoffs").valueStream()
+                .filter(ticket -> order.equals(ticket.at("/order/id").asText())).findFirst().orElseThrow();
+        assertEquals("CANCELLED", recent.at("/order/status").asText());
+        assertEquals("DECLINED", recent.at("/order/lines/0/allergyReviewStatus").asText());
+        assertFalse(recent.toString().contains("Private fixture reason"));
         var history = get(HANDOFF_TOKEN, "/kitchen/history", 200).path("tickets").valueStream()
                 .filter(ticket -> order.equals(ticket.at("/order/id").asText())).findFirst().orElseThrow();
         assertEquals("DECLINED", history.at("/order/lines/0/allergyReviewStatus").asText());
@@ -2393,6 +2443,13 @@ class OrderingPostgresTest {
             assertEquals("pickup-waiter", collected.at("/handoff/actor").asText());
             assertEquals("COLLECTED", collected.at("/handoff/status").asText());
             assertEquals(reference, collected.path("serviceDestination").asText());
+            assertTrue(get(personal, "/kitchen/orders", 200).path("recentHandoffs").valueStream()
+                    .anyMatch(entry -> order.equals(entry.at("/order/id").asText())
+                            && "COLLECTED".equals(entry.at("/order/status").asText())));
+            configWrite(manager, csrf, "/service-duty/" + waiter,
+                    area.put("expectedVersion", 4).put("takeawayAllowed", false), 200);
+            assertFalse(get(personal, "/kitchen/orders", 200).path("recentHandoffs").valueStream()
+                    .anyMatch(entry -> order.equals(entry.at("/order/id").asText())));
             assertEquals("CLOSED", get(terminal, prefix, 200).path("status").asText());
             assertEquals(reference, get(terminal, prefix + "/receipts/" + paid.path("receiptId").asText(), 200)
                     .at("/service/pickupReference").asText());

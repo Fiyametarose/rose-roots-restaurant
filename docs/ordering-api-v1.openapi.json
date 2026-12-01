@@ -2190,7 +2190,7 @@
       ],
       "get": {
         "operationId": "listKitchenOrders",
-        "description": "Workstation and Waiter credentials receive operational projections with payment, private preparation notes, and allergy details stripped. Waiter tickets are limited to authorized table or takeaway coverage. asOf and readyAt support READY notifications.",
+        "description": "Workstation and Waiter credentials receive operational projections with payment, private preparation notes, and allergy details stripped. Waiter tickets are limited to authorized table or takeaway coverage. The first page for a Waiter also includes the latest 25 completed or cancelled orders from the last 24 hours. asOf and readyAt support READY notifications.",
         "summary": "Load outstanding tickets, including allergy holds, for sync and reconnect",
         "security": [
           {
@@ -3290,7 +3290,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/KitchenTicket"
+                  "$ref": "#/components/schemas/OperationsTicket"
                 }
               }
             }
@@ -4947,7 +4947,19 @@
             "const": ""
           },
           "allergyReviewStatus": {
-            "enum": ["NOT_REQUIRED", "DECLINED"]
+            "enum": ["NOT_REQUIRED", "PENDING_ALLERGY_REVIEW", "DECLINED"]
+          },
+          "quantityProgress": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["allocated", "preparing", "ready", "available", "outstanding"],
+            "properties": {
+              "allocated": {"type": "integer", "minimum": 0},
+              "preparing": {"type": "integer", "minimum": 0},
+              "ready": {"type": "integer", "minimum": 0},
+              "available": {"type": "integer", "minimum": 0},
+              "outstanding": {"type": "integer", "minimum": 0}
+            }
           },
           "allergy": {
             "$ref": "#/components/schemas/RedactedAllergy"
@@ -5036,6 +5048,7 @@
         ],
         "additionalProperties": false,
         "properties": {
+          "completedAt": {"type": ["string", "null"], "format": "date-time"},
           "readyAt": {
             "type": "string",
             "format": "date-time",
@@ -5180,6 +5193,12 @@
         ],
         "properties": {
           "asOf": {"type": "string", "format": "date-time"},
+          "recentHandoffs": {
+            "type": "array",
+            "description": "Waiter first page only, newest first, scoped to the same table and takeaway permissions as active tickets. Handoffs use their completion time. Cancellations use the order acceptance time.",
+            "maxItems": 25,
+            "items": {"$ref": "#/components/schemas/OperationsTicket"}
+          },
           "tickets": {
             "type": "array",
             "items": {

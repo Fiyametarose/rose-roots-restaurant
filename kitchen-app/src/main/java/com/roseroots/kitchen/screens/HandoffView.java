@@ -25,10 +25,17 @@ public final class HandoffView extends VBox {
     private final Label total = label("", "lane-count");
     private final VBox dineIn = new VBox(8);
     private final VBox takeaway = new VBox(8);
+    private final WaiterOrders connected;
 
     public HandoffView(KitchenService service) {
         this.service = service;
         setSpacing(10);
+        connected = service instanceof SpringBootKitchenService remote ? new WaiterOrders(remote) : null;
+        if (connected != null) {
+            VBox.setVgrow(connected, Priority.ALWAYS);
+            getChildren().add(connected);
+            return;
+        }
         Label scope = label(service.local() ? "All items prepared"
                 : "Confirm the table or pickup reference. Waiter sign-in is required to record handoff.", "handoff-banner-text");
         HBox.setHgrow(scope, Priority.ALWAYS);
@@ -44,6 +51,10 @@ public final class HandoffView extends VBox {
     }
 
     public void refresh() {
+        if (connected != null) {
+            connected.refresh();
+            return;
+        }
         var groups = KitchenBoard.handoff(service.activeTickets());
         List<Ticket> tables = groups.get(Type.DINE_IN);
         List<Ticket> pickups = groups.get(Type.TAKEAWAY);
@@ -52,25 +63,6 @@ public final class HandoffView extends VBox {
         total.setText((tables.size() + pickups.size()) + " ready | " + waiting + " in preparation queue");
         populate(dineIn, tables, "No table orders ready");
         populate(takeaway, pickups, "No takeaway orders ready");
-        if (!service.local()) {
-            for (Ticket ticket : service.activeTickets()) {
-                if (ticket.status() != Status.PREPARING) continue;
-                int ready = 0;
-                int totalUnits = 0;
-                for (Ticket.Item item : ticket.items()) {
-                    if (item.status() == Status.CANCELLED) continue;
-                    totalUnits += item.quantity();
-                    var progress = item.server() == null ? null : item.server().quantityProgress();
-                    ready += progress != null ? progress.ready() : item.status() == Status.READY ? item.quantity() : 0;
-                }
-                if (ready == 0 || ready >= totalUnits) continue;
-                var card = new VBox(5, label(ticket.destination() + " · " + ticket.displayReference(), "destination"),
-                        label("Partially ready · " + ready + " of " + totalUnits
-                                + " units prepared. Handoff opens when the full order is ready.", "item-name"));
-                card.getStyleClass().add("ticket");
-                (ticket.type() == Type.DINE_IN ? dineIn : takeaway).getChildren().add(card);
-            }
-        }
     }
 
     private static VBox section(String title, String subtitle, VBox cards) {

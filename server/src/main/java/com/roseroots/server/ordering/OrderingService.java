@@ -894,7 +894,10 @@ class OrderingService {
                 .param("previous", current.version()).param("version", current.version() + 1).param("now", utc(now)).update();
         outbox(orderId, current.version() + 1, "ORDER_UPDATED", now);
         Payments.autoClose(jdbc, current.session());
-        return readOrders("WHERE o.id = :id", Map.of("id", orderId)).getFirst().ticket(now);
+        var completed = readOrders("WHERE o.id = :id", Map.of("id", orderId)).getFirst();
+        var ticket = completed.ticket(now);
+        redactOperationsTicket(ticket, true);
+        return ticket.put("completedAt", completed.completedAt());
     }
 
     private record HandoffState(String status, long version, String mode, UUID session) {}
@@ -1036,21 +1039,49 @@ class OrderingService {
         ObjectNode result = object();
         result.set(kitchen ? "tickets" : "orders", list);
         if (kitchen) result.put("asOf", now.toString());
+        if (waiter && !history && rawCursor == null) {
+            var recent = result.putArray("recentHandoffs");
+            readOrders("""
+                    WHERE s.restaurant_id=:scope AND o.status IN ('SERVED','COLLECTED','CANCELLED')
+                        AND coalesce(h.completed_at,o.accepted_at)>=:recentSince
+                        AND EXISTS (SELECT 1 FROM staff_account a WHERE a.id=:staff AND
+                    """ + StaffDuty.VISIT_COVERAGE + """
+                    )
+                    ORDER BY coalesce(h.completed_at,o.accepted_at) DESC,o.sequence DESC LIMIT 25
+                    """, Map.of("scope", scope, "staff", actor.staffId(), "recentSince", utc(now.minusSeconds(86400))))
+                    .forEach(row -> {
+                        var entry = row.ticket(now);
+                        redactOperationsTicket(entry, true);
+                        entry.put("completedAt", row.completedAt());
+                        recent.add(entry);
+                    });
+        }
         return result.put("nextCursor", rows.size() > limit
                 ? encodeCursor(cursorScope, rows.get(limit - 1).sequence(), cursor.through()) : null);
     }
 
-    private static void redactOperationsTicket(ObjectNode ticket, boolean showDeclines) {
+    private static void redactOperationsTicket(ObjectNode ticket, boolean showSafetyStatus) {
         var order = (ObjectNode) ticket.path("order");
         order.retain("id", "sessionId", "version", "status", "mode", "acceptedAt", "orderNumber", "lines");
         order.putObject("visitAllergy").put("other", "").putArray("allergens");
-        ticket.remove("itemChefs");
+        var legacyOwners = ticket.remove("itemChefs");
         order.path("lines").forEach(value -> {
             var line = (ObjectNode) value;
-            boolean declined = showDeclines && "DECLINED".equals(line.path("allergyReviewStatus").asText());
+            String review = line.path("allergyReviewStatus").asText();
+            boolean discloseStatus = showSafetyStatus && (review.equals("DECLINED") || review.equals("PENDING_ALLERGY_REVIEW"));
             line.retain("id", "version", "preparationStatus", "pricing", "quantityProgress");
             ((ObjectNode) line.path("pricing")).retain("name", "quantity").putArray("options");
-            line.put("preparationInstructions", "").put("allergyReviewStatus", declined ? "DECLINED" : "NOT_REQUIRED");
+            if (showSafetyStatus && legacyOwners != null && legacyOwners.has(line.path("id").asText())
+                    && line.path("quantityProgress").isNull()
+                    && !"CANCELLED".equals(line.path("preparationStatus").asText())) {
+                int quantity = line.path("pricing").path("quantity").asInt();
+                String state = line.path("preparationStatus").asText();
+                int prepared = state.equals("READY") || state.equals("SERVED") || state.equals("COLLECTED") ? quantity : 0;
+                line.putObject("quantityProgress").put("allocated", quantity)
+                        .put("preparing", state.equals("PREPARING") ? quantity : 0)
+                        .put("ready", prepared).put("available", 0).put("outstanding", quantity - prepared);
+            }
+            line.put("preparationInstructions", "").put("allergyReviewStatus", discloseStatus ? review : "NOT_REQUIRED");
             line.putObject("allergy").put("other", "").putArray("allergens");
             var risk = line.putObject("allergyRisk").put("unresolved", false);
             risk.putArray("ingredientMatches");
