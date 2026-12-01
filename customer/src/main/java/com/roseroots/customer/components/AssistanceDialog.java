@@ -47,6 +47,7 @@ public final class AssistanceDialog extends Dialog<Void> {
     private final javafx.scene.control.ComboBox<OrderChoice> orders = new javafx.scene.control.ComboBox<>();
     private final Label orderHint;
     private final java.util.UUID preselected;
+    private java.util.List<com.roseroots.customer.services.AssistanceService.Request> displayedRequests;
     private boolean loadingOrders;
     private long nextOrdersRead;
 
@@ -197,19 +198,28 @@ public final class AssistanceDialog extends Dialog<Void> {
                 : type != null && visit.duplicate(type, selectedOrder()) ? "assistance.duplicate" : "";
         result.setText(feedback.isEmpty() ? "" : messages.text(feedback));
         visible(result, !feedback.isEmpty());
+        var requests = visit.requests();
+        if (!requests.equals(displayedRequests)) updateHistory(requests);
+        fitPanel();
+    }
+
+    private void updateHistory(java.util.List<com.roseroots.customer.services.AssistanceService.Request> requests) {
+        double scrollPosition = scroll.getVvalue();
+        displayedRequests = requests;
         requestList.getChildren().clear();
-        for (var item : visit.requests()) {
+        for (var item : requests) {
             var card = new VBox(4, FoodCard.label(typeLabel(item.type()), "dish-section-heading"),
                     FoodCard.label(messages.text(item.type().orderRelated() && item.status() == com.roseroots.customer.services.AssistanceService.Status.COMPLETED
                             ? "assistance.status.resolved" : item.orderId() != null && item.status() == Status.SUBMITTED
                             ? "assistance.status.received" : key("status", item.status())), "assistance-result"),
                     FoodCard.label(time.format(item.submittedAt()), "catalog-muted"));
             if (item.orderId() != null) card.getChildren().add(FoodCard.label(messages.text("orders.number") + " "
-                    + item.orderNumber() + " · " + messages.text("orders.status." + item.orderStatus().name().toLowerCase(Locale.ROOT)), "catalog-muted"));
-            if (!item.message().isBlank()) card.getChildren().add(FoodCard.label(item.message(), "dish-description"));
+                    + isolateOrderNumbers(item.orderNumber()) + " · " + messages.text("orders.status." + item.orderStatus().name().toLowerCase(Locale.ROOT)), "catalog-muted"));
+            if (!item.message().isBlank()) card.getChildren().add(messageLabel(item.message()));
             item.events().forEach(entry -> {
                 var heading = messages.text("assistance.event." + entry.action().toLowerCase(Locale.ROOT)) + " · " + time.format(entry.at());
-                card.getChildren().add(FoodCard.label(heading + (entry.message().isBlank() ? "" : "\n" + entry.message()), "dish-description"));
+                card.getChildren().add(FoodCard.label(heading, "catalog-muted"));
+                if (!entry.message().isBlank()) card.getChildren().add(messageLabel(entry.message()));
             });
             card.getStyleClass().add("dish-information");
             requestList.getChildren().add(card);
@@ -217,7 +227,26 @@ public final class AssistanceDialog extends Dialog<Void> {
         if (requestList.getChildren().isEmpty()) {
             requestList.getChildren().add(FoodCard.label(messages.text("assistance.empty"), "catalog-muted"));
         }
-        fitPanel();
+        scroll.setVvalue(scrollPosition);
+    }
+
+    private Label messageLabel(String body) {
+        var orientation = messageOrientation(body);
+        var label = FoodCard.label(orientation == javafx.geometry.NodeOrientation.RIGHT_TO_LEFT
+                ? isolateOrderNumbers(body) : body, "dish-description");
+        label.setNodeOrientation(orientation);
+        return label;
+    }
+
+    private static final java.util.regex.Pattern ORDER_NUMBER = java.util.regex.Pattern.compile("#[0-9]+");
+
+    static String isolateOrderNumbers(String displayText) {
+        return ORDER_NUMBER.matcher(displayText).replaceAll("\u200E$0\u200E");
+    }
+
+    static javafx.geometry.NodeOrientation messageOrientation(String body) {
+        return new java.text.Bidi(body, java.text.Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).baseIsLeftToRight()
+                ? javafx.geometry.NodeOrientation.LEFT_TO_RIGHT : javafx.geometry.NodeOrientation.RIGHT_TO_LEFT;
     }
 
     private void refreshOrders() {
@@ -237,7 +266,7 @@ public final class AssistanceDialog extends Dialog<Void> {
     }
 
     private OrderChoice choice(Ordering.Accepted order) {
-        return new OrderChoice(order.id(), messages.text("orders.number") + " " + order.displayReference()
+        return new OrderChoice(order.id(), messages.text("orders.number") + " " + isolateOrderNumbers(order.displayReference())
                 + " · " + messages.text("orders.status." + order.status().name().toLowerCase(Locale.ROOT)));
     }
 

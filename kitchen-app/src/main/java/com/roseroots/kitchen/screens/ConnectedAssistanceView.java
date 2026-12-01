@@ -35,6 +35,9 @@ public final class ConnectedAssistanceView extends VBox {
     private int failures;
     private SpringBootKitchenService.StaffSession shownStaff;
     private boolean shownDuty;
+    private record DraftKey(UUID requestId, String action) {}
+    private record ResponseDraft(String text, int anchor, int caret) {}
+    private final Map<DraftKey, ResponseDraft> responseDrafts = new java.util.HashMap<>();
     private record Waiter(UUID id, String username) {
         @Override public String toString() { return username; }
     }
@@ -60,6 +63,8 @@ public final class ConnectedAssistanceView extends VBox {
             waiters.getSelectionModel().selectFirst();
             var reason = new javafx.scene.control.TextField();
             reason.setPromptText("Reassignment reason");
+            reason.setAccessibleText("Reassignment reason");
+            waiters.setAccessibleText("On-duty Waiter");
             dialog.getDialogPane().setContent(new VBox(8, new Label("On-duty Waiter"), waiters, reason));
             var ok = javafx.scene.control.ButtonType.OK;
             dialog.getDialogPane().getButtonTypes().setAll(ok, javafx.scene.control.ButtonType.CANCEL);
@@ -95,6 +100,7 @@ public final class ConnectedAssistanceView extends VBox {
     }
 
     public void clearWorkspace() {
+        responseDrafts.clear();
         queued = null;
         snapshot = List.of();
         render();
@@ -176,6 +182,10 @@ public final class ConnectedAssistanceView extends VBox {
     }
 
     private void save(java.util.concurrent.CompletionStage<ConnectedAssistanceRequest> change) {
+        save(change, () -> {});
+    }
+
+    private void save(java.util.concurrent.CompletionStage<ConnectedAssistanceRequest> change, Runnable onSuccess) {
         next.stop();
         rows.setDisable(true);
         status.setText("Saving assistance status…");
@@ -190,6 +200,7 @@ public final class ConnectedAssistanceView extends VBox {
                 return;
             }
             if (failure == null) {
+                onSuccess.run();
                 snapshot = snapshot.stream().map(row -> row.id().equals(updated.id()) ? updated : row).toList();
                 status.setText("Assistance status saved.");
             } else {
@@ -210,7 +221,12 @@ public final class ConnectedAssistanceView extends VBox {
                 save(rest.updateConcern(request, action, null));
                 return;
             }
-            var dialog = new javafx.scene.control.TextInputDialog();
+            var key = new DraftKey(request.id(), action);
+            var saved = responseDrafts.getOrDefault(key, new ResponseDraft("", 0, 0));
+            var dialog = new javafx.scene.control.TextInputDialog(saved.text());
+            dialog.getEditor().setAccessibleText("Message to Customer");
+            dialog.setOnShown(ignored -> javafx.application.Platform.runLater(() ->
+                    dialog.getEditor().selectRange(saved.anchor(), saved.caret())));
             dialog.initOwner(getScene().getWindow());
             dialog.setTitle(title);
             dialog.setHeaderText(title + " · " + request.orderNumber());
@@ -220,8 +236,12 @@ public final class ConnectedAssistanceView extends VBox {
                     () -> dialog.getEditor().getText().isBlank() || dialog.getEditor().getText().strip().length() > 240,
                     dialog.getEditor().textProperty()));
             StaffDialogs.theme(dialog);
-            dialog.showAndWait().filter(text -> rest.signedInStaff() == actor)
-                    .ifPresent(text -> save(rest.updateConcern(request, action, text.strip())));
+            var result = dialog.showAndWait();
+            if (rest.signedInStaff() != actor) return;
+            result.ifPresent(text -> {
+                responseDrafts.put(key, new ResponseDraft(text, dialog.getEditor().getAnchor(), dialog.getEditor().getCaretPosition()));
+                save(rest.updateConcern(request, action, text.strip()), () -> responseDrafts.remove(key));
+            });
         });
         return button;
     }
