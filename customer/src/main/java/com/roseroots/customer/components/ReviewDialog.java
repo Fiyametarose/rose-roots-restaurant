@@ -3,6 +3,7 @@ package com.roseroots.customer.components;
 import com.roseroots.customer.state.CustomerState;
 import com.roseroots.customer.state.ReviewState;
 import com.roseroots.customer.utils.Messages;
+import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -15,7 +16,9 @@ import javafx.scene.control.Dialog;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import javafx.stage.Screen;
 import javafx.stage.Window;
 
 public final class ReviewDialog extends Dialog<Void> {
@@ -29,10 +32,12 @@ public final class ReviewDialog extends Dialog<Void> {
         pane.getStyleClass().add("assistance-dialog");
         text.applyDirection(pane);
         if ("am".equals(text.language())) pane.getStyleClass().add("ethiopic");
-        pane.setPrefWidth(Math.min(680, owner.getWidth() - 18));
+        var screen = Screen.getScreensForRectangle(owner.getX(), owner.getY(), owner.getWidth(), owner.getHeight())
+                .stream().findFirst().orElse(Screen.getPrimary()).getVisualBounds();
+        pane.setPrefWidth(Math.min(600, Math.min(owner.getWidth(), screen.getWidth()) - 24));
         pane.getButtonTypes().add(ButtonType.CLOSE);
         var close = (Button) pane.lookupButton(ButtonType.CLOSE);
-        close.setText(text.text("assistance.close"));
+        close.setText(text.text("review.cancel"));
         close.getStyleClass().addAll("catalog-action", "action-secondary");
 
         var heading = FoodCard.label(text.text("review.title"), "dish-panel-title");
@@ -40,11 +45,11 @@ public final class ReviewDialog extends Dialog<Void> {
         var stars = new FlowPane(6, 4);
         stars.setAlignment(Pos.CENTER_LEFT);
         var buttons = new ArrayList<Button>();
+        var number = NumberFormat.getIntegerInstance(customer.locale());
         for (int i = 1; i <= 5; i++) {
             int value = i;
             var star = new Button("☆");
             star.setId("review-star-" + value);
-            var number = java.text.NumberFormat.getIntegerInstance(customer.locale());
             star.setAccessibleText(text.text("review.rating") + " " + number.format(value) + " / " + number.format(5));
             star.getStyleClass().add("review-star");
             star.setOnAction(event -> {
@@ -67,7 +72,7 @@ public final class ReviewDialog extends Dialog<Void> {
         comment.setId("review-comment");
         comment.setPromptText(text.text("review.comment"));
         comment.setAccessibleText(text.text("review.comment"));
-        comment.setPrefRowCount(3);
+        comment.setPrefRowCount(2);
         comment.setWrapText(true);
         Runnable edit = () -> {
             var checked = EnumSet.noneOf(ReviewState.Topic.class);
@@ -89,18 +94,21 @@ public final class ReviewDialog extends Dialog<Void> {
                 FoodCard.label(text.text("review.topics"), "dish-section-heading"), topics,
                 FoodCard.label(text.text("review.comment"), "dish-section-heading"), comment, privacy);
         var actions = new FlowPane(8, 5, submit, retry, refresh);
-        var body = new VBox(11, heading, FoodCard.label(text.text("review.optional"), "catalog-muted"),
-                editor, status, actions);
+        var body = new VBox(8, heading, FoodCard.label(text.text("review.optional"), "catalog-muted"), editor);
         body.getStyleClass().addAll("dish-information", "assistance-body");
         var scroll = new ScrollPane(body);
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-        scroll.setPrefViewportHeight(Math.min(470, Math.max(220, owner.getHeight() - 125)));
+        scroll.setPrefViewportHeight(Math.min(320, Math.max(105, Math.min(owner.getHeight(), screen.getHeight()) - 190)));
         scroll.getStyleClass().add("catalog-scroll");
-        pane.setContent(scroll);
+        var footer = new VBox(6, status, actions);
+        footer.getStyleClass().add("assistance-body");
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+        pane.setContent(new VBox(scroll, footer));
 
         Runnable render = () -> {
             boolean accepted = visit.phase() == ReviewState.Phase.ACCEPTED;
+            close.setText(text.text(accepted ? "assistance.close" : "review.cancel"));
             editor.setVisible(!accepted);
             editor.setManaged(!accepted);
             actions.setVisible(!accepted);
@@ -110,7 +118,8 @@ public final class ReviewDialog extends Dialog<Void> {
                 buttons.get(i).setText(selected != null && i < selected ? "★" : "☆");
                 buttons.get(i).setDisable(!visit.writable());
             }
-            rating.setText(selected == null ? text.text("review.unrated") : selected + " / 5");
+            rating.setText(selected == null ? text.text("review.unrated")
+                    : number.format(selected) + " / " + number.format(5));
             topicChoices.values().forEach(box -> box.setDisable(!visit.writable()));
             comment.setEditable(visit.writable());
             submit.setDisable(!visit.canSend());

@@ -22,7 +22,7 @@ Status is provisional where a workflow has yet to be checked against its full ac
 | 16 | Manager operational audit | Partial | V30 `d5514cea90612ee392eec8864d48071fe46c6ac7` persisted the authenticated Chef ID in a packaged PostgreSQL walkthrough. Consolidated Manager history remains. |
 | 17 | Supervisor audit | Partial | Existing History & Sync and preparation details. Consolidated scope and redaction need verification. |
 | 18 | Multiple bills and visit closure | Deferred | Separate reviewed workflow before implementation. |
-| 19 | Review dialog usability | Unverified | Verify Submit at compact size and with keyboard. |
+| 19 | Review dialog usability | Verified | Packaged Windows run `4eda9578` verified the stable Submit and Cancel controls at a 900 × 540 Customer window in English, Amharic, Arabic RTL and Kiswahili. Tab and Escape worked, draft stars, topic and comment survived reopening, and the overlength validation stayed visible. Disposable PostgreSQL recorded one review after authorized handoff. The Java 21 suite passed 195 tests. |
 | 20 | Rate & Review placement | Partial | Dish, order and restaurant feedback exist. Placement and distinctions need acceptance. |
 | 21 | Reviews on each menu dish | Outstanding | Define public projection and permitted comments. |
 | 22 | Kitchen staff header | Partial | Role, duty, notifications and switching exist. Layout acceptance remains. |
