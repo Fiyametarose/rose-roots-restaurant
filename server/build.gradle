@@ -56,7 +56,7 @@ tasks.named('compileCustomerCatalogImportJava', JavaCompile) {
 }
 tasks.register('importCustomerCatalog', JavaExec) {
     group = 'application'
-    description = 'Validate or import the catalog from the Customer project or an explicitly selected checkout.'
+    description = 'Load or validate catalog items from the Customer project or a selected checkout.'
     classpath = sourceSets.customerCatalogImport.runtimeClasspath
     mainClass = 'com.roseroots.server.catalog.CustomerCatalogImportMain'
     modularity.inferModulePath = false
