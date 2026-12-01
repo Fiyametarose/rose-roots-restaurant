@@ -3,6 +3,7 @@ package com.roseroots.admin;
 import com.roseroots.kitchen.components.StaffDialogs;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
 import java.math.BigDecimal;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
@@ -20,22 +21,39 @@ final class CashPaymentsWorkspace extends VBox {
     private final Button refresh = new Button("Refresh cash requests");
     private final Label status = new Label();
     private final VBox requests = new VBox(8);
+    private final ManagerRefresh<JsonArray> updates;
+    private JsonArray displayed;
+    private boolean working;
 
     CashPaymentsWorkspace(AdminApi api, Runnable expired) {
         super(10);
         this.api = api;
         this.expired = expired;
+        updates = new ManagerRefresh<>(this, expired, this::poll);
+        status.setWrapText(true);
         refresh.setOnAction(event -> load());
         getChildren().addAll(refresh, status, requests);
         load();
     }
 
     private void load() {
-        run(api::cashRequests, data -> {
-            requests.getChildren().clear();
-            data.forEach(entry -> requests.getChildren().add(row(entry.getAsJsonObject())));
-            if (data.isEmpty()) status.setText("No pending cash requests.");
-        });
+        run(api::cashRequests, this::show);
+    }
+
+    private void poll() {
+        if (!working) updates.read(api::cashRequests, data -> {
+            if (ManagerRefresh.modalOpen(this) || ManagerRefresh.hasFocus(requests)) {
+                if (!data.equals(displayed)) status.setText("Cash requests changed. Refresh to review the latest requests.");
+            } else show(data);
+        }, status::setText);
+    }
+
+    private void show(JsonArray data) {
+        if (!data.equals(displayed)) {
+            displayed = data;
+            requests.getChildren().setAll(data.asList().stream().map(entry -> row(entry.getAsJsonObject())).toList());
+        }
+        status.setText(data.isEmpty() ? "No pending cash requests." : "Connected to shared services.");
     }
 
     private VBox row(JsonObject request) {
@@ -124,10 +142,13 @@ final class CashPaymentsWorkspace extends VBox {
     }
 
     private <T> void run(Callable<T> task, Consumer<T> done) {
+        updates.cancel();
+        working = true;
         refresh.setDisable(true);
         requests.setDisable(true);
         status.setText("Contacting payment service…");
         AdminWorkspace.background(task, (result, error) -> {
+            working = false;
             refresh.setDisable(false);
             requests.setDisable(false);
             if (error == null) {

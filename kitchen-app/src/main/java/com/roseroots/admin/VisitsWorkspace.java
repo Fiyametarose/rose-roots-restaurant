@@ -32,11 +32,20 @@ final class VisitsWorkspace extends VBox {
     private final Label status = new Label();
     private final VBox panels = new VBox(14);
     private final TextField credential = new TextField();
+    private final VBox sessions = new VBox(7);
+    private final VBox assignments = new VBox(14);
+    private final ManagerRefresh<Data> updates;
+    private Data displayed;
+    private java.util.Map<Node, Object> savedControls = java.util.Map.of();
+    private boolean working;
 
     VisitsWorkspace(AdminApi api, Runnable expired) {
         super(10);
         this.api = api;
         this.expired = expired;
+        updates = new ManagerRefresh<>(this, expired, this::poll);
+        status.setWrapText(true);
+        panels.getChildren().setAll(box("Dining sessions", sessions), assignments);
         var heading = new Label("Tables & Dining Sessions");
         heading.getStyleClass().add("heading");
         credential.setEditable(false);
@@ -46,13 +55,42 @@ final class VisitsWorkspace extends VBox {
         var provisioned = new VBox(5, new Label("Store this one-time credential in the new terminal's token file."), credential, hide);
         provisioned.visibleProperty().bind(credential.textProperty().isNotEmpty());
         provisioned.managedProperty().bind(provisioned.visibleProperty());
-        refresh.setOnAction(event -> load());
+        refresh.setOnAction(event -> {
+            if (displayed == null || !ManagerRefresh.edited(assignments, savedControls)
+                    || ManagerRefresh.confirmReload(this)) load();
+        });
         getChildren().addAll(heading, refresh, status, provisioned, panels);
         load();
     }
 
     private void load() {
-        run(() -> new Data(rows("tables"), rows("terminals"), rows("sessions")), data -> {
+        run(this::readVisits, data -> show(data, true));
+    }
+
+    private Data readVisits() throws java.io.IOException, InterruptedException {
+        return new Data(rows("tables"), rows("terminals"), rows("sessions"));
+    }
+
+    private void poll() {
+        if (!working) updates.read(this::readVisits, data -> show(data, false), status::setText);
+    }
+
+    private void show(Data data, boolean force) {
+        if (!force && ManagerRefresh.modalOpen(this)) return;
+        if (displayed == null || !data.sessions().equals(displayed.sessions())) {
+            if (force || !ManagerRefresh.hasFocus(sessions)) {
+                sessions.getChildren().setAll(data.sessions().stream().map(this::visit).toList());
+                if (data.sessions().isEmpty()) sessions.getChildren().add(new Label("No open or expired visits awaiting closure."));
+            } else {
+                return;
+            }
+        }
+        if (force || displayed == null || !data.tables().equals(displayed.tables()) || !data.terminals().equals(displayed.terminals())) {
+            if (!force && displayed != null && (ManagerRefresh.edited(assignments, savedControls) || ManagerRefresh.hasFocus(assignments))) {
+                status.setText("New table or terminal data is available. Your entries are preserved. Use Refresh tables and visits to review.");
+                displayed = new Data(displayed.tables(), displayed.terminals(), data.sessions());
+                return;
+            }
             var tableRows = new VBox(7);
             tableRows.getChildren().add(table(null));
             data.tables().forEach(row -> tableRows.getChildren().add(table(row)));
@@ -61,11 +99,11 @@ final class VisitsWorkspace extends VBox {
             var terminalRows = new VBox(7);
             terminalRows.getChildren().add(terminal(null, choices));
             data.terminals().forEach(row -> terminalRows.getChildren().add(terminal(row, choices)));
-            var sessions = new VBox(7);
-            data.sessions().forEach(row -> sessions.getChildren().add(visit(row)));
-            if (data.sessions().isEmpty()) sessions.getChildren().add(new Label("No open or expired visits awaiting closure."));
-            panels.getChildren().setAll(box("Dining sessions", sessions), box("Tables", tableRows), box("Terminals", terminalRows));
-        });
+            assignments.getChildren().setAll(box("Tables", tableRows), box("Terminals", terminalRows));
+            savedControls = ManagerRefresh.values(assignments);
+            status.setText("");
+        }
+        displayed = data;
     }
 
     private List<JsonObject> rows(String resource) throws java.io.IOException, InterruptedException {
@@ -141,10 +179,13 @@ final class VisitsWorkspace extends VBox {
     }
 
     private <T> void run(Callable<T> task, Consumer<T> done) {
+        updates.cancel();
+        working = true;
         refresh.setDisable(true);
         panels.setDisable(true);
         status.setText("Contacting the visit service…");
         AdminWorkspace.background(task, (result, error) -> {
+            working = false;
             refresh.setDisable(false);
             panels.setDisable(false);
             if (error == null) { status.setText(""); done.accept(result); }

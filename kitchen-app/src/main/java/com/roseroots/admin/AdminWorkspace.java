@@ -47,10 +47,17 @@ public final class AdminWorkspace {
     private final VBox page = new VBox(18);
     private final Label status = label("", "muted");
     private final Button refresh = new Button("Refresh");
-    private final Timeline polling = new Timeline(new KeyFrame(Duration.seconds(30), event -> poll()));
+    private final Timeline polling = new Timeline(new KeyFrame(Duration.seconds(5), event -> poll()));
     private AdminApi session;
     private AdminSection section;
     private boolean loading;
+    private JsonObject overview;
+    private java.util.List<Label> overviewMetrics;
+    private TableView<JsonObject> overviewOrders;
+    private VBox overviewUnavailable;
+    private VBox overviewAlerts;
+    private int overviewFailures;
+    private long overviewRetryAt;
     private final java.util.Map<AdminSection, ToggleButton> destinationsBySection =
             new java.util.EnumMap<>(AdminSection.class);
     private long lastInteraction;
@@ -209,6 +216,8 @@ public final class AdminWorkspace {
             scroll.setVvalue(0);
         }
         if (destination == AdminSection.DASHBOARD) {
+            overview = null;
+            overviewMetrics = null;
             render(null, "Loading restaurant overview…", true);
             load(true);
         } else if (catalog) {
@@ -254,13 +263,14 @@ public final class AdminWorkspace {
     }
 
     private void load(boolean foreground) {
-        if (section != AdminSection.DASHBOARD || session == null || loading) {
+        if (section != AdminSection.DASHBOARD || session == null || loading
+                || !foreground && System.nanoTime() < overviewRetryAt) {
             return;
         }
         AdminApi active = session;
         loading = true;
-        refresh.setDisable(true);
         if (foreground) {
+            refresh.setDisable(true);
             status.setText("Loading restaurant overview…");
         }
         background(active::dashboard, (data, failure) -> {
@@ -278,11 +288,24 @@ public final class AdminWorkspace {
             }
             if (failure != null) {
                 boolean disconnected = failure instanceof IOException && !(failure instanceof AdminApi.Rejected);
-                render(null, disconnected ? "Disconnected — the server could not be reached."
-                        : "The server could not load the overview.", false);
+                overviewFailures = Math.min(overviewFailures + 1, 4);
+                overviewRetryAt = System.nanoTime() + java.time.Duration.ofSeconds(5L << overviewFailures).toNanos();
+                String explanation = disconnected ? "Disconnected — showing the last loaded overview."
+                        : "Could not refresh the overview. Retrying automatically.";
+                if (overview == null) render(null, explanation, false);
+                else status.setText(explanation);
                 return;
             }
-            render(data, hasData(data) ? "Connected" : "Connected — operational data sources unavailable.", false);
+            overviewFailures = 0;
+            overviewRetryAt = 0;
+            String connection = hasData(data) ? "Connected" : "Connected — operational data sources unavailable.";
+            if (overviewMetrics == null) {
+                render(data, connection, false);
+            } else if (!data.equals(overview)) {
+                updateOverview(data);
+            }
+            status.setText(connection);
+            overview = data;
         });
     }
 
@@ -316,16 +339,22 @@ public final class AdminWorkspace {
             page.getChildren().setAll(heading, status, progress);
             return;
         }
-        FlowPane cards = new FlowPane(12, 12,
+        var cardViews = java.util.List.of(
                 metric("Today’s Orders", value(data, "ordersToday")),
                 metric("Active Dining Sessions", value(data, "activeDiningSessions")),
                 metric("Today’s Sales", value(data, "salesToday")),
                 metric("Average Review Rating", value(data, "averageRating")));
+        FlowPane cards = new FlowPane(12, 12);
+        cards.getChildren().setAll(cardViews);
+        overviewMetrics = cardViews.stream().map(card -> (Label) card.getChildren().getLast()).toList();
 
-        VBox orders = panel("Recent Orders (Today)", recentOrders(list(data, "recentOrders")));
+        overviewOrders = recentOrders(list(data, "recentOrders"));
+        VBox orders = panel("Recent Orders (Today)", overviewOrders);
+        overviewUnavailable = listContent(list(data, "soldOutItems"), "No sold-out items.");
+        overviewAlerts = listContent(list(data, "serviceAlerts"), "No active service alerts.");
         VBox secondary = new VBox(14,
-                panel("Sold-Out Items", listContent(list(data, "soldOutItems"), "No sold-out items.")),
-                panel("Service Alerts", listContent(list(data, "serviceAlerts"), "No active service alerts.")));
+                panel("Sold-Out Items", overviewUnavailable),
+                panel("Service Alerts", overviewAlerts));
         GridPane operations = new GridPane();
         operations.setHgap(14);
         operations.setVgap(14);
@@ -342,22 +371,47 @@ public final class AdminWorkspace {
         page.getChildren().setAll(heading, status, cards, operations);
     }
 
-    private static Node recentOrders(JsonArray orders) {
+    private void updateOverview(JsonObject data) {
+        var keys = java.util.List.of("ordersToday", "activeDiningSessions", "salesToday", "averageRating");
+        for (int index = 0; index < keys.size(); index++) {
+            overviewMetrics.get(index).setText(value(data, keys.get(index)));
+        }
+        var recent = list(data, "recentOrders");
+        if (!java.util.Objects.equals(recent, list(overview, "recentOrders"))) {
+            fillRecentOrders(overviewOrders, recent);
+        }
+        var soldOut = list(data, "soldOutItems");
+        if (!java.util.Objects.equals(soldOut, list(overview, "soldOutItems"))) {
+            fillList(overviewUnavailable, soldOut, "No sold-out items.");
+        }
+        var alerts = list(data, "serviceAlerts");
+        if (!java.util.Objects.equals(alerts, list(overview, "serviceAlerts"))) {
+            fillList(overviewAlerts, alerts, "No active service alerts.");
+        }
+    }
+
+    private static TableView<JsonObject> recentOrders(JsonArray orders) {
         TableView<JsonObject> table = new TableView<>();
-        table.setPlaceholder(label(orders == null ? "Order data is unavailable." : "No orders today.", "muted"));
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         table.getColumns().setAll(java.util.List.of(
                 column("Time", "time"), column("Order #", "number"), column("Table / Type", "tableOrType"),
                 column("Items", "items"), column("Amount", "amount"), column("Status", "status")));
+        fillRecentOrders(table, orders);
+        return table;
+    }
+
+    private static void fillRecentOrders(TableView<JsonObject> table, JsonArray orders) {
+        table.setPlaceholder(label(orders == null ? "Order data is unavailable." : "No orders today.", "muted"));
+        var incoming = new java.util.ArrayList<JsonObject>();
         if (orders != null) {
             for (JsonElement item : orders) {
                 if (item.isJsonObject()) {
-                    table.getItems().add(item.getAsJsonObject());
+                    incoming.add(item.getAsJsonObject());
                 }
             }
         }
+        ManagerRefresh.updateRows(table, incoming, row -> value(row, "number"));
         table.setPrefHeight(Math.clamp(35 + 42 * table.getItems().size(), 180, 330));
-        return table;
     }
 
     private static TableColumn<JsonObject, String> column(String heading, String key) {
@@ -374,6 +428,12 @@ public final class AdminWorkspace {
     private static VBox listContent(JsonArray entries, String empty) {
         VBox content = new VBox(8);
         content.getStyleClass().add("panel-message");
+        fillList(content, entries, empty);
+        return content;
+    }
+
+    private static void fillList(VBox content, JsonArray entries, String empty) {
+        content.getChildren().clear();
         if (entries == null || entries.isEmpty()) {
             content.getChildren().add(label(entries == null ? "Data unavailable." : empty, "muted"));
         } else {
@@ -385,7 +445,6 @@ public final class AdminWorkspace {
                 }
             }
         }
-        return content;
     }
 
     private static VBox metric(String title, String value) {
@@ -438,6 +497,9 @@ public final class AdminWorkspace {
         session = null;
         section = null;
         loading = false;
+        overview = null;
+        overviewFailures = 0;
+        overviewRetryAt = 0;
         page.getChildren().clear();
         return active;
     }

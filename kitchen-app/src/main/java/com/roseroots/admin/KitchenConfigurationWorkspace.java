@@ -43,11 +43,17 @@ final class KitchenConfigurationWorkspace extends VBox {
     private final Timeline clock = new Timeline(new KeyFrame(Duration.seconds(1), event -> tick()));
     private Instant serverTime = Instant.now();
     private long sampledAt = System.nanoTime();
+    private final ManagerRefresh<Data> updates;
+    private Data displayed;
+    private java.util.Map<Node, Object> savedControls = java.util.Map.of();
+    private java.util.Map<Node, Object> savedService = java.util.Map.of();
+    private boolean working;
 
     KitchenConfigurationWorkspace(AdminApi api, Runnable expired) {
         super(12);
         this.api = api;
         this.expired = expired;
+        updates = new ManagerRefresh<>(this, expired, this::poll);
         status.setWrapText(true);
         status.setAccessibleText("Kitchen configuration status");
         var tabs = new TabPane(scrollableTab("Stations & assignments", stations),
@@ -58,7 +64,9 @@ final class KitchenConfigurationWorkspace extends VBox {
         tabs.setMinHeight(0);
         VBox.setVgrow(tabs, Priority.ALWAYS);
         getChildren().addAll(new FlowPane(8, 5, refresh, status), tabs);
-        refresh.setOnAction(event -> load("Configuration refreshed.", null));
+        refresh.setOnAction(event -> {
+            if (!hasEdits() || ManagerRefresh.confirmReload(this)) load("Configuration refreshed.", null);
+        });
         clock.setCycleCount(Timeline.INDEFINITE);
         sceneProperty().addListener((changed, old, current) -> {
             if (current == null) clock.stop();
@@ -81,27 +89,65 @@ final class KitchenConfigurationWorkspace extends VBox {
     private Instant now() { return serverTime.plusNanos(System.nanoTime() - sampledAt); }
 
     private void load(String success, String focusId) {
-        run(() -> new Data(choices(api.adminRows("stations"), "name"), choices(api.adminRows("chef-availability"), "username"),
-                choices(api.adminRows("service-duty"), "username"), choices(api.adminRows("tables"), "displayNumber")),
-                data -> {
-                    sampledAt = System.nanoTime();
-                    serverTime = data.chefs().isEmpty() ? Instant.now()
-                            : parseTime(data.chefs().getFirst().data(), "serverTime");
-                    clockUpdates.clear();
-                    stations.getChildren().setAll(heading("Stations and capacity"));
-                    data.stations().forEach(station -> stations.getChildren().add(station(station, data.chefs())));
-                    service.getChildren().setAll(heading("Waiter duty and table assignments"));
-                    data.waiters().forEach(waiter -> service.getChildren().add(waiter(waiter, data.tables())));
-                    shifts.getChildren().setAll(heading("Chef shifts and availability"));
-                    data.chefs().forEach(chef -> shifts.getChildren().add(chef(chef)));
-                    if (data.chefs().isEmpty()) shifts.getChildren().add(new Label("Create Chef accounts in Staff & Security."));
-                    tick();
-                    status.setText(success);
-                    if (focusId != null) {
-                        var target = lookup("#" + focusId);
-                        if (target != null) target.requestFocus();
-                    }
-                });
+        run(this::readConfiguration, data -> show(data, success, focusId));
+    }
+
+    private Data readConfiguration() throws java.io.IOException, InterruptedException {
+        return new Data(choices(api.adminRows("stations"), "name"), choices(api.adminRows("chef-availability"), "username"),
+                choices(api.adminRows("service-duty"), "username"), choices(api.adminRows("tables"), "displayNumber"));
+    }
+
+    private void poll() {
+        if (!working) updates.read(this::readConfiguration, data -> {
+            if (!changed(data, displayed)) return;
+            if (hasEdits() || ManagerRefresh.hasFocus(stations)
+                    || ManagerRefresh.hasFocus(shifts) || ManagerRefresh.hasFocus(service) || ManagerRefresh.modalOpen(this)) {
+                status.setText("New kitchen configuration is available. Your entries are preserved. Use Refresh configuration to review the server values.");
+            } else show(data, "Kitchen configuration is up to date.", null);
+        }, status::setText);
+    }
+
+    private boolean hasEdits() {
+        return displayed != null && (ManagerRefresh.edited(stations, savedControls)
+                || ManagerRefresh.edited(service, savedService));
+    }
+
+    private static boolean changed(Data latest, Data previous) {
+        return previous == null || !latest.stations().equals(previous.stations())
+                || !latest.tables().equals(previous.tables())
+                || !withoutClock(latest.chefs()).equals(withoutClock(previous.chefs()))
+                || !withoutClock(latest.waiters()).equals(withoutClock(previous.waiters()));
+    }
+
+    private static List<JsonObject> withoutClock(List<Choice> entries) {
+        return entries.stream().map(entry -> {
+            var copy = entry.data().deepCopy();
+            copy.remove("serverTime");
+            return copy;
+        }).toList();
+    }
+
+    private void show(Data data, String success, String focusId) {
+        sampledAt = System.nanoTime();
+        serverTime = data.chefs().isEmpty() ? Instant.now()
+                : parseTime(data.chefs().getFirst().data(), "serverTime");
+        clockUpdates.clear();
+        stations.getChildren().setAll(heading("Stations and capacity"));
+        data.stations().forEach(station -> stations.getChildren().add(station(station, data.chefs())));
+        service.getChildren().setAll(heading("Waiter duty and table assignments"));
+        data.waiters().forEach(waiter -> service.getChildren().add(waiter(waiter, data.tables())));
+        shifts.getChildren().setAll(heading("Chef shifts and availability"));
+        data.chefs().forEach(chef -> shifts.getChildren().add(chef(chef)));
+        if (data.chefs().isEmpty()) shifts.getChildren().add(new Label("Create Chef accounts in Staff & Security."));
+        tick();
+        status.setText(success);
+        if (focusId != null) {
+            var target = lookup("#" + focusId);
+            if (target != null) target.requestFocus();
+        }
+        displayed = data;
+        savedControls = ManagerRefresh.values(stations);
+        savedService = ManagerRefresh.values(service);
     }
 
     private Node station(Choice station, List<Choice> chefs) {
@@ -258,12 +304,15 @@ final class KitchenConfigurationWorkspace extends VBox {
     }
 
     private <T> void run(Callable<T> task, Consumer<T> done) {
+        updates.cancel();
+        working = true;
         stations.setDisable(true);
         shifts.setDisable(true);
         service.setDisable(true);
         refresh.setDisable(true);
         status.setText("Contacting kitchen configuration…");
         AdminWorkspace.background(task, (result, error) -> {
+            working = false;
             stations.setDisable(false);
             shifts.setDisable(false);
             service.setDisable(false);

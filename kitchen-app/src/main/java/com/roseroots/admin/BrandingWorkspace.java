@@ -39,19 +39,24 @@ final class BrandingWorkspace extends VBox {
     private final ImageView logo = new ImageView();
     private final VBox preview = new VBox(8);
     private final VBox form;
-    private final Button reload = button("Reload saved settings", this::load);
+    private final Button reload = button("Reload saved settings", () -> {
+        if (!hasEdits() || ManagerRefresh.confirmReload(this)) load();
+    });
     private final FlowPane logoActions = new FlowPane(8, 8, button("Choose or replace logo", this::chooseLogo),
             secondary("Remove logo", () -> selectLogo("")),
             secondary("Use default logo", () -> selectLogo("/api/v1/settings/logo/default")));
     private final FlowPane actions = new FlowPane(8, 8, button("Save Changes", this::save),
             secondary("Reset Unsaved Changes", this::reset));
     private JsonObject saved;
+    private final ManagerRefresh<JsonObject> updates;
+    private java.util.Map<javafx.scene.Node, Object> savedControls = java.util.Map.of();
     private String logoReference;
     private LogoDraft draft;
 
     BrandingWorkspace(AdminApi api, Runnable expired) {
         this.api = api;
         this.expired = expired;
+        updates = new ManagerRefresh<>(this, expired, this::poll);
         logo.setFitWidth(200);
         logo.setFitHeight(100);
         logo.setPreserveRatio(true);
@@ -120,6 +125,25 @@ final class BrandingWorkspace extends VBox {
         });
     }
 
+    private void poll() {
+        if (reload.isDisabled()) return;
+        updates.read(api::settings, value -> {
+            if (value.equals(saved)) return;
+            if (hasEdits() || ManagerRefresh.hasFocus(form) || ManagerRefresh.modalOpen(this)) {
+                status.setText("New branding settings are available. Your edits are preserved. Use Reload saved settings to review.");
+                return;
+            }
+            saved = value;
+            restore();
+            message("Branding settings are up to date.", false);
+        }, status::setText);
+    }
+
+    private boolean hasEdits() {
+        return saved != null && (draft != null || ManagerRefresh.edited(form, savedControls)
+                || !java.util.Objects.equals(logoReference, text(saved.getAsJsonObject("brand"), "logoReference")));
+    }
+
     private void restore() {
         var brand = saved.getAsJsonObject("brand");
         palettes.clear();
@@ -131,6 +155,7 @@ final class BrandingWorkspace extends VBox {
                 + "\nService modes  " + displayList(brand, "serviceModes")
                 + "\nLanguages  " + displayList(brand, "languages"));
         selectLogo(text(brand, "logoReference"));
+        savedControls = ManagerRefresh.values(form);
     }
 
     private static String displayList(JsonObject brand, String key) {
@@ -260,6 +285,7 @@ final class BrandingWorkspace extends VBox {
     }
 
     private void busy(String content) {
+        updates.cancel();
         message(content, false);
         setEditing(false, false);
     }

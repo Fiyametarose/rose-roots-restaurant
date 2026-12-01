@@ -1,5 +1,7 @@
 package com.roseroots.admin;
 
+import com.google.gson.JsonObject;
+
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -28,11 +30,15 @@ final class FoodFeedbackWorkspace extends VBox {
     private final javafx.scene.control.Button next = button("Next", () -> fetch(offset + 25));
     private long generation;
     private String query = "";
+    private final ManagerRefresh<JsonObject> updates;
+    private JsonObject displayed;
+    private boolean loading;
 
     FoodFeedbackWorkspace(AdminApi api, Runnable expired) {
         super(12);
         this.api = api;
         this.expired = expired;
+        updates = new ManagerRefresh<>(this, expired, this::poll);
         type.getItems().addAll("Dish and order feedback", "Dish only", "Order only");
         type.getSelectionModel().selectFirst();
         rating.getItems().addAll("Any rating", "1", "2", "3", "4", "5");
@@ -67,6 +73,8 @@ final class FoodFeedbackWorkspace extends VBox {
     }
 
     private void fetch(int start) {
+        updates.cancel();
+        loading = true;
         String request = query + "&offset=" + start;
         long requestGeneration = ++generation;
         previous.setDisable(true);
@@ -74,43 +82,62 @@ final class FoodFeedbackWorkspace extends VBox {
         status.setText("Loading food feedback…");
         AdminWorkspace.background(() -> api.foodFeedback(request), (page, failure) -> {
             if (requestGeneration != generation) return;
+            loading = false;
             if (failure != null) {
                 if (classify(failure) == OperationsPresentation.Failure.SESSION) expired.run();
                 status.setText("Could not load food feedback. Apply filters to retry.");
                 return;
             }
-            offset = start;
+            show(page, start);
+        });
+    }
+
+    private void poll() {
+        if (loading || query.isEmpty()) return;
+        int start = offset;
+        String request = query + "&offset=" + start;
+        updates.read(() -> api.foodFeedback(request), page -> show(page, start), status::setText);
+    }
+
+    private void show(JsonObject page, int start) {
+        if (page.equals(displayed) && offset == start) {
             previous.setDisable(offset == 0);
             next.setDisable(!page.get("hasMore").getAsBoolean());
             status.setText("");
-            summaries.getChildren().clear();
-            reviews.getChildren().clear();
-            for (var element : page.getAsJsonArray("dishes")) {
-                var row = element.getAsJsonObject();
-                summaries.getChildren().add(label(text(row, "dish") + " · "
-                        + String.format(Locale.ENGLISH, "%.1f / 5", row.get("average").getAsDouble())
-                        + " · " + row.get("count").getAsLong() + " ratings", "muted"));
-            }
-            if (summaries.getChildren().isEmpty()) summaries.getChildren().add(label("No dish ratings match.", "muted"));
-            for (var element : page.getAsJsonArray("reviews")) {
-                var row = element.getAsJsonObject();
-                boolean isDish = "DISH".equals(text(row, "type"));
-                var heading = label((isDish ? text(row, "dish") : "Order feedback") + " · ★ "
-                        + row.get("rating").getAsInt() + " / 5", "field-label");
-                String reference = text(row, "orderReference");
-                if (!reference.startsWith("#")) reference = "#" + reference;
-                var card = new VBox(4, heading, label((isDish ? "Dish" : "Order") + " · Order "
-                        + reference + " · " + timestamp(row, "submittedAt"), "muted"));
-                String comment = text(row, "comment");
-                if (!comment.isBlank()) card.getChildren().add(label(comment, "muted"));
-                var tags = row.getAsJsonArray("topics");
-                if (!tags.isEmpty()) card.getChildren().add(label(tags.asList().stream()
-                        .map(tag -> tag.getAsString().replace('_', ' ').toLowerCase(Locale.ROOT))
-                        .collect(java.util.stream.Collectors.joining(" · ")), "muted"));
-                card.getStyleClass().add("panel");
-                reviews.getChildren().add(card);
-            }
-            if (reviews.getChildren().isEmpty()) reviews.getChildren().add(label("No reviews match these filters.", "muted"));
-        });
+            return;
+        }
+        displayed = page;
+        offset = start;
+        previous.setDisable(offset == 0);
+        next.setDisable(!page.get("hasMore").getAsBoolean());
+        status.setText("");
+        summaries.getChildren().clear();
+        reviews.getChildren().clear();
+        for (var element : page.getAsJsonArray("dishes")) {
+            var row = element.getAsJsonObject();
+            summaries.getChildren().add(label(text(row, "dish") + " · "
+                    + String.format(Locale.ENGLISH, "%.1f / 5", row.get("average").getAsDouble())
+                    + " · " + row.get("count").getAsLong() + " ratings", "muted"));
+        }
+        if (summaries.getChildren().isEmpty()) summaries.getChildren().add(label("No dish ratings match.", "muted"));
+        for (var element : page.getAsJsonArray("reviews")) {
+            var row = element.getAsJsonObject();
+            boolean isDish = "DISH".equals(text(row, "type"));
+            var heading = label((isDish ? text(row, "dish") : "Order feedback") + " · ★ "
+                    + row.get("rating").getAsInt() + " / 5", "field-label");
+            String reference = text(row, "orderReference");
+            if (!reference.startsWith("#")) reference = "#" + reference;
+            var card = new VBox(4, heading, label((isDish ? "Dish" : "Order") + " · Order "
+                    + reference + " · " + timestamp(row, "submittedAt"), "muted"));
+            String comment = text(row, "comment");
+            if (!comment.isBlank()) card.getChildren().add(label(comment, "muted"));
+            var tags = row.getAsJsonArray("topics");
+            if (!tags.isEmpty()) card.getChildren().add(label(tags.asList().stream()
+                    .map(tag -> tag.getAsString().replace('_', ' ').toLowerCase(Locale.ROOT))
+                    .collect(java.util.stream.Collectors.joining(" · ")), "muted"));
+            card.getStyleClass().add("panel");
+            reviews.getChildren().add(card);
+        }
+        if (reviews.getChildren().isEmpty()) reviews.getChildren().add(label("No reviews match these filters.", "muted"));
     }
 }

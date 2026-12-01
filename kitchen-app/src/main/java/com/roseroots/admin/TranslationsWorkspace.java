@@ -34,11 +34,18 @@ final class TranslationsWorkspace extends VBox {
     private final Button refresh = new Button("Refresh translations");
     private final VBox form;
     private List<JsonObject> records = List.of();
+    private final ManagerRefresh<Data> updates;
+    private Data displayed;
+    private String savedName = "";
+    private String savedDescription = "";
+    private boolean working;
 
     TranslationsWorkspace(AdminApi api, Runnable expired) {
         super(12);
         this.api = api;
         this.expired = expired;
+        updates = new ManagerRefresh<>(this, expired, this::poll);
+        status.setWrapText(true);
         var heading = new Label("Translations");
         heading.getStyleClass().add("heading");
         entry.setPromptText("Catalog entry");
@@ -53,33 +60,54 @@ final class TranslationsWorkspace extends VBox {
         source.setWrapText(true);
         save.disableProperty().bind(entry.valueProperty().isNull());
         save.setOnAction(event -> save());
-        refresh.setOnAction(event -> load());
+        refresh.setOnAction(event -> {
+            if (!hasEdits() || ManagerRefresh.confirmReload(this)) load();
+        });
         form = new VBox(8, new FlowPane(8,5,entry,language), source, name, description, save);
         getChildren().addAll(heading, new Label("Blank translations use the catalog's base text."), refresh, status, form);
         load();
     }
 
     private void load() {
-        run(() -> {
-            var catalog = api.catalog();
-            var entries = new ArrayList<Entry>();
-            catalog.getAsJsonArray("categories").forEach(value -> {
-                var row = value.getAsJsonObject();
-                entries.add(new Entry("CATEGORY", value(row,"id"), value(row,"name"), ""));
-            });
-            catalog.getAsJsonArray("items").forEach(value -> {
-                var row = value.getAsJsonObject();
-                entries.add(new Entry("DISH", value(row,"id"), value(row,"name"), value(row,"description")));
-            });
-            return new Data(entries, api.adminRows("translations").asList().stream().map(row -> row.getAsJsonObject()).toList());
-        }, data -> {
-            var selected = entry.getValue();
-            records = data.translations();
-            entry.getItems().setAll(data.entries());
-            if (selected != null) entry.setValue(data.entries().stream().filter(row -> row.id().equals(selected.id())
-                    && row.type().equals(selected.type())).findFirst().orElse(null));
-            fill();
+        run(this::readTranslations, this::show);
+    }
+
+    private void poll() {
+        if (!working) updates.read(this::readTranslations, data -> {
+            if (data.equals(displayed)) return;
+            if (ManagerRefresh.hasFocus(form) || hasEdits()) {
+                status.setText("Translations changed on the server. Your entries are preserved. Use Refresh translations to review.");
+            } else show(data);
+        }, status::setText);
+    }
+
+    private boolean hasEdits() {
+        return !name.getText().equals(savedName) || !description.getText().equals(savedDescription);
+    }
+
+    private Data readTranslations() throws java.io.IOException, InterruptedException {
+        var catalog = api.catalog();
+        var entries = new ArrayList<Entry>();
+        catalog.getAsJsonArray("categories").forEach(value -> {
+            var row = value.getAsJsonObject();
+            entries.add(new Entry("CATEGORY", value(row,"id"), value(row,"name"), ""));
         });
+        catalog.getAsJsonArray("items").forEach(value -> {
+            var row = value.getAsJsonObject();
+            entries.add(new Entry("DISH", value(row,"id"), value(row,"name"), value(row,"description")));
+        });
+        return new Data(entries, api.adminRows("translations").asList().stream().map(row -> row.getAsJsonObject()).toList());
+    }
+
+    private void show(Data data) {
+        var selected = entry.getValue();
+        records = data.translations();
+        entry.getItems().setAll(data.entries());
+        if (selected != null) entry.setValue(data.entries().stream().filter(row -> row.id().equals(selected.id())
+                && row.type().equals(selected.type())).findFirst().orElse(null));
+        fill();
+        displayed = data;
+        status.setText("");
     }
 
     private void fill() {
@@ -88,6 +116,8 @@ final class TranslationsWorkspace extends VBox {
         source.setText(selected == null ? "" : selected.name() + (selected.description().isBlank() ? "" : "\n" + selected.description()));
         name.setText(current == null ? "" : value(current,"name"));
         description.setText(current == null ? "" : value(current,"description"));
+        savedName = name.getText();
+        savedDescription = description.getText();
         description.setDisable(selected == null || !selected.type().equals("DISH"));
     }
 
@@ -112,10 +142,13 @@ final class TranslationsWorkspace extends VBox {
     }
 
     private <T> void run(Callable<T> task, Consumer<T> done) {
+        updates.cancel();
+        working = true;
         form.setDisable(true);
         refresh.setDisable(true);
         status.setText("Contacting the translation service…");
         AdminWorkspace.background(task, (result, error) -> {
+            working = false;
             form.setDisable(false);
             refresh.setDisable(false);
             if (error == null) { status.setText(""); done.accept(result); }

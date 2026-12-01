@@ -44,11 +44,16 @@ final class StaffWorkspace extends VBox {
     private final Button issueWorkstation = new Button("Issue workstation credential");
     private final Button copyWorkstation = new Button("Copy new workstation credential once");
     private String workstationToken;
+    private record StaffData(com.google.gson.JsonArray accounts, com.google.gson.JsonArray devices) {}
+    private final ManagerRefresh<StaffData> updates;
+    private StaffData displayed;
+    private boolean working;
 
     StaffWorkspace(AdminApi api, Runnable expired) {
         super(10);
         this.api = api;
         this.expired = expired;
+        updates = new ManagerRefresh<>(this, expired, this::poll);
         var heading = new Label("Staff & Security");
         heading.getStyleClass().add("heading");
         username.setPromptText("Username");
@@ -71,7 +76,7 @@ final class StaffWorkspace extends VBox {
                 new FlowPane(12, 8, new VBox(4, usernameLabel, username), new VBox(4, roleLabel, role),
                         new VBox(4, passwordLabel, password)), roleSummary, create);
         form.getStyleClass().add("staff-panel");
-        var accountPanel = new VBox(12, form, refresh, accounts);
+        var accountPanel = new VBox(12, form, accounts);
         var workstationPanel = new VBox(10, new Label("Shared Kitchen workstations"),
                 text("A workstation credential connects this device to the shared Kitchen dashboard. Staff sign in personally for preparation, handoff and other actions assigned to their role."),
                 text("Customer terminals use their own separate credentials."),
@@ -86,7 +91,7 @@ final class StaffWorkspace extends VBox {
             if (selected != workstationTab) clearWorkstationToken();
         });
         status.setWrapText(true);
-        getChildren().addAll(heading, status, areas);
+        getChildren().addAll(heading, refresh, status, areas);
         workstationLabel.setPromptText("Workstation label");
         issueWorkstation.setOnAction(event -> {
             clearWorkstationToken();
@@ -156,22 +161,43 @@ final class StaffWorkspace extends VBox {
     }
 
     private void load() {
-        run(api::staff, accounts -> {
+        run(this::readStaff, this::showStaff);
+    }
+
+    private StaffData readStaff() throws java.io.IOException, InterruptedException {
+        return new StaffData(api.staff(), api.workstations());
+    }
+
+    private void poll() {
+        if (!working) updates.read(this::readStaff, data -> {
+            if (ManagerRefresh.modalOpen(this) || ManagerRefresh.hasFocus(accountList)
+                    || ManagerRefresh.hasFocus(archivedList) || ManagerRefresh.hasFocus(workstationRows)) {
+                if (!data.equals(displayed)) status.setText("Staff data changed. Review it with Refresh staff.");
+            } else {
+                showStaff(data);
+            }
+        }, status::setText);
+    }
+
+    private void showStaff(StaffData data) {
+        if (displayed == null || !displayed.accounts().equals(data.accounts())) {
             accountList.getChildren().clear();
             archivedList.getChildren().clear();
-            accounts.forEach(value -> {
+            data.accounts().forEach(value -> {
                 var account = value.getAsJsonObject();
                 var destination = "ARCHIVED".equals(account.get("state").getAsString()) ? archivedList : accountList;
                 destination.getChildren().add(row(account));
             });
             if (accountList.getChildren().isEmpty()) accountList.getChildren().add(new Label("No current staff accounts."));
             if (archivedList.getChildren().isEmpty()) archivedList.getChildren().add(new Label("No archived staff accounts."));
-            run(api::workstations, workstations -> {
-                workstationRows.getChildren().clear();
-                workstations.forEach(value -> workstationRows.getChildren().add(workstationRow(value.getAsJsonObject())));
-                if (workstations.isEmpty()) workstationRows.getChildren().add(new Label("No shared workstations have been provisioned."));
-            });
-        });
+        }
+        if (displayed == null || !displayed.devices().equals(data.devices())) {
+            workstationRows.getChildren().setAll(data.devices().asList().stream()
+                    .map(value -> workstationRow(value.getAsJsonObject())).toList());
+            if (data.devices().isEmpty()) workstationRows.getChildren().add(new Label("No shared workstations have been provisioned."));
+        }
+        if (!data.equals(displayed)) status.setText("");
+        displayed = data;
     }
 
     private VBox workstationRow(JsonObject workstation) {
@@ -275,6 +301,8 @@ final class StaffWorkspace extends VBox {
     }
 
     private <T> void run(Callable<T> task, Consumer<T> done) {
+        updates.cancel();
+        working = true;
         create.setDisable(true);
         refresh.setDisable(true);
         accountList.setDisable(true);
@@ -283,6 +311,7 @@ final class StaffWorkspace extends VBox {
         issueWorkstation.setDisable(true);
         status.setText("Contacting the staff service…");
         AdminWorkspace.background(task, (result, error) -> {
+            working = false;
             create.setDisable(false);
             refresh.setDisable(false);
             accountList.setDisable(false);

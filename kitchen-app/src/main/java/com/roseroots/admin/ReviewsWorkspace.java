@@ -48,12 +48,17 @@ final class ReviewsWorkspace extends VBox {
     private String nextCursor = "";
     private int page;
     private long generation;
+    private final ManagerRefresh<JsonObject> updates;
+    private JsonObject displayed;
+    private boolean loading;
+    private JsonObject openedReview;
 
     ReviewsWorkspace(AdminApi api, Runnable expired, Runnable top) {
         super(14);
         this.api = api;
         this.expired = expired;
         this.top = top;
+        updates = new ManagerRefresh<>(view, expired, this::poll);
         var food = new FoodFeedbackWorkspace(api, expired);
         var content = new VBox(view);
         var kind = new javafx.scene.control.ToggleGroup();
@@ -142,6 +147,9 @@ final class ReviewsWorkspace extends VBox {
     }
 
     private void fetch(int target) {
+        updates.cancel();
+        loading = true;
+        displayed = null;
         long request = ++generation;
         String parameters = query + (cursors.get(target).isEmpty() ? "" : "&cursor=" + encode(cursors.get(target)));
         previous.setDisable(true);
@@ -155,9 +163,9 @@ final class ReviewsWorkspace extends VBox {
         table.setPlaceholder(progress);
         insights(null);
         AdminWorkspace.background(() -> api.reviews(parameters), (data, failure) -> {
-            if (request != generation || getScene() == null) {
-                return;
-            }
+            if (request != generation) return;
+            loading = false;
+            if (getScene() == null) return;
             if (failure != null) {
                 String message = failureMessage(failure);
                 status.setText(message);
@@ -169,17 +177,42 @@ final class ReviewsWorkspace extends VBox {
                 table.setPlaceholder(label("No reviews loaded.", "muted"));
                 return;
             }
-            page = target;
-            nextCursor = text(data, "nextCursor");
             table.getSortOrder().clear();
-            table.getItems().setAll(rows(data, "items"));
-            table.setPlaceholder(label("No reviews match these filters.", "muted"));
-            status.setText(table.getItems().isEmpty() ? "No matching reviews." : "Connected to shared reviews.");
-            pageIndicator.setText("Page " + (page + 1));
-            previous.setDisable(page == 0);
-            next.setDisable(nextCursor.isBlank());
-            insights(object(data, "insights"));
+            show(data, target);
         });
+    }
+
+    private void poll() {
+        if (loading || query == null) return;
+        int target = page;
+        String parameters = query + (cursors.get(target).isEmpty() ? "" : "&cursor=" + encode(cursors.get(target)));
+        updates.read(() -> api.reviews(parameters), data -> {
+            if (!(data.get("items") instanceof JsonArray)) return;
+            if (openedReview != null) {
+                var current = rows(data, "items").stream()
+                        .filter(row -> text(row, "id").equals(text(openedReview, "id"))).findFirst();
+                if (current.isEmpty() || !current.get().equals(openedReview)) {
+                    detailUpdate.setText("This review changed on the server. Use Back to reviews to open the latest saved version. Your entries are preserved.");
+                }
+            } else show(data, target);
+        }, message -> {
+            if (openedReview == null) status.setText(message);
+            else detailUpdate.setText(message);
+        });
+    }
+
+    private void show(JsonObject data, int target) {
+        if (data.equals(displayed)) return;
+        displayed = data;
+        page = target;
+        nextCursor = text(data, "nextCursor");
+        ManagerRefresh.updateRows(table, rows(data, "items"), row -> text(row, "id"));
+        table.setPlaceholder(label("No reviews match these filters.", "muted"));
+        status.setText(table.getItems().isEmpty() ? "No matching reviews." : "Connected to shared reviews.");
+        pageIndicator.setText("Page " + (page + 1));
+        previous.setDisable(page == 0);
+        next.setDisable(nextCursor.isBlank());
+        insights(object(data, "insights"));
     }
 
     private String failureMessage(Exception failure) {
@@ -244,16 +277,26 @@ final class ReviewsWorkspace extends VBox {
                 ? UNAVAILABLE : empty, "muted") : group;
     }
 
+    private final Label detailUpdate = label("", "muted");
+
     private void detail(JsonObject row) {
         if (row == null) {
             return;
         }
+        updates.cancel();
+        openedReview = row;
+        detailUpdate.setText("");
+        detailUpdate.setWrapText(true);
+        var editor = followUpEditor(row);
+        var initial = ManagerRefresh.values(editor);
         var back = button("Back to reviews", () -> {
+            if (ManagerRefresh.edited(editor, initial) && !ManagerRefresh.confirmReload(this)) return;
+            openedReview = null;
             view.getChildren().setAll(list);
             apply();
             top.run();
         });
-        view.getChildren().setAll(back, panel("Review Details", content(
+        view.getChildren().setAll(back, detailUpdate, panel("Review Details", content(
                 fact("Review identifier", value(row, "id")),
                 fact("Submitted", timestamp(row, "submittedAt")),
                 fact("Rating", stars(row)),
@@ -261,7 +304,7 @@ final class ReviewsWorkspace extends VBox {
                 fact("Table / pickup", value(row, "serviceReference")),
                 fact("Dining session", value(row, "sessionId")),
                 fact("Customer comment", text(row, "comment").isBlank() ? "No comment supplied." : text(row, "comment")))),
-                panel("Management Follow-up", followUpEditor(row)));
+                panel("Management Follow-up", editor));
         top.run();
     }
 

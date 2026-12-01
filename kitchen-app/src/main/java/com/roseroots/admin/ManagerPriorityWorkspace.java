@@ -17,11 +17,17 @@ final class ManagerPriorityWorkspace extends VBox {
     private final Button next = new Button("Next page");
     private final Label status = new Label();
     private String cursor;
+    private String displayedCursor;
+    private final ManagerRefresh<JsonObject> updates;
+    private JsonObject displayed;
+    private java.util.Map<javafx.scene.Node, Object> savedControls = java.util.Map.of();
 
     ManagerPriorityWorkspace(AdminApi api, Runnable expired) {
         super(10);
         this.api = api;
         this.expired = expired;
+        updates = new ManagerRefresh<>(this, expired, this::poll);
+        status.setWrapText(true);
         var heading = new Label("Kitchen priority management");
         heading.getStyleClass().add("heading");
         refresh.setOnAction(event -> load(null));
@@ -31,16 +37,33 @@ final class ManagerPriorityWorkspace extends VBox {
     }
 
     private void load(String requestedCursor) {
-        run(() -> api.priorityQueue(requestedCursor), page -> {
-            orders.getChildren().clear();
-            page.getAsJsonArray("tickets").asList().stream().map(value -> value.getAsJsonObject())
-                    .filter(ticket -> !"READY".equals(ticket.getAsJsonObject("order").get("status").getAsString()))
-                    .forEach(ticket -> orders.getChildren().add(row(ticket)));
-            var nextCursor = page.get("nextCursor");
-            cursor = nextCursor.isJsonNull() ? null : nextCursor.getAsString();
-            next.setDisable(cursor == null);
-            if (orders.getChildren().isEmpty()) status.setText("No waiting or preparing orders on this page.");
-        });
+        run(() -> api.priorityQueue(requestedCursor), page -> show(page, requestedCursor));
+    }
+
+    private void poll() {
+        if (refresh.isDisabled()) return;
+        String requested = displayedCursor;
+        updates.read(() -> api.priorityQueue(requested), page -> {
+            if (page.equals(displayed)) return;
+            if (displayed != null && (ManagerRefresh.edited(orders, savedControls) || ManagerRefresh.hasFocus(orders))) {
+                status.setText("Orders changed. Your reason is preserved. Use Refresh queue to review the latest orders.");
+            } else show(page, requested);
+        }, status::setText);
+    }
+
+    private void show(JsonObject page, String requestedCursor) {
+        displayed = page;
+        displayedCursor = requestedCursor;
+        orders.getChildren().clear();
+        page.getAsJsonArray("tickets").asList().stream().map(value -> value.getAsJsonObject())
+                .filter(ticket -> !"READY".equals(ticket.getAsJsonObject("order").get("status").getAsString()))
+                .forEach(ticket -> orders.getChildren().add(row(ticket)));
+        var nextCursor = page.get("nextCursor");
+        cursor = nextCursor.isJsonNull() ? null : nextCursor.getAsString();
+        next.setDisable(cursor == null);
+        if (orders.getChildren().isEmpty()) status.setText("No waiting or preparing orders on this page.");
+        else status.setText("");
+        savedControls = ManagerRefresh.values(orders);
     }
 
     private FlowPane row(JsonObject ticket) {
@@ -73,6 +96,7 @@ final class ManagerPriorityWorkspace extends VBox {
     }
 
     private <T> void run(Callable<T> request, Consumer<T> done) {
+        updates.cancel();
         refresh.setDisable(true);
         next.setDisable(true);
         orders.setDisable(true);

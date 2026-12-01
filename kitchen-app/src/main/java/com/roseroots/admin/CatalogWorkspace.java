@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import javafx.scene.Node;
 import javafx.scene.control.Alert;
+import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -39,6 +40,14 @@ final class CatalogWorkspace extends VBox {
     private final Map<String, String> sectionNames = new LinkedHashMap<>();
     private final Map<String, String> parents = new LinkedHashMap<>();
     private final List<JsonObject> orderedCategories = new ArrayList<>();
+    private record Loaded(JsonObject catalog, List<JsonObject> stations) {}
+    private final ManagerRefresh<Loaded> updates;
+    private final Button reviewLatest = new Button("Reload latest catalog");
+    private Loaded displayed;
+    private JsonObject editingDish;
+    private Runnable updateListing;
+    private VBox catalogEditor;
+    private Map<Node, Object> savedControls = Map.of();
 
     CatalogWorkspace(AdminApi api, AdminSection section, JsonObject dish, Consumer<JsonObject> openDish,
                      Runnable openMenu, Runnable expired) {
@@ -48,19 +57,28 @@ final class CatalogWorkspace extends VBox {
         this.openDish = openDish;
         this.openMenu = openMenu;
         this.expired = expired;
+        updates = new ManagerRefresh<>(this, expired, this::poll);
+        reviewLatest.setVisible(false);
+        reviewLatest.managedProperty().bind(reviewLatest.visibleProperty());
+        reviewLatest.setOnAction(event -> {
+            if (confirm("Reload latest catalog", "Reload the saved server values? Unsaved catalog entries will be discarded.",
+                    "Reload saved values", false)) {
+                load(editingDish);
+            }
+        });
         var heading = label(section.heading, "heading");
         message.visibleProperty().bind(message.textProperty().isNotEmpty());
         message.managedProperty().bind(message.visibleProperty());
-        getChildren().addAll(heading, message, body);
+        getChildren().addAll(heading, message, reviewLatest, body);
         load(dish);
     }
 
     private void load(JsonObject dish) {
+        updates.cancel();
+        editingDish = dish;
         body.setDisable(true);
         message.setText("Loading catalog…");
-        record Loaded(JsonObject catalog, List<JsonObject> stations) {}
-        AdminWorkspace.background(() -> new Loaded(api.catalog(), section == AdminSection.DISH
-                ? api.adminRows("stations").asList().stream().map(entry -> entry.getAsJsonObject()).toList() : List.of()),
+        AdminWorkspace.background(this::readCatalog,
                 (loaded, failure) -> {
             if (failure != null) {
                 body.setDisable(false);
@@ -68,26 +86,71 @@ final class CatalogWorkspace extends VBox {
                 explain(failure);
                 return;
             }
-            var data = loaded.catalog();
-            currency = text(data, "currency");
-            categories = rows(data, "categories");
-            items = rows(data, "items");
-            sectionNames.clear();
-            parents.clear();
-            orderedCategories.clear();
-            buildTree("", "");
-            message.setText("");
-            body.setDisable(false);
-            Node screen = switch (section) {
-                case MENU -> menu();
-                case CATEGORIES -> categories();
-                case PRICES -> prices();
-                case DISH -> new DishEditor(this, items.stream()
-                        .filter(item -> text(item, "id").equals(text(dish, "id"))).findFirst().orElse(dish), loaded.stations());
-                default -> throw new IllegalStateException("Unexpected catalog section");
-            };
-            body.getChildren().setAll(screen);
+            install(loaded, dish);
         });
+    }
+
+    private Loaded readCatalog() throws java.io.IOException, InterruptedException {
+        return new Loaded(api.catalog(), section == AdminSection.DISH
+                ? api.adminRows("stations").asList().stream().map(entry -> entry.getAsJsonObject()).toList() : List.of());
+    }
+
+    private void poll() {
+        if (body.isDisable()) return;
+        updates.read(this::readCatalog, latest -> {
+            if (latest.equals(displayed)) return;
+            if (updateListing != null && !ManagerRefresh.modalOpen(this) && !editingListing()) {
+                useCatalog(latest.catalog());
+                updateListing.run();
+                displayed = latest;
+                reviewLatest.setVisible(false);
+                message.setText("");
+            } else if (displayed == null && !ManagerRefresh.modalOpen(this)) {
+                install(latest, editingDish);
+            } else {
+                message.setText("New catalog data is available. Your entries are preserved until you reload.");
+                reviewLatest.setVisible(true);
+            }
+        }, message::setText);
+    }
+
+    private boolean editingListing() {
+        return catalogEditor != null && (ManagerRefresh.hasFocus(catalogEditor)
+                || ManagerRefresh.edited(catalogEditor, savedControls));
+    }
+
+    private void replaceCatalogEditor(Node content) {
+        catalogEditor.getChildren().setAll(content);
+        savedControls = ManagerRefresh.values(catalogEditor);
+    }
+
+    private void useCatalog(JsonObject data) {
+        currency = text(data, "currency");
+        categories = rows(data, "categories");
+        items = rows(data, "items");
+        sectionNames.clear();
+        parents.clear();
+        orderedCategories.clear();
+        buildTree("", "");
+    }
+
+    private void install(Loaded loaded, JsonObject dish) {
+        useCatalog(loaded.catalog());
+        displayed = loaded;
+        reviewLatest.setVisible(false);
+        message.setText("");
+        body.setDisable(false);
+        catalogEditor = null;
+        updateListing = null;
+        Node screen = switch (section) {
+            case MENU -> menu();
+            case CATEGORIES -> categories();
+            case PRICES -> prices();
+            case DISH -> new DishEditor(this, items.stream()
+                    .filter(item -> text(item, "id").equals(text(dish, "id"))).findFirst().orElse(dish), loaded.stations());
+            default -> throw new IllegalStateException("Unexpected catalog section");
+        };
+        body.getChildren().setAll(screen);
     }
 
     private void buildTree(String parent, String prefix) {
@@ -116,14 +179,32 @@ final class CatalogWorkspace extends VBox {
                 column("Cuisine", 130, item -> cuisineName(text(item, "cuisine"))),
                 column("Price", 95, this::price), availabilityColumn(120)));
         table.setFixedCellSize(52);
-        Runnable filter = () -> table.getItems().setAll(items.stream().filter(item ->
+        Runnable filter = () -> ManagerRefresh.updateRows(table, items.stream().filter(item ->
                 matches(item, search.getText())
                         && matchesSection(text(item, "categoryId"), selectedCategory(category))
                         && (cuisine.getSelectionModel().getSelectedIndex() == 0
                                 || cuisineName(text(item, "cuisine")).equals(cuisine.getValue()))
                         && (status.getSelectionModel().getSelectedIndex() == 0 || status(item).equals(status.getValue())))
-                .toList());
+                .toList(), item -> text(item, "id"));
         watch(filter, search, category, cuisine, status);
+        var figures = overview(items.size() + " menu items", categories.size() + " categories",
+                outOfStockCount() + " out of stock");
+        updateListing = () -> {
+            String selection = selectedCategory(category);
+            if (!category.isShowing()) {
+                var choices = categoryPicker("All categories", selection);
+                if (!category.getItems().equals(choices.getItems())) {
+                    category.getItems().setAll(choices.getItems());
+                    category.setValue(choices.getValue());
+                }
+            }
+            filter.run();
+            var counts = List.of(items.size(), categories.size(), outOfStockCount());
+            for (int index = 0; index < counts.size(); index++) {
+                var card = (VBox) figures.getChildren().get(index);
+                ((Label) card.getChildren().getLast()).setText(counts.get(index).toString());
+            }
+        };
         var add = button("Add Dish", () -> openDish.accept(null));
         var edit = button("Edit Dish", () -> openDish.accept(table.getSelectionModel().getSelectedItem()));
         var archive = button("Archive", () -> archive(table.getSelectionModel().getSelectedItem()));
@@ -133,10 +214,11 @@ final class CatalogWorkspace extends VBox {
                 archive.setText(archived(item) ? "Restore" : "Archive"));
         var controls = new FlowPane(10, 8, search, category, cuisine, status);
         var actions = new FlowPane(10, 8, add, edit, archive, button("Refresh", () -> load(null)));
-        return new VBox(14, overview(items.size() + " menu items",
-                categories.size() + " categories",
-                items.stream().filter(item -> status(item).equals("Out of stock")).count() + " out of stock"),
-                panel("Menu items", content(controls, table, actions)));
+        return new VBox(14, figures, panel("Menu items", content(controls, table, actions)));
+    }
+
+    private long outOfStockCount() {
+        return items.stream().filter(item -> status(item).equals("Out of stock")).count();
     }
 
     private Node categories() {
@@ -148,20 +230,25 @@ final class CatalogWorkspace extends VBox {
                 column("Items", 55, row -> text(row, "itemCount")), column("Order", 60, row -> text(row, "displayOrder")),
                 column("Status", 85, row -> words(text(row, "status")))));
         var editor = new VBox();
-        Runnable apply = () -> table.getItems().setAll(orderedCategories.stream().filter(row ->
+        catalogEditor = editor;
+        Runnable apply = () -> ManagerRefresh.updateRows(table, orderedCategories.stream().filter(row ->
                 matchesText(sectionName(text(row, "id")), search.getText())
                 && (filter.getSelectionModel().getSelectedIndex() == 0
-                        || words(text(row, "status")).equals(filter.getValue()))).toList());
+                        || words(text(row, "status")).equals(filter.getValue()))).toList(), row -> text(row, "id"));
         watch(apply, search, filter);
         table.getSelectionModel().selectedItemProperty().addListener((obs, old, row) -> {
             if (row != null) {
-                editor.getChildren().setAll(categoryEditor(row));
+                replaceCatalogEditor(categoryEditor(row));
             }
         });
-        editor.getChildren().setAll(categoryEditor(null));
+        replaceCatalogEditor(categoryEditor(null));
+        updateListing = () -> {
+            apply.run();
+            replaceCatalogEditor(categoryEditor(table.getSelectionModel().getSelectedItem()));
+        };
         Runnable create = () -> {
             table.getSelectionModel().clearSelection();
-            editor.getChildren().setAll(categoryEditor(null));
+            replaceCatalogEditor(categoryEditor(null));
         };
         var controls = new FlowPane(10, 8, search, filter);
         var actions = new FlowPane(10, 8, button("New Section", create), button("Refresh", () -> load(null)));
@@ -216,15 +303,24 @@ final class CatalogWorkspace extends VBox {
         table.getColumns().setAll(List.of(column("Menu item", 155, item -> text(item, "name")),
                 column("Category", 130, item -> sectionName(text(item, "categoryId"))),
                 column("Price", 85, this::price), availabilityColumn(115)));
-        Runnable apply = () -> table.getItems().setAll(items.stream().filter(item -> matches(item, search.getText())).toList());
+        Runnable apply = () -> ManagerRefresh.updateRows(table,
+                items.stream().filter(item -> matches(item, search.getText())).toList(), item -> text(item, "id"));
         watch(apply, search);
-        var editor = new VBox(panel("Update Price & Availability",
-                content(label("Select a dish to update its price or stock status.", "muted"))));
+        var placeholder = panel("Update Price & Availability",
+                content(label("Select a dish to update its price or stock status.", "muted")));
+        var editor = new VBox();
+        catalogEditor = editor;
+        replaceCatalogEditor(placeholder);
         table.getSelectionModel().selectedItemProperty().addListener((obs, old, item) -> {
             if (item != null) {
-                editor.getChildren().setAll(tradingEditor(item));
+                replaceCatalogEditor(tradingEditor(item));
             }
         });
+        updateListing = () -> {
+            apply.run();
+            var selected = table.getSelectionModel().getSelectedItem();
+            replaceCatalogEditor(selected == null ? placeholder : tradingEditor(selected));
+        };
         var left = panel("Menu Prices & Stock", content(new FlowPane(10, 8, search,
                 button("Refresh", () -> load(null))), table));
         left.setPrefWidth(540);
@@ -297,6 +393,7 @@ final class CatalogWorkspace extends VBox {
     }
 
     private void save(String method, String path, JsonObject payload, PhotoDraft photo, Runnable success) {
+        updates.cancel();
         body.setDisable(true);
         message.setText(photo == null ? "Saving changes…" : "Uploading photo and saving dish…");
         AdminWorkspace.background(() -> {

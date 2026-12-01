@@ -49,12 +49,18 @@ final class OperationsWorkspace extends VBox {
     private String nextCursor;
     private String currency = "";
     private long revision;
+    private final ManagerRefresh<JsonObject> updates;
+    private Runnable liveDetails;
+    private boolean loading;
+    private JsonObject displayedSummary;
+    private List<String> displayedMethods;
 
     OperationsWorkspace(AdminApi api, Runnable expired, Runnable scrollToTop) {
         super(12);
         this.api = api;
         this.expired = expired;
         this.scrollToTop = scrollToTop;
+        updates = new ManagerRefresh<>(this, expired, this::poll);
         getChildren().addAll(label("Orders & Payments", "heading"),
                 label("Monitor table and pickup orders, historical bills, and read-only payment activity.", "muted"), screen);
         screen.getChildren().setAll(list);
@@ -150,6 +156,8 @@ final class OperationsWorkspace extends VBox {
     }
 
     private void fetch(int target) {
+        updates.cancel();
+        loading = true;
         long request = ++revision;
         var selectedFilters = filters;
         String cursor = cursors.get(target);
@@ -162,9 +170,9 @@ final class OperationsWorkspace extends VBox {
         status.setText("Loading orders and payments…");
         orders.setPlaceholder(loading());
         AdminWorkspace.background(() -> api.orders(selectedFilters, cursor), (loaded, failure) -> {
-            if (!current(request)) {
-                return;
-            }
+            if (request != revision) return;
+            loading = false;
+            if (getScene() == null) return;
             if (failure != null) {
                 String message = explain(failure);
                 status.setText(message);
@@ -177,18 +185,46 @@ final class OperationsWorkspace extends VBox {
                 orders.setPlaceholder(label(message, "muted"));
                 return;
             }
-            currency = text(loaded, "currency");
-            pageIndex = target;
-            nextCursor = text(loaded, "nextCursor");
-            syncMethods(strings(loaded, "paymentMethods"));
-            renderMetrics(object(loaded, "summary"));
-            orders.getItems().setAll(rows(loaded, "items"));
-            orders.setPlaceholder(label("No orders match these filters.", "muted"));
-            status.setText(orders.getItems().isEmpty() ? "No matching orders." : "Connected to shared services.");
-            pageLabel.setText("Page " + (pageIndex + 1));
-            previous.setDisable(pageIndex == 0);
-            next.setDisable(nextCursor.isBlank());
+            updateList(loaded, target);
         });
+    }
+
+    private void updateList(JsonObject loaded, int target) {
+        currency = text(loaded, "currency");
+        pageIndex = target;
+        nextCursor = text(loaded, "nextCursor");
+        var methods = strings(loaded, "paymentMethods");
+        if (!paymentMethod.isShowing() && !methods.equals(displayedMethods)) {
+            syncMethods(methods);
+            displayedMethods = methods;
+        }
+        var summary = object(loaded, "summary");
+        if (!java.util.Objects.equals(displayedSummary, summary) || metrics.getChildren().isEmpty()) {
+            renderMetrics(summary);
+            displayedSummary = summary;
+        }
+        var incoming = rows(loaded, "items");
+        var items = orders.getItems();
+        ManagerRefresh.updateRows(orders, incoming, row -> text(row, "id"));
+        orders.setPlaceholder(label("No orders match these filters.", "muted"));
+        status.setText(items.isEmpty() ? "No matching orders." : "Connected to shared services.");
+        pageLabel.setText("Page " + (pageIndex + 1));
+        previous.setDisable(pageIndex == 0);
+        next.setDisable(nextCursor.isBlank());
+    }
+
+    private void poll() {
+        if (loading) return;
+        if (liveDetails != null) {
+            liveDetails.run();
+            return;
+        }
+        var selected = filters;
+        int target = pageIndex;
+        String cursor = cursors.get(target);
+        updates.read(() -> api.orders(selected, cursor), data -> {
+            if (data.get("items") instanceof com.google.gson.JsonArray) updateList(data, target);
+        }, status::setText);
     }
 
     private void openOrder(JsonObject selected) {
@@ -200,30 +236,45 @@ final class OperationsWorkspace extends VBox {
             return;
         }
         var back = button("Back to orders", () -> {
+            updates.cancel();
+            liveDetails = null;
+            loading = false;
             revision++;
             screen.getChildren().setAll(list);
             scrollToTop.run();
         });
         var body = new VBox(12, loading());
-        screen.getChildren().setAll(back, body);
+        var connection = label("", "muted");
+        screen.getChildren().setAll(back, connection, body);
         scrollToTop.run();
         long request = ++revision;
+        updates.cancel();
+        loading = true;
+        JsonObject[] shown = {null};
+        java.util.function.Consumer<JsonObject> show = detail -> {
+            if (detail.equals(shown[0]) || windowHasModal()) return;
+            shown[0] = detail;
+            body.getChildren().setAll(new OperationsDetails(detail, scrollToTop, (receipt, session) ->
+                    new ReceiptRecoveryWorkspace(getScene().getWindow(), api, receipt, session).show()));
+        };
+        liveDetails = () -> updates.read(() -> api.order(id), show, connection::setText);
         AdminWorkspace.background(() -> api.order(id), (detail, failure) -> {
-            if (!current(request)) {
-                return;
-            }
+            if (request != revision) return;
+            loading = false;
+            if (getScene() == null) return;
             if (failure != null) {
                 body.getChildren().setAll(label(explain(failure), "feedback"),
                         button("Retry details", () -> openOrder(selected)));
             } else {
-                body.getChildren().setAll(new OperationsDetails(detail, scrollToTop, (receipt, session) ->
-                        new ReceiptRecoveryWorkspace(getScene().getWindow(), api, receipt, session).show()));
+                show.accept(detail);
             }
         });
     }
 
-    private boolean current(long request) {
-        return request == revision && getScene() != null;
+    private boolean windowHasModal() {
+        return javafx.stage.Window.getWindows().stream().anyMatch(window -> window != getScene().getWindow()
+                && window.isShowing() && window instanceof javafx.stage.Stage stage
+                && stage.getOwner() == getScene().getWindow());
     }
 
     private String explain(Exception failure) {
