@@ -2350,7 +2350,7 @@ class OrderingPostgresTest {
                 INSERT INTO catalog_item (id, category_id, name, description, cuisine, price, serving_size, ingredients,
                     allergens, dietary_tags, prep_minutes, kitchen_station, availability, archived,
                     customization_groups, display_order)
-                VALUES (:id, (SELECT id FROM catalog_category WHERE name = 'Drinks'), 'Test tea', 'A fixture dish',
+                VALUES (:id, (SELECT id FROM catalog_category WHERE name = 'Beverages'), 'Test tea', 'A fixture dish',
                     'INTERNATIONAL', 210.25, '250 ml', '["Tea","Milk"]', '["MILK"]', '[]', 10, 'Drinks',
                     'AVAILABLE', false, '[{"id":"sweetener","name":"Sweetener","selection":"EXTRA","minimum":0,
                     "maximum":1,"choices":[{"id":"honey","name":"Honey","priceAdjustment":10}]}]', 0)
@@ -3038,18 +3038,32 @@ class OrderingPostgresTest {
             String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
             var body = object().put("targetType", "DISH").put("targetId", menu.toString()).put("locale", "ar")
                     .put("name", "شاي").put("description", "مشروب ساخن").put("expectedVersion", 0);
+            body.putObject("content").put("ingredient/Tea", "شاي")
+                    .put("customization/sweetener", "مُحلٍ")
+                    .put("choice/sweetener/honey", "عسل");
             assertEquals(1, configWrite(manager, csrf, "/translations", body, 200).path("version").asInt());
             configWrite(manager, csrf, "/translations", body, 409);
             var visible = json(send(null, "GET", "/menu-translations", null, null), 200).path("translations");
             assertTrue(visible.valueStream().anyMatch(row -> row.path("targetId").asText().equals(menu.toString())
-                    && row.path("name").asText().equals("شاي")));
+                    && row.path("name").asText().equals("شاي")
+                    && row.path("content").path("ingredient/Tea").asText().equals("شاي")));
+            var oldClientUpdate = body.deepCopy().put("expectedVersion", 1).put("name", "شاي جديد");
+            oldClientUpdate.remove("content");
+            assertEquals(2, configWrite(manager, csrf, "/translations", oldClientUpdate, 200).path("version").asInt());
+            var retained = json(send(null, "GET", "/menu-translations", null, null), 200).path("translations");
+            assertTrue(retained.valueStream().anyMatch(row -> row.path("targetId").asText().equals(menu.toString())
+                    && row.path("name").asText().equals("شاي جديد")
+                    && row.path("content").path("ingredient/Tea").asText().equals("شاي")));
             var swahili = body.deepCopy().put("locale", "sw").put("name", "Chai").put("description", "Kinywaji cha moto");
+            swahili.putObject("content").put("ingredient/Tea", "Chai")
+                    .put("customization/sweetener", "Kiongeza utamu")
+                    .put("choice/sweetener/honey", "Asali");
             assertEquals(1, configWrite(manager, csrf, "/translations", swahili, 200).path("version").asInt());
             assertTrue(json(send(null, "GET", "/menu-translations", null, null), 200).path("translations").valueStream()
                     .anyMatch(row -> row.path("targetId").asText().equals(menu.toString())
                             && row.path("locale").asText().equals("sw") && row.path("name").asText().equals("Chai")));
             assertEquals("Test tea", db.sql("SELECT name FROM catalog_item WHERE id=:id").param("id", menu).query(String.class).single());
-            assertEquals(2L, db.sql("SELECT count(*) FROM catalog_translation_audit WHERE target_id=:id")
+            assertEquals(3L, db.sql("SELECT count(*) FROM catalog_translation_audit WHERE target_id=:id")
                     .param("id", menu).query(Long.class).single());
             assertEquals(401, send(STAFF_TOKEN, "GET", "/admin/translations", null, null).statusCode());
         }

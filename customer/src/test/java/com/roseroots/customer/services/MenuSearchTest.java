@@ -70,6 +70,10 @@ class MenuSearchTest {
     void parentCategoryIncludesDrinkSubcategoriesAndPriceSortUsesNumericValue() {
         assertEquals(6, ids(catalog, "drinks", Filters.defaults()).size());
         assertEquals(List.of("hibiscus-tea", "mango-juice"), ids(catalog, "cold-drinks", Filters.defaults()));
+        assertEquals("Main Dishes", catalog.category("main-courses").name().in(Locale.ENGLISH));
+        assertEquals("Beverages", catalog.category("drinks").name().in(Locale.ENGLISH));
+        assertEquals("Vinywaji vya Moto",
+                catalog.category("hot-drinks").name().in(Locale.forLanguageTag("sw")));
 
         var sort = new Filters("", Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Sort.PRICE_ASC);
         assertEquals(List.of("spiced-chai", "ethiopian-coffee"), ids(catalog, "hot-drinks", sort));

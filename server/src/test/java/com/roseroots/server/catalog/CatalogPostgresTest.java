@@ -66,10 +66,24 @@ class CatalogPostgresTest {
     void seedsCategoriesAndGuardsManagerRoutes() throws Exception {
         try (var client = client()) {
             var list = json(200, request(server, client, "GET", "/categories", null, false));
-            for (String seeded : new String[]{"Starters", "Main Courses", "Desserts", "Drinks",
+            for (String seeded : new String[]{"Starters", "Main Dishes", "Desserts", "Beverages",
                     "Hot Drinks", "Cold Drinks", "Shakes"}) {
                 assertTrue(list.toString().contains("\"" + seeded + "\""));
             }
+            assertTrue(list.valueStream().anyMatch(row -> row.path("id").asText()
+                    .equals("00000000-0000-0000-0000-000000000002")
+                    && row.path("name").asText().equals("Main Dishes")));
+            assertTrue(list.valueStream().anyMatch(row -> row.path("id").asText()
+                    .equals("00000000-0000-0000-0000-000000000004")
+                    && row.path("name").asText().equals("Beverages")));
+            var translations = json(200, request(server, client, "GET", "/menu-translations", null, false))
+                    .path("translations");
+            assertTrue(translations.valueStream().anyMatch(row -> row.path("targetId").asText()
+                    .equals("00000000-0000-0000-0000-000000000002") && row.path("locale").asText().equals("ar")
+                    && row.path("name").asText().equals("الأطباق الرئيسية")));
+            assertTrue(translations.valueStream().anyMatch(row -> row.path("targetId").asText()
+                    .equals("00000000-0000-0000-0000-000000000004") && row.path("locale").asText().equals("sw")
+                    && row.path("name").asText().equals("Vinywaji")));
             assertEquals(401, request(server, client, "GET", "/admin/catalog", null, false).statusCode());
             assertEquals(401, request(server, client, "POST", "/admin/categories",
                     section("Anonymous", null, "VISIBLE"), true).statusCode());
@@ -485,7 +499,7 @@ class CatalogPostgresTest {
     void customerImportIsReadOnlyUntilAppliedAndPreservesManagerEditsAndPhotoIdentity() throws Exception {
         var photo = imageDirectory.resolve("import-subject.png");
         Files.write(photo, image("png", 111, 23));
-        var sections = java.util.List.of(new CatalogImportService.Section("drinks", null, "Drinks", 40),
+        var sections = java.util.List.of(new CatalogImportService.Section("drinks", null, "Beverages", 40),
                 new CatalogImportService.Section("hot-drinks", "drinks", "Hot Drinks", 10));
         var details = new CatalogData.SourceDetails("Source summary", "MILD", java.util.List.of(),
                 java.util.List.of(CatalogData.Allergen.MILK), java.util.List.of(CatalogData.Allergen.NUTS),

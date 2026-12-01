@@ -24,9 +24,9 @@ import java.util.concurrent.CompletionStage;
 public final class MockMenuService implements MenuService {
     private static final MenuCatalog CATALOG = new MenuCatalog(List.of(
             category("starters", null, "Starters", "مقبلات", "መክሰስ", "Vitafunwa"),
-            category("main-courses", null, "Main Courses", "الأطباق الرئيسية", "ዋና ምግቦች", "Vyakula Vikuu"),
+            category("main-courses", null, "Main Dishes", "الأطباق الرئيسية", "ዋና ምግቦች", "Vyakula Vikuu"),
             category("desserts", null, "Desserts", "حلويات", "ጣፋጭ ምግቦች", "Vitindamlo"),
-            category("drinks", null, "Drinks", "مشروبات", "መጠጦች", "Vinywaji"),
+            category("drinks", null, "Beverages", "المشروبات", "መጠጦች", "Vinywaji"),
             category("hot-drinks", "drinks", "Hot Drinks", "مشروبات ساخنة", "ትኩስ መጠጦች", "Vinywaji vya Moto"),
             category("cold-drinks", "drinks", "Cold Drinks", "مشروبات باردة", "ቀዝቃዛ መጠጦች", "Vinywaji Baridi"),
             category("shakes", "drinks", "Shakes", "ميلك شيك", "ሚልክሼክ", "Shakes")),

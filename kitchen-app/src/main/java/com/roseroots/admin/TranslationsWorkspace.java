@@ -2,19 +2,23 @@ package com.roseroots.admin;
 
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.VBox;
 
 final class TranslationsWorkspace extends VBox {
-    private record Entry(String type, String id, String name, String description) {
+    private record ContentField(String key, String label, String source) {}
+    private record Entry(String type, String id, String name, String description, List<ContentField> contentFields) {
         @Override public String toString() { return (type.equals("DISH") ? "Dish · " : "Category · ") + name; }
     }
     private record Language(String code, String name) {
@@ -30,6 +34,10 @@ final class TranslationsWorkspace extends VBox {
     private final Label status = new Label();
     private final TextField name = new TextField();
     private final TextArea description = new TextArea();
+    private final Label contentHeading = new Label("Ingredient and customization translations");
+    private final VBox contentFields = new VBox(8);
+    private final ScrollPane contentScroll = new ScrollPane(contentFields);
+    private final Map<String, TextField> contentEditors = new LinkedHashMap<>();
     private final Button save = new Button("Save translation");
     private final Button refresh = new Button("Refresh translations");
     private final VBox form;
@@ -57,13 +65,18 @@ final class TranslationsWorkspace extends VBox {
         description.setPromptText("Translated description");
         description.setWrapText(true);
         description.setPrefRowCount(4);
+        contentScroll.setFitToWidth(true);
+        contentScroll.setPrefViewportHeight(220);
+        contentScroll.setMaxHeight(280);
+        contentScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         source.setWrapText(true);
         save.disableProperty().bind(entry.valueProperty().isNull());
         save.setOnAction(event -> save());
         refresh.setOnAction(event -> {
             if (!hasEdits() || ManagerRefresh.confirmReload(this)) load();
         });
-        form = new VBox(8, new FlowPane(8,5,entry,language), source, name, description, save);
+        form = new VBox(8, new FlowPane(8,5,entry,language), source, name, description,
+                contentHeading, contentScroll, save);
         getChildren().addAll(heading, new Label("Blank translations use the catalog's base text."), refresh, status, form);
         load();
     }
@@ -90,11 +103,33 @@ final class TranslationsWorkspace extends VBox {
         var entries = new ArrayList<Entry>();
         catalog.getAsJsonArray("categories").forEach(value -> {
             var row = value.getAsJsonObject();
-            entries.add(new Entry("CATEGORY", value(row,"id"), value(row,"name"), ""));
+            entries.add(new Entry("CATEGORY", value(row,"id"), value(row,"name"), "", List.of()));
         });
         catalog.getAsJsonArray("items").forEach(value -> {
             var row = value.getAsJsonObject();
-            entries.add(new Entry("DISH", value(row,"id"), value(row,"name"), value(row,"description")));
+            var fields = new ArrayList<ContentField>();
+            if (row.has("ingredients") && row.get("ingredients").isJsonArray()) {
+                row.getAsJsonArray("ingredients").forEach(ingredient -> {
+                    String sourceText = ingredient.getAsString();
+                    fields.add(new ContentField("ingredient/" + sourceText, "Ingredient", sourceText));
+                });
+            }
+            if (row.has("customizationGroups") && row.get("customizationGroups").isJsonArray()) {
+                row.getAsJsonArray("customizationGroups").forEach(groupValue -> {
+                    var group = groupValue.getAsJsonObject();
+                    String groupId = value(group, "id");
+                    fields.add(new ContentField("customization/" + groupId, "Customization",
+                            value(group, "name")));
+                    if (group.has("choices") && group.get("choices").isJsonArray()) {
+                        group.getAsJsonArray("choices").forEach(choiceValue -> {
+                            var choice = choiceValue.getAsJsonObject();
+                            fields.add(new ContentField("choice/" + groupId + "/" + value(choice, "id"),
+                                    "Option", value(choice, "name")));
+                        });
+                    }
+                });
+            }
+            entries.add(new Entry("DISH", value(row,"id"), value(row,"name"), value(row,"description"), fields));
         });
         return new Data(entries, api.adminRows("translations").asList().stream().map(row -> row.getAsJsonObject()).toList());
     }
@@ -116,6 +151,26 @@ final class TranslationsWorkspace extends VBox {
         source.setText(selected == null ? "" : selected.name() + (selected.description().isBlank() ? "" : "\n" + selected.description()));
         name.setText(current == null ? "" : value(current,"name"));
         description.setText(current == null ? "" : value(current,"description"));
+        contentFields.getChildren().clear();
+        contentEditors.clear();
+        var savedContent = current != null && current.get("content") instanceof JsonObject content
+                ? content : new JsonObject();
+        if (selected != null) {
+            for (var field : selected.contentFields()) {
+                var input = new TextField(savedContent.has(field.key())
+                        ? savedContent.get(field.key()).getAsString() : "");
+                input.setPromptText("Translated text");
+                input.setAccessibleText(field.label() + ": " + field.source());
+                var label = new Label(field.label() + ": " + field.source());
+                label.setWrapText(true);
+                contentFields.getChildren().addAll(label, input);
+                contentEditors.put(field.key(), input);
+            }
+        }
+        contentHeading.setVisible(!contentEditors.isEmpty());
+        contentHeading.setManaged(contentHeading.isVisible());
+        contentScroll.setVisible(!contentEditors.isEmpty());
+        contentScroll.setManaged(contentScroll.isVisible());
         savedName = name.getText();
         savedDescription = description.getText();
         description.setDisable(selected == null || !selected.type().equals("DISH"));
@@ -131,6 +186,9 @@ final class TranslationsWorkspace extends VBox {
         body.addProperty("name", name.getText());
         body.addProperty("description", selected.type().equals("DISH") ? description.getText() : "");
         body.addProperty("expectedVersion", previous == null ? 0 : previous.get("version").getAsLong());
+        var translatedContent = new JsonObject();
+        body.add("content", translatedContent);
+        contentEditors.forEach((key, editor) -> translatedContent.addProperty(key, editor.getText().strip()));
         run(() -> api.adminWrite("translations", "PATCH", body, 200), saved -> load());
     }
 
