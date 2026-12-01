@@ -1188,19 +1188,60 @@ class OrderingPostgresTest {
             json(send(chefs.get(0), "POST", allRoute, object().put("quantity", 14).put("expectedVersion", 1), null), 200);
             assertEquals(14, get(chefs.get(0), allRoute, 200).at("/allocations/0/quantity").asInt());
 
-            var held = draft(session, menu);
-            held.withObject("/visitAllergy").put("kind", "DISCLOSED").putArray("allergens").add("SOY");
-            var heldQuote = json(send(terminal, "POST", "/order-quotes", held, null), 200);
-            var heldOrder = json(send(terminal, "POST", "/orders", submitBody(held, heldQuote), UUID.randomUUID()), 201);
-            String heldRoute = "/kitchen/items/" + heldOrder.at("/lines/0/id").asText();
-            var heldTicket = get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("tickets").valueStream()
-                    .filter(entry -> heldOrder.path("id").asText().equals(entry.at("/order/id").asText()))
-                    .findFirst().orElseThrow();
-            assertEquals("PENDING_ALLERGY_REVIEW", heldTicket.at("/order/lines/0/allergyReviewStatus").asText());
-            assertTrue(heldTicket.at("/order/visitAllergy/allergens").isEmpty());
-            assertTrue(heldTicket.at("/order/lines/0/allergyRisk/ingredientMatches").isEmpty());
+            var mixedDraft = draft(session, menu);
+            ((ObjectNode) mixedDraft.at("/lines/0")).put("quantity", 2);
+            var heldLine = (ObjectNode) draft(session, menu).at("/lines/0");
+            heldLine.withObject("/allergy").put("kind", "DISCLOSED").putArray("allergens").add("FISH");
+            mixedDraft.withArray("lines").add(heldLine);
+            var mixedQuote = json(send(terminal, "POST", "/order-quotes", mixedDraft, null), 200);
+            var mixedOrder = json(send(terminal, "POST", "/orders", submitBody(mixedDraft, mixedQuote), UUID.randomUUID()), 201);
+            String mixedId = mixedOrder.path("id").asText();
+            var originalHeld = mixedOrder.at("/lines/1");
+            String heldId = originalHeld.path("id").asText();
+            String heldRoute = "/kitchen/items/" + heldId;
+            String eligibleRoute = "/kitchen/items/" + mixedOrder.at("/lines/0/id").asText() + "/allocations";
+            assertEquals(mixedOrder.at("/lines/0/pricing/name"), originalHeld.at("/pricing/name"));
+            assertEquals("PENDING_ALLERGY_REVIEW", originalHeld.path("allergyReviewStatus").asText());
+            assertEquals("RECEIVED", originalHeld.path("preparationStatus").asText());
+            var waiterTicket = get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("tickets").valueStream()
+                    .filter(entry -> mixedId.equals(entry.at("/order/id").asText())).findFirst().orElseThrow();
+            assertEquals("PENDING_ALLERGY_REVIEW", waiterTicket.at("/order/lines/1/allergyReviewStatus").asText());
+            assertTrue(waiterTicket.at("/order/lines/1/allergyRisk/ingredientMatches").isEmpty());
+
             var one = object().put("quantity", 1).put("expectedVersion", 1);
-            problem(send(chefs.get(0), "POST", heldRoute + "/allocations", one, null), 409, "REVIEW_REQUIRED");
+            var eligibleClaim = client.sendAsync(http(chefs.get(0), "POST", eligibleRoute, one, null),
+                    HttpResponse.BodyHandlers.ofString());
+            var blockedClaim = client.sendAsync(http(chefs.get(1), "POST", heldRoute + "/allocations", one, null),
+                    HttpResponse.BodyHandlers.ofString());
+            json(eligibleClaim.get(10, TimeUnit.SECONDS), 200);
+            problem(blockedClaim.get(10, TimeUnit.SECONDS), 409, "REVIEW_REQUIRED");
+            assertEquals(originalHeld, get(terminal, "/orders/" + mixedId, 200).at("/lines/1"));
+            json(send(chefs.get(1), "POST", eligibleRoute, one.deepCopy().put("expectedVersion", 2), null), 200);
+
+            String firstUnit = eligibleRoute + "/" + get(chefs.get(0), eligibleRoute, 200).at("/allocations/0/id").asText();
+            String secondUnit = eligibleRoute + "/" + get(chefs.get(1), eligibleRoute, 200).at("/allocations/0/id").asText();
+            var start = object().put("action", "STARTED").put("expectedVersion", 1);
+            var releaseUnit = object().put("action", "RELEASED").put("expectedVersion", 1);
+            problem(send(chefs.get(1), "PATCH", firstUnit, start, null), 403, "FORBIDDEN");
+            problem(send(chefs.get(0), "PATCH", heldRoute + "/allocations/" + firstUnit.substring(firstUnit.lastIndexOf('/') + 1),
+                    start, null), 409, "REVIEW_REQUIRED");
+            var starting = client.sendAsync(http(chefs.get(0), "PATCH", firstUnit, start, null), HttpResponse.BodyHandlers.ofString());
+            var releasing = client.sendAsync(http(chefs.get(1), "PATCH", secondUnit, releaseUnit, null), HttpResponse.BodyHandlers.ofString());
+            json(starting.get(10, TimeUnit.SECONDS), 200);
+            json(releasing.get(10, TimeUnit.SECONDS), 200);
+            var onStart = get(terminal, "/orders/" + mixedId, 200);
+            assertEquals(1, onStart.at("/lines/0/quantityProgress/preparing").asInt());
+            assertEquals(1, onStart.at("/lines/0/quantityProgress/available").asInt());
+            assertEquals(originalHeld, onStart.at("/lines/1"));
+            json(send(chefs.get(0), "PATCH", firstUnit, object().put("action", "READY").put("expectedVersion", 2), null), 200);
+            var partial = get(terminal, "/orders/" + mixedId, 200);
+            assertEquals(1, partial.at("/lines/0/quantityProgress/ready").asInt());
+            assertEquals("PREPARING", partial.path("status").asText());
+            assertEquals(originalHeld, partial.at("/lines/1"));
+            assertEquals(0, db.sql("SELECT count(*) FROM order_item_allocation WHERE item_id=CAST(:id AS uuid)")
+                    .param("id", heldId).query(Integer.class).single());
+            problem(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + mixedId + "/handoff",
+                    transition("SERVED", partial.path("version").asInt()), null), 409, "INVALID_TRANSITION");
             json(send(chefs.get(0), "POST", heldRoute + "/allergy-review",
                     object().put("decision", "DECLINE").put("reason", "Fixture cannot clear risk").put("expectedVersion", 1), null), 200);
             problem(send(chefs.get(0), "POST", heldRoute + "/allocations", one.put("expectedVersion", 2), null),

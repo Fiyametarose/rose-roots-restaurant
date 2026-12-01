@@ -62,6 +62,13 @@ Task 3 passed 201 Java 21 tests with disposable PostgreSQL 17, with zero failure
 
 A fresh local clone at the final implementation commit built all modules and packaged both desktop applications under Java 21. All 195 tests passed with disposable PostgreSQL 17, with zero failures and zero skips. The Customer JAR matched byte for byte. Kitchen CSS and server migration text differed only in local line endings. Other JAR entries matched.
 
+## Task 4 connected workflow regression
+
+- The earlier isolated test server logged a class-loading failure while handling Assistance. The recheck used a private copy of the packaged server JAR. Windows HTTPS run `19fe0f1a` deliberately dropped a committed Napkins response, retried the same request and checked that only one Napkins record existed. Other Request and Report an Order Delay also persisted before the Waiter started duty and were visible after a server restart. The Waiter acknowledged, responded to, and resolved the delay. No RUSH marker was set.
+- The packaged run showed two Editable Tea lines with distinct Ready and allergy-held states. The approval dialog required explicit ingredient and cross-contact confirmation, and the decline dialog saved a reason. The Waiter served once the held line was declined. The Customer observed Served and obtained a V37 receipt before retrospective Manager acknowledgment.
+- The Java 21 suite passed 202 tests on disposable PostgreSQL 17. Its quantity regression compared the entire untouched Fish-allergy line across concurrent Chef claim, start, release and ready actions. It verified zero allocations against the held line and rejected cross-line actions and a premature handoff. A separate synchronization test confirmed a handoff queued during polling sent one write. Packaged run `7bc72027` verified that a single claimed unit of Editable Tea advanced through Preparing and Ready while a separate Editable Tea with a Fish declaration stayed at version 1, Received, and unallocated. Customer showed Partially ready.
+- Packaged HTTPS run `bfcac924` verified Takeaway Assistance choices and the pickup reference in the Waiter queue. The Waiter confirmed pickup once, PostgreSQL stored one COLLECTED handoff, and Customer observed Collected. The affected register entries remain Partial where the complete layout, keyboard, Supervisor reassignment, or safety acceptance matrix has not been rerun.
+
 ## Delivery order
 
 1. Food safety and Chef accountability (8–10, safety portion of 16). Preserve the distinction between known conflicts and unverified data before extending the catalog model.

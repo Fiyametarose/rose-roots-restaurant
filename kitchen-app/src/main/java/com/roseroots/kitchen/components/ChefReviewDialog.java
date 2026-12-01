@@ -28,11 +28,12 @@ public final class ChefReviewDialog {
             notice.showAndWait();
             return;
         }
-        String affected = item.quantity() + " units | " + item.name();
+        String affected = item.quantity() + (item.quantity() == 1 ? " unit | " : " units | ") + item.name();
         if (approve) {
             var dialog = new Alert(Alert.AlertType.CONFIRMATION, "", ButtonType.OK, ButtonType.CANCEL);
             var ingredients = new Label("Check every affected unit. If you cannot verify the ingredients or control cross-contact, decline the item.");
             ingredients.setWrapText(true);
+            ingredients.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
             var crossContact = new javafx.scene.control.CheckBox(
                     "I verified the ingredients and can control cross-contact for this item.");
             crossContact.setWrapText(true);

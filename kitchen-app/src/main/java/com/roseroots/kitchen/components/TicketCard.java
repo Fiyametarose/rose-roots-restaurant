@@ -225,8 +225,11 @@ public final class TicketCard extends VBox {
         HBox.setHgrow(name, Priority.ALWAYS);
         HBox row = new HBox(5, name);
         row.setAlignment(Pos.CENTER_LEFT);
-        String preparation = item.status() == Status.RECEIVED && item.server() != null && item.server().chefName() != null
-                ? "Claimed by " + item.server().chefName() : item.status().label;
+        String preparation = item.status().label;
+        if (item.status() == Status.RECEIVED && item.server() != null) {
+            if (!item.server().cleared()) preparation = "Allergy hold";
+            else if (item.server().chefName() != null) preparation = "Claimed by " + item.server().chefName();
+        }
         VBox details = new VBox(2, row, label((item.station() == null ? "Station unavailable" : item.station().label)
                 + "  ·  " + preparation, "metadata"));
         if (!item.options().isBlank()) {
