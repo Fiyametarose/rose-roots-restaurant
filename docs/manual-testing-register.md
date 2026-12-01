@@ -31,7 +31,7 @@ Status is provisional where a workflow has yet to be checked against its full ac
 | 25 | Timestamp consistency | Unverified | Compare UTC storage, local presentation and DELAYED calculations. |
 | 26 | Optional Hot/Cold filter | Outstanding | Decide on separate serving-temperature metadata. |
 | 27 | Full manual acceptance | Unverified | Packaged local two-client proof exists. Physical three-PC acceptance, keyboard and human audio remain. |
-| 28 | Waiter Live Orders | Partial | Server scopes tickets and Handoff shows queue counts. Per-order preparation view remains. |
+| 28 | Waiter Live Orders | Verified | `321fce5b33e28525a8cd2dbd5da998ed1e45bfcd` adds scoped active and recent orders, item progress, safety outcomes and READY-only handoff. Packaged Windows HTTPS runs `9904d789` and `4c215e5f` verified mixed stations, compact/normal/maximized layouts, retained filter and expanded card, backend restart, another Waiter's handoff, Takeaway collection and a Chef decline without leaking private details. The 195-test Java 21 build with disposable PostgreSQL 17 covered assigned versus unassigned tables, Takeaway permissions, 6/5/3 quantities, early and simultaneous handoff and redacted reads. Recent orders are limited to 25 within 24 hours. Older records remain in History & Sync. |
 | 29 | Customer delay complaints | Outstanding | Assistance exists. Complaint, response and escalation workflow needs a contract. |
 | 30 | Order Priority identification | Partial | Human order IDs exist. Verify destination, items, quantities and priority history together. |
 | 31 | Simplify Staff & Security | Verified | Packaged run `8924a334` verified the two tabs, Staff Accounts and Kitchen Workstations. Role information now appears with the account controls. |
