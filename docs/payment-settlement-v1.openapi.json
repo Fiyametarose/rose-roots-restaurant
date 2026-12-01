@@ -687,9 +687,272 @@
         }
       }
     },
+    "/kitchen/cash-payments": {
+      "get": {
+        "operationId": "staffCashQueue",
+        "description": "Pending cash for the signed-in Supervisor's restaurant or Waiter's assigned service area.",
+        "security": [
+          {
+            "kitchenStaffSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CashQueueEntry"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/kitchen/cash-payments/{id}": {
+      "post": {
+        "operationId": "collectStaffCash",
+        "security": [
+          {
+            "kitchenStaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Record actual cash for a pending attempt. An identical replay by the same collector returns the existing record. Manager verification is separate.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashTender"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashQueueEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/payments/{id}/collect-cash": {
+      "post": {
+        "operationId": "collectManagerCash",
+        "security": [
+          {
+            "managerCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-TOKEN",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "description": "Record actual cash for a pending attempt. An identical replay by the same collector returns the existing record. Manager verification is separate.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashTender"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashQueueEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Payment rejected. Read the error code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "ordering-api-v1.openapi.json#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/staff/payments/{paymentId}/confirm-cash": {
       "post": {
         "operationId": "confirmCash",
+        "description": "Verify an existing cash collection, record the Manager and verification time, and issue the immutable receipt.",
         "security": [
           {
             "managerCookie": []
@@ -1450,6 +1713,7 @@
   },
   "components": {
     "securitySchemes": {
+      "kitchenStaffSession": { "type": "http", "scheme": "bearer" },
       "terminalBearer": {
         "type": "http",
         "scheme": "bearer"
@@ -1591,6 +1855,15 @@
         },
         "additionalProperties": false
       },
+      "CashTender": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expectedVersion", "receivedMinor"],
+        "properties": {
+          "expectedVersion": { "type": "integer", "minimum": 1 },
+          "receivedMinor": { "type": "integer", "minimum": 1 }
+        }
+      },
       "CashQueueEntry": {
         "type": "object",
         "required": [
@@ -1649,6 +1922,20 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "cashCollected": { "type": "boolean" },
+          "collection": {
+            "type": "object",
+            "description": "Staff-only collector, role, timestamp and tender amounts in minor units.",
+            "properties": {
+              "collector": { "type": "string" },
+              "role": { "enum": ["WAITER", "SUPERVISOR", "MANAGER"] },
+              "collectedAt": { "type": "string", "format": "date-time" },
+              "receivedMinor": { "type": "integer" },
+              "changeMinor": { "type": "integer" },
+              "dueMinor": { "type": "integer" },
+              "paymentVersion": { "type": "integer" }
+            }
           },
           "cancellationRequested": {
             "type": "boolean"
@@ -1777,6 +2064,7 @@
             "type": "string",
             "format": "date-time"
           },
+          "cashCollected": { "type": "boolean" },
           "cancellationRequested": {
             "type": "boolean"
           },

@@ -120,8 +120,13 @@ class PostgresOperationsSource implements OperationsSource {
                 .query((result, index) -> new StatusChange(result.getObject(1, OffsetDateTime.class).toInstant(),
                         OrderStatus.valueOf(result.getString(2)), result.getString(3))).optional().ifPresent(history::add);
         var attempts = jdbc.sql("""
-                SELECT p.id,p.method,p.amount_minor,p.status,p.updated_at,r.id AS receipt_id,r.verified_at
-                FROM payment_attempt p LEFT JOIN payment_receipt r ON r.payment_id=p.id WHERE p.session_id=:session
+                SELECT p.id,p.method,p.amount_minor,p.status,p.updated_at,r.id AS receipt_id,r.verified_at,
+                    c.collector_name,c.collector_role,c.collected_at,c.received_minor,c.change_minor,
+                    a.manager_username AS verifier
+                FROM payment_attempt p LEFT JOIN payment_receipt r ON r.payment_id=p.id
+                LEFT JOIN cash_collection c ON c.payment_id=p.id
+                LEFT JOIN payment_audit a ON a.payment_id=p.id AND a.event='CASH_CONFIRMED'
+                WHERE p.session_id=:session
                 ORDER BY p.created_at,p.id
                 """).param("session", session).query((result, index) -> {
                     var receiptId = result.getString("receipt_id");
@@ -130,10 +135,17 @@ class PostgresOperationsSource implements OperationsSource {
                     UUID id = result.getObject("id", UUID.class);
                     var receipt = receiptId == null ? null : new Receipt(receiptId,
                             result.getObject("verified_at", OffsetDateTime.class).toInstant(), amount);
+                    var collected = result.getObject("collected_at", OffsetDateTime.class);
+                    var verified = result.getObject("verified_at", OffsetDateTime.class);
+                    var cash = collected == null && verified == null ? null : new CashAccountability(
+                            result.getString("collector_name"), result.getString("collector_role"),
+                            collected == null ? null : collected.toInstant(), result.getObject("received_minor", Long.class),
+                            result.getObject("change_minor", Long.class), result.getString("verifier"),
+                            verified == null ? null : verified.toInstant());
                     return new Transaction(id, result.getString("method"), amount, id.toString(),
                             result.getObject("updated_at", OffsetDateTime.class).toInstant(),
                             status.equals("SUCCEEDED") ? PaymentStatus.SUCCESSFUL : PaymentStatus.valueOf(status),
-                            TransactionKind.CHARGE, null, session, receipt);
+                            TransactionKind.CHARGE, null, session, receipt, cash);
                 }).list();
         long sessionTotal = jdbc.sql("SELECT coalesce(sum(payable_minor),0) FROM accepted_order WHERE session_id=:session")
                 .param("session", session).query(Long.class).single();

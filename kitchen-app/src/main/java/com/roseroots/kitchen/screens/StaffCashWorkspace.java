@@ -1,0 +1,115 @@
+package com.roseroots.kitchen.screens;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.roseroots.kitchen.components.CashCollectionDialog;
+import com.roseroots.kitchen.service.http.SpringBootKitchenService;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
+import javafx.application.Platform;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
+import javafx.util.Duration;
+
+public final class StaffCashWorkspace extends VBox {
+    private final SpringBootKitchenService service;
+    private final VBox payments = new VBox(10);
+    private final Label status = new Label();
+    private JsonArray displayed;
+    private boolean busy;
+    private boolean displayedOnDuty;
+
+    public StaffCashWorkspace(SpringBootKitchenService service) {
+        super(8);
+        this.service = service;
+        var refresh = new Button("Refresh payments");
+        refresh.setOnAction(event -> load());
+        status.setWrapText(true);
+        var scroll = new ScrollPane(payments);
+        scroll.setFitToWidth(true);
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+        getChildren().addAll(refresh, status, scroll);
+        var poll = new Timeline(new KeyFrame(Duration.seconds(4), event -> load()));
+        poll.setCycleCount(Timeline.INDEFINITE);
+        sceneProperty().addListener((property, oldScene, scene) -> {
+            if (scene == null) poll.stop();
+            else {
+                load();
+                poll.play();
+            }
+        });
+    }
+
+    private void load() {
+        var actor = service.signedInStaff();
+        if (busy || actor == null || getScene() == null) return;
+        busy = true;
+        service.cashRequests().whenComplete((list, error) -> Platform.runLater(() -> {
+            busy = false;
+            if (getScene() == null || actor != service.signedInStaff()) return;
+            if (error != null) {
+                displayed = null;
+                payments.getChildren().clear();
+                status.setText("Could not load cash requests. Retrying.");
+            } else {
+                if (!list.equals(displayed) || displayedOnDuty != service.waiterOnDuty()) {
+                    displayedOnDuty = service.waiterOnDuty();
+                    displayed = list;
+                    payments.getChildren().setAll(list.asList().stream().map(e -> card(e.getAsJsonObject())).toList());
+                }
+                status.setText(list.isEmpty() ? "No pending cash requests." : "Only a Manager can verify recorded cash.");
+            }
+        }));
+    }
+
+    private VBox card(JsonObject request) {
+        var serviceDetails = request.getAsJsonObject("service");
+        String destination = "DINE_IN".equals(serviceDetails.get("mode").getAsString())
+                ? "Table " + serviceDetails.get("tableNumber").getAsString()
+                : "Pickup " + serviceDetails.get("pickupReference").getAsString();
+        String orders = request.getAsJsonArray("orders").asList().stream().map(row ->
+                row.getAsJsonObject().get("orderNumber").getAsString()).collect(java.util.stream.Collectors.joining(", "));
+        long due = request.get("amountMinor").getAsLong();
+        var heading = new Label(destination + " | Orders " + orders + " | " + CashCollectionDialog.money(due));
+        heading.setWrapText(true);
+        var box = new VBox(5, heading);
+        box.getStyleClass().add("ticket");
+        if (request.has("collection")) {
+            var saved = request.getAsJsonObject("collection");
+            var details = new Label("Pending Manager verification | " + saved.get("collector").getAsString()
+                    + " | Received " + CashCollectionDialog.money(saved.get("receivedMinor").getAsLong())
+                    + " | Change " + CashCollectionDialog.money(saved.get("changeMinor").getAsLong()));
+            details.setWrapText(true);
+            box.getChildren().add(details);
+        } else if (request.get("cancellationRequested").getAsBoolean()) {
+            box.getChildren().add(new Label("Cancellation requested. Ask a Manager to review."));
+        } else {
+            var collect = new Button("Record cash");
+            collect.setDisable("WAITER".equals(service.signedInStaff().role()) && !service.waiterOnDuty());
+            collect.setAccessibleText("Record cash for " + destination + ", orders " + orders);
+            collect.setOnAction(event -> {
+                var actor = service.signedInStaff();
+                busy = true;
+                var amount = CashCollectionDialog.show(getScene().getWindow(), destination + " | " + orders, due);
+                if (amount.isEmpty() || actor != service.signedInStaff()) {
+                    busy = false;
+                    return;
+                }
+                collect.setDisable(true);
+                service.collectCash(request.get("id").getAsString(), request.get("version").getAsLong(), amount.get())
+                        .whenComplete((result, failure) -> Platform.runLater(() -> {
+                            busy = false;
+                            if (actor != service.signedInStaff() || getScene() == null) return;
+                            if (failure != null) status.setText("Collection could not be confirmed. Check the latest record before retrying.");
+                            displayed = null;
+                            load();
+                        }));
+            });
+            box.getChildren().add(collect);
+        }
+        return box;
+    }
+}

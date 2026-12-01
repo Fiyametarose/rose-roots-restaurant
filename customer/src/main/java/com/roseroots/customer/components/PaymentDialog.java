@@ -146,12 +146,11 @@ public final class PaymentDialog extends Dialog<Void> {
                 || !java.util.Objects.equals(prior.attempt(), attempt)) {
             cash.setSelected(false);
         }
-        var numbers = java.text.NumberFormat.getIntegerInstance(locale);
         balance.setText(messages.text("pay.payable") + " " + money(value.payable()) + "\n"
-                + messages.text("pay.outstanding") + " " + money(value.outstanding()) + "\n"
-                + messages.text("pay.version") + " " + numbers.format(value.billVersion()));
+                + messages.text("pay.outstanding") + " " + money(value.outstanding()));
         status.setText(attempt == null ? "" : messages.text(switch (attempt.status()) {
-            case PENDING -> attempt.cancellationRequested() ? "pay.cancelRequested" : "pay.pending";
+            case PENDING -> attempt.cashCollected() ? "pay.collected"
+                    : attempt.cancellationRequested() ? "pay.cancelRequested" : "pay.pending";
             case SUCCEEDED -> "pay.succeeded";
             case FAILED -> "pay.failed";
             case CANCELLED -> "pay.cancelled";
@@ -204,7 +203,7 @@ public final class PaymentDialog extends Dialog<Void> {
                 && !pending && (attempt == null || attempt.status() != Payment.Status.SUCCEEDED);
         show(cash, selectable);
         show(start, selectable);
-        show(cancel, pending && !attempt.cancellationRequested());
+        show(cancel, pending && !attempt.cancellationRequested() && !attempt.cashCollected());
         start.setDisable(busy || !cash.isSelected());
         cancel.setDisable(busy || needsRefresh);
         retry.setDisable(busy);

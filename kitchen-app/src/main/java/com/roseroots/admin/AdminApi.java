@@ -149,6 +149,10 @@ final class AdminApi {
         return cashAction(call, body);
     }
 
+    JsonObject collectCash(String id, JsonObject body) throws IOException, InterruptedException {
+        return cashAction(endpoint("payments/" + id + "/collect-cash"), body);
+    }
+
     JsonObject resolveCash(String id, JsonObject body) throws IOException, InterruptedException {
         return cashAction(endpoint("payments/" + id + "/resolve-cash"), body);
     }

@@ -57,8 +57,8 @@ public final class ReceiptRecoveryDialog extends Dialog<Void> {
         content.setPadding(new Insets(12));
         var scroll = new ScrollPane(content);
         scroll.setFitToWidth(true);
-        scroll.setPrefViewportWidth(470);
-        scroll.setPrefViewportHeight(460);
+        scroll.setPrefViewportWidth(Math.min(470, Math.max(260, owner.getWidth() - 60)));
+        scroll.setPrefViewportHeight(Math.min(460, Math.max(150, owner.getHeight() - 135)));
         pane.setContent(scroll);
         this.inputs = new Control[]{code, redeem};
     }

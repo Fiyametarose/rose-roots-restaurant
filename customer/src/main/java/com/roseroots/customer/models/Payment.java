@@ -23,7 +23,12 @@ public final class Payment {
     }
 
     public record Attempt(UUID id, UUID sessionId, Status status, long billVersion, long version,
-                          long amount, boolean cancellationRequested, UUID receiptId) {}
+                          long amount, boolean cancellationRequested, UUID receiptId, boolean cashCollected) {
+        public Attempt(UUID id, UUID sessionId, Status status, long billVersion, long version,
+                       long amount, boolean cancellationRequested, UUID receiptId) {
+            this(id, sessionId, status, billVersion, version, amount, cancellationRequested, receiptId, false);
+        }
+    }
 
     public record Line(UUID orderId, UUID itemId, Ordering.Price price) {}
 

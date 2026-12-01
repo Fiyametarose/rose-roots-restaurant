@@ -20,15 +20,18 @@ final class ReceiptRecoveryWorkspace extends Dialog<Void> {
         setTitle("Authorize recovery of a verified cash receipt");
         getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
         var target = new ComboBox<Terminal>();
+        target.setAccessibleText("Verified receiving terminal");
         target.setPromptText("Verified receiving terminal");
         target.setMaxWidth(Double.MAX_VALUE);
         var verified = new CheckBox("I verified the claimant and the receiving terminal in person");
+        verified.setWrapText(true);
         var issue = new Button("Issue five-minute recovery code");
         var revoke = new Button("Revoke recovery code");
         revoke.setVisible(false);
         revoke.managedProperty().bind(revoke.visibleProperty());
         var code = new TextField();
         code.setEditable(false);
+        code.setAccessibleText("Five-minute receipt recovery code");
         code.setVisible(false);
         code.managedProperty().bind(code.visibleProperty());
         var status = new Label("Loading registered terminals…");
@@ -39,11 +42,15 @@ final class ReceiptRecoveryWorkspace extends Dialog<Void> {
         details.setWrapText(true);
         var content = new VBox(10, details, target, verified, issue, status, code, revoke);
         content.setPadding(new Insets(14));
-        content.setPrefWidth(540);
-        getDialogPane().setContent(content);
+        var scroll = new ScrollPane(content);
+        scroll.setFitToWidth(true);
+        scroll.setPrefViewportWidth(Math.min(520, Math.max(290, owner.getWidth() - 60)));
+        scroll.setPrefViewportHeight(Math.min(340, Math.max(170, owner.getHeight() - 135)));
+        getDialogPane().setContent(scroll);
         StaffDialogs.theme(this);
         var close = getDialogPane().lookupButton(ButtonType.CLOSE);
-        AdminWorkspace.background(() -> api.adminRows("terminals"), (terminals, failure) -> {
+        setOnShown(event -> AdminWorkspace.background(() -> api.adminRows("terminals"), (terminals, failure) -> {
+            target.getItems().clear();
             if (!isShowing()) return;
             if (failure != null) {
                 status.setText("Could not load terminals. Check the Manager session and connection.");
@@ -56,7 +63,7 @@ final class ReceiptRecoveryWorkspace extends Dialog<Void> {
                 }
             });
             status.setText(target.getItems().isEmpty() ? "No enabled receiving terminals." : "");
-        });
+        }));
         issue.setOnAction(event -> {
             var input = new JsonObject();
             input.addProperty("sessionId", visit);

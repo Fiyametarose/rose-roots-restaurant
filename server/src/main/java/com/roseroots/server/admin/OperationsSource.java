@@ -52,7 +52,16 @@ public interface OperationsSource {
     record Totals(Long subtotalMinor, Long serviceMinor, Long taxMinor, Long totalMinor) {}
 
     record Transaction(UUID id, String method, Long amountMinor, String reference, Instant timestamp,
-                       PaymentStatus status, TransactionKind kind, UUID orderId, UUID sessionId, Receipt receipt) {}
+                       PaymentStatus status, TransactionKind kind, UUID orderId, UUID sessionId, Receipt receipt,
+                       CashAccountability cash) {
+        public Transaction(UUID id, String method, Long amountMinor, String reference, Instant timestamp,
+                           PaymentStatus status, TransactionKind kind, UUID orderId, UUID sessionId, Receipt receipt) {
+            this(id, method, amountMinor, reference, timestamp, status, kind, orderId, sessionId, receipt, null);
+        }
+    }
+
+    record CashAccountability(String collector, String role, Instant collectedAt, Long receivedMinor,
+                              Long changeMinor, String verifier, Instant verifiedAt) {}
 
     record Receipt(String number, Instant issuedAt, Long amountMinor) {}
     record SessionBill(UUID sessionId, Totals totals, Long outstandingMinor) {}

@@ -683,6 +683,18 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                 .thenApply(snapshot -> rejectOlderVersions(previous, snapshot));
     }
 
+    public CompletableFuture<com.google.gson.JsonArray> cashRequests() {
+        return send("/api/v1/kitchen/cash-payments", null)
+                .thenApply(raw -> com.google.gson.JsonParser.parseString(raw).getAsJsonArray());
+    }
+
+    public CompletableFuture<JsonObject> collectCash(String id, long version, long received) {
+        var body = new JsonObject();
+        body.addProperty("expectedVersion", version);
+        body.addProperty("receivedMinor", received);
+        return send("/api/v1/kitchen/cash-payments/" + id, body, "POST").thenApply(KitchenTicketJson::object);
+    }
+
     public CompletableFuture<List<ConnectedAssistanceRequest>> assistanceRequests() {
         return assistancePage(null, new ArrayList<>(), new HashSet<>(), new HashSet<>());
     }
@@ -857,7 +869,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
     private CompletableFuture<String> send(String path, JsonObject body, String method) {
         boolean personalRead = path.startsWith("/api/v1/kitchen/history?") || path.startsWith("/api/v1/kitchen/reviews?")
                 || path.startsWith("/api/v1/kitchen/food-feedback?");
-        boolean dutyRead = path.equals("/api/v1/kitchen/staff-duty") || path.endsWith("/eligible-waiters");
+        boolean dutyRead = path.startsWith("/api/v1/kitchen/cash-payments") || path.equals("/api/v1/kitchen/staff-duty") || path.endsWith("/eligible-waiters");
         boolean waiterQueue = path.startsWith("/api/v1/kitchen/assistance?") && staff != null
                 && ("WAITER".equals(staff.role()) || "SUPERVISOR".equals(staff.role()));
         var session = personalRead || dutyRead || waiterQueue || path.startsWith(ORDERS) || body != null ? staff : null;

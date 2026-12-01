@@ -107,6 +107,7 @@ class Payments {
         }
         pending(payment, expected);
         if (payment.cancellationRequested()) return payment.json();
+        if (collection(id).isPresent()) throw conflict("CASH_ALREADY_COLLECTED", "Cash has been collected. Ask staff for assistance.");
         jdbc.sql("UPDATE payment_attempt SET cancellation_requested=true, version=version+1, updated_at=now() WHERE id=:id")
                 .param("id", id).update();
         audit(id, expected + 1, "CANCELLATION_REQUESTED", actor.credentialId(), null, null);
@@ -132,21 +133,88 @@ class Payments {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    JsonNode staffQueue() {
+    JsonNode staffQueue(Actor actor) {
         var result = array();
-        jdbc.sql(ATTEMPTS + " WHERE p.status='PENDING' AND p.method='CASH' ORDER BY p.created_at,p.id LIMIT 200")
-                .query(Payments::attemptRow).list().forEach(payment -> {
-                    var entry = payment.json();
-                    var session = UUID.fromString(payment.sessionId());
-                    var location = jdbc.sql("""
-                            SELECT jsonb_build_object('mode',mode,'tableNumber',table_number,
-                                'pickupReference',pickup_reference)::text FROM dining_session WHERE id=:session
-                            """).param("session", session).query(String.class).single();
-                    entry.set("service", parse(location));
-                    entry.set("orders", orders(session));
-                    result.add(entry);
-                });
+        boolean waiter = actor != null && "WAITER".equals(actor.staffRole());
+        var query = jdbc.sql(ATTEMPTS + """
+                 JOIN dining_session s ON s.id=p.session_id
+                 WHERE p.method='CASH' AND p.status='PENDING'
+                """ + (actor == null ? "" : " AND s.restaurant_id=:restaurant")
+                + (waiter ? " AND EXISTS (SELECT 1 FROM staff_account a WHERE a.id=:staff AND "
+                        + StaffDuty.VISIT_COVERAGE + ")" : "")
+                + " ORDER BY p.created_at,p.id LIMIT 200");
+        if (actor != null) query.param("restaurant", actor.restaurantId());
+        if (waiter) query.param("staff", actor.staffId());
+        query.query(Payments::attemptRow).list().forEach(payment -> result.add(staffPayment(payment)));
         return result;
+    }
+
+    private ObjectNode staffPayment(Attempt payment) {
+        var result = payment.json();
+        var session = UUID.fromString(payment.sessionId());
+        String location = jdbc.sql("""
+                SELECT jsonb_build_object('mode',mode,'tableNumber',table_number,
+                    'pickupReference',pickup_reference)::text FROM dining_session WHERE id=:session
+                """).param("session", session).query(String.class).single();
+        result.set("service", parse(location));
+        result.set("orders", orders(session));
+        collection(UUID.fromString(payment.id())).ifPresent(saved -> {
+            result.put("cashCollected", true);
+            result.set("collection", saved);
+        });
+        return result;
+    }
+
+    private java.util.Optional<JsonNode> collection(UUID payment) {
+        return jdbc.sql("""
+                SELECT jsonb_build_object('collector',collector_name,'role',collector_role,'collectedAt',collected_at,
+                    'receivedMinor',received_minor,'changeMinor',change_minor,'dueMinor',due_minor,
+                    'paymentVersion',payment_version)::text FROM cash_collection WHERE payment_id=:payment
+                """).param("payment", payment).query(String.class).optional().map(OrderingJson::parse);
+    }
+
+    @Transactional
+    public ObjectNode collectCash(UUID id, long expected, long received, Actor actor, String manager) {
+        UUID session = lockPaymentSession(id, actor == null ? null : actor.restaurantId());
+        String role = actor == null ? "MANAGER" : actor.staffRole();
+        String name = manager;
+        if (actor != null) {
+            if (!actor.personalSession() || !("WAITER".equals(role) || "SUPERVISOR".equals(role))) {
+                throw new OrderingProblem(403, "FORBIDDEN", "A personal service staff session is required.");
+            }
+            if ("WAITER".equals(role)) StaffDuty.requireWaiter(jdbc, actor.staffId(), actor.restaurantId(), session);
+            name = jdbc.sql("SELECT username FROM staff_account WHERE id=:staff")
+                    .param("staff", actor.staffId()).query(String.class).single();
+        }
+        var payment = attempt(session, id);
+        var saved = collection(id);
+        if (saved.isPresent()) {
+            var record = saved.get();
+            if (record.path("paymentVersion").asLong() == expected && record.path("receivedMinor").asLong() == received
+                    && record.path("collector").asText().equals(name) && record.path("role").asText().equals(role)) {
+                return staffPayment(payment);
+            }
+            throw conflict("CASH_ALREADY_COLLECTED", "Cash collection has already been recorded.");
+        }
+        pending(payment, expected);
+        if (!payment.method().equals("CASH") || payment.cancellationRequested()) {
+            throw conflict("INVALID_TRANSITION", "Only pending cash without a cancellation request can be collected.");
+        }
+        var facts = facts(session);
+        checkBill(facts, payment.billVersion());
+        if (facts.held() || payment.amount() != facts.payable()) {
+            throw conflict("BILL_VERSION_CONFLICT", "Review the current payable balance.");
+        }
+        if (received < payment.amount()) {
+            throw new OrderingProblem(422, "INSUFFICIENT_CASH", "Cash received must cover the exact amount due.");
+        }
+        jdbc.sql("""
+                INSERT INTO cash_collection(payment_id,staff_id,collector_name,collector_role,due_minor,received_minor,payment_version)
+                VALUES (:id,:staff,:name,:role,:due,:received,:version)
+                """).param("id", id).param("staff", actor == null ? null : actor.staffId())
+                .param("name", name).param("role", role).param("due", payment.amount())
+                .param("received", received).param("version", expected).update();
+        return staffPayment(payment);
     }
 
     @Transactional
@@ -165,6 +233,7 @@ class Payments {
             throw conflict("BILL_VERSION_CONFLICT", "The verified payment amount no longer matches the balance.");
         }
         if (facts.held()) throw conflict("CHEF_DECISION_PENDING", "A Chef decision is still outstanding.");
+        if (collection(id).isEmpty()) throw conflict("CASH_COLLECTION_REQUIRED", "Record actual cash collection before verification.");
         var now = Instant.now();
         UUID receiptId = UUID.randomUUID();
         var receipt = object().put("id", receiptId.toString()).put("sessionId", session.toString())
@@ -197,6 +266,7 @@ class Payments {
         if (!payment.method().equals("CASH") || status.equals("CANCELLED") && !payment.cancellationRequested()) {
             throw conflict("INVALID_TRANSITION", "Cancellation requires a recorded request for an uncollected cash payment.");
         }
+        if (collection(id).isPresent()) throw conflict("CASH_ALREADY_COLLECTED", "Collected cash cannot be marked uncollected.");
         finishPayment(id, status);
         audit(id, expected + 1, "CASH_" + status, null, manager, reason);
         return attempt(session, id).json();
@@ -297,9 +367,15 @@ class Payments {
     }
 
     private UUID lockPaymentSession(UUID id) {
-        return jdbc.sql("""
-                SELECT s.id FROM payment_attempt p JOIN dining_session s ON s.id=p.session_id WHERE p.id=:id FOR UPDATE OF s
-                """).param("id", id).query(UUID.class).optional().orElseThrow(OrderingProblem::missing);
+        return lockPaymentSession(id, null);
+    }
+
+    private UUID lockPaymentSession(UUID id, UUID restaurant) {
+        var query = jdbc.sql("SELECT s.id FROM payment_attempt p JOIN dining_session s ON s.id=p.session_id "
+                + "WHERE p.id=:id" + (restaurant == null ? "" : " AND s.restaurant_id=:restaurant") + " FOR UPDATE OF s")
+                .param("id", id);
+        if (restaurant != null) query.param("restaurant", restaurant);
+        return query.query(UUID.class).optional().orElseThrow(OrderingProblem::missing);
     }
 
     private Facts facts(UUID session) {
@@ -361,23 +437,23 @@ class Payments {
                 .query(Payments::attemptRow).optional().orElseThrow(OrderingProblem::missing);
     }
 
-    private static final String ATTEMPTS = "SELECT p.*,r.id AS receipt_id FROM payment_attempt p LEFT JOIN payment_receipt r ON r.payment_id=p.id";
+    private static final String ATTEMPTS = "SELECT p.*,r.id AS receipt_id,EXISTS(SELECT 1 FROM cash_collection c WHERE c.payment_id=p.id) AS cash_collected FROM payment_attempt p LEFT JOIN payment_receipt r ON r.payment_id=p.id";
 
     private static Attempt attemptRow(ResultSet row, int index) throws SQLException {
         return new Attempt(row.getString("id"), row.getString("session_id"), row.getString("method"), row.getString("status"),
                 row.getLong("bill_version"), row.getLong("version"), row.getLong("amount_minor"),
                 row.getObject("created_at", OffsetDateTime.class).toInstant(), row.getObject("updated_at", OffsetDateTime.class).toInstant(),
-                row.getBoolean("cancellation_requested"), row.getString("receipt_id"), parse(row.getString("snapshot")));
+                row.getBoolean("cancellation_requested"), row.getString("receipt_id"), parse(row.getString("snapshot")), row.getBoolean("cash_collected"));
     }
 
     private record Facts(long version, long payable, long paid, UUID pending, boolean held, boolean awaitingHandoff) {}
 
     private record Attempt(String id, String sessionId, String method, String status, long billVersion, long version,
-                           long amount, Instant created, Instant updated, boolean cancellationRequested, String receipt, JsonNode snapshot) {
+                           long amount, Instant created, Instant updated, boolean cancellationRequested, String receipt, JsonNode snapshot, boolean cashCollected) {
         ObjectNode json() {
             return object().put("id", id).put("sessionId", sessionId).put("method", method).put("status", status).put("currency", "KES")
                     .put("billVersion", billVersion).put("version", version).put("amountMinor", amount).put("createdAt", created.toString())
-                    .put("updatedAt", updated.toString()).put("cancellationRequested", cancellationRequested).put("receiptId", receipt);
+                    .put("updatedAt", updated.toString()).put("cancellationRequested", cancellationRequested).put("receiptId", receipt).put("cashCollected", cashCollected);
         }
     }
 }

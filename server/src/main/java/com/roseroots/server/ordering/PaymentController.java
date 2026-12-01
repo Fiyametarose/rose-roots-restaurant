@@ -96,7 +96,29 @@ class PaymentController {
     }
 
     @GetMapping("/admin/payments")
-    ResponseEntity<String> staffQueue() { return response(200, payments.staffQueue()); }
+    ResponseEntity<String> staffQueue() { return response(200, payments.staffQueue(null)); }
+
+    @GetMapping("/kitchen/cash-payments")
+    ResponseEntity<String> kitchenCash(@AuthenticationPrincipal Actor actor) {
+        return response(200, payments.staffQueue(actor));
+    }
+
+    @PostMapping(path = "/kitchen/cash-payments/{id}", consumes = JSON)
+    ResponseEntity<String> collectStaff(@PathVariable("id") String payment, @AuthenticationPrincipal Actor actor,
+                                        HttpServletRequest request) {
+        return collect(payment, actor, null, request);
+    }
+
+    @PostMapping(path = "/admin/payments/{id}/collect-cash", consumes = JSON)
+    ResponseEntity<String> collectManager(@PathVariable("id") String payment, Principal manager, HttpServletRequest request) {
+        return collect(payment, null, manager.getName(), request);
+    }
+
+    private ResponseEntity<String> collect(String payment, Actor actor, String manager, HttpServletRequest request) {
+        var input = fields(body(request), "expectedVersion", "receivedMinor");
+        return response(200, payments.collectCash(id(payment), integer(input, "expectedVersion", 1, MAX_SAFE),
+                integer(input, "receivedMinor", 1, MAX_SAFE), actor, manager));
+    }
 
     @PostMapping(path = "/staff/payments/{paymentId}/confirm-cash", consumes = JSON)
     ResponseEntity<String> confirm(@PathVariable("paymentId") String payment, Principal manager, HttpServletRequest request) {

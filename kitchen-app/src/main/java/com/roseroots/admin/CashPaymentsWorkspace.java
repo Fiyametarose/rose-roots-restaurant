@@ -60,15 +60,32 @@ final class CashPaymentsWorkspace extends VBox {
         String amount = "KSh " + BigDecimal.valueOf(request.get("amountMinor").getAsLong(), 2).toPlainString();
         boolean cancellation = request.get("cancellationRequested").getAsBoolean();
         var confirm = new Button("Confirm collected cash");
+        boolean collected = request.has("collection");
+        confirm.setDisable(!collected);
         confirm.setOnAction(event -> confirm(request, amount));
+        var collect = new Button("Record cash");
+        collect.setDisable(collected || cancellation);
+        collect.setOnAction(event -> com.roseroots.kitchen.components.CashCollectionDialog.show(getScene().getWindow(),
+                location(request) + " | " + orderNumbers(request), request.get("amountMinor").getAsLong())
+                .ifPresent(received -> {
+                    var body = version(request);
+                    body.addProperty("receivedMinor", received);
+                    run(() -> api.collectCash(request.get("id").getAsString(), body), saved -> load());
+                }));
         var failed = new Button(cancellation ? "Resolve cancellation" : "Record failed collection");
+        failed.setDisable(collected);
         failed.setOnAction(event -> resolve(request, cancellation));
         var info = new Label(cancellation ? "Cancellation requested. Verify whether cash was collected." : "Awaiting cash collection");
         var heading = new Label(location(request) + " · " + amount);
         var orders = new Label(orderNumbers(request));
         orders.setWrapText(true);
+        if (collected) {
+            var record = request.getAsJsonObject("collection");
+            info.setText("Pending Manager verification | Collected by " + record.get("collector").getAsString()
+                    + " (" + record.get("role").getAsString() + ")\n" + collectionDetails(record));
+        }
         info.setWrapText(true);
-        return new VBox(5, heading, orders, info, new FlowPane(8, 5, confirm, failed));
+        return new VBox(5, heading, orders, info, new FlowPane(8, 5, collect, confirm, failed));
     }
 
     private static String location(JsonObject request) {
@@ -87,19 +104,27 @@ final class CashPaymentsWorkspace extends VBox {
                 .collect(java.util.stream.Collectors.joining(", "));
     }
 
+    private static String collectionDetails(JsonObject record) {
+        return "Received " + com.roseroots.kitchen.components.CashCollectionDialog.money(record.get("receivedMinor").getAsLong())
+                + " | Change " + com.roseroots.kitchen.components.CashCollectionDialog.money(record.get("changeMinor").getAsLong())
+                + "\n" + java.time.OffsetDateTime.parse(record.get("collectedAt").getAsString())
+                    .atZoneSameInstant(java.time.ZoneId.systemDefault())
+                    .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm:ss a"));
+    }
+
     private void confirm(JsonObject request, String amount) {
         var prompt = new Alert(Alert.AlertType.CONFIRMATION, "",
                 ButtonType.CANCEL, ButtonType.OK);
         var summary = new Label(location(request) + "\n" + orderNumbers(request) + "\n"
-                + amount + " · " + (request.get("cancellationRequested").getAsBoolean()
-                        ? "Cancellation requested" : "Awaiting cash collection")
-                + "\nConfirm only after collecting this exact payment and returning any change.");
+                + "Amount due " + amount + "\n" + collectionDetails(request.getAsJsonObject("collection"))
+                + "\nVerify the recorded cash to issue a receipt.");
         summary.setWrapText(true);
         prompt.getDialogPane().setContent(summary);
-        ((Button) prompt.getDialogPane().lookupButton(ButtonType.OK)).setText("Confirm collected cash");
+        ((Button) prompt.getDialogPane().lookupButton(ButtonType.OK)).setText("Verify cash");
         prompt.initOwner(getScene().getWindow());
         prompt.setHeaderText("Confirm collected cash");
         StaffDialogs.theme(prompt);
+        StaffDialogs.destructive(prompt, ButtonType.OK);
         prompt.setTitle("Confirm collected cash");
         prompt.showAndWait().filter(button -> button == ButtonType.OK).ifPresent(button -> {
             var body = version(request);

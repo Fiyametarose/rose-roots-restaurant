@@ -57,6 +57,7 @@ final class KitchenShell extends BorderPane {
     private ConnectedAssistanceView connectedAssistance;
     private ConnectedReviewsView connectedReviews;
     private ToggleButton assistanceButton;
+    private ToggleButton cashDestination;
     private ToggleButton liveDestination;
     private ToggleButton priorityDestination;
     private ToggleButton reviewsButtonForStaff;
@@ -211,6 +212,12 @@ final class KitchenShell extends BorderPane {
             history.loadHistory();
             show(workspace, history, "History & Sync");
         });
+        cashDestination = destination("Cash payments", group, () -> {
+            if (sync instanceof SpringBootKitchenService remote && remote.signedInStaff() != null) {
+                show(workspace, new com.roseroots.kitchen.screens.StaffCashWorkspace(remote), "Cash payments");
+            }
+        });
+        visible(cashDestination, false);
         stationsDestination = stationsButton;
         handoffDestination = handoffButton;
         historyDestination = historyButton;
@@ -228,7 +235,7 @@ final class KitchenShell extends BorderPane {
         admin.setMaxWidth(Double.MAX_VALUE);
         admin.setOnAction(event -> openAdmin.run());
         VBox menu = new VBox(5, brand, liveButton, priorityButton, stationsButton,
-                assistanceButton, reviewsButton, handoffButton, historyButton,
+                assistanceButton, cashDestination, reviewsButton, handoffButton, historyButton,
                 spring, connection, staffHint, fullScreen);
         if (local) menu.getChildren().add(admin);
         staffHint.setVisible(false);
@@ -366,6 +373,7 @@ final class KitchenShell extends BorderPane {
             visible(stationsDestination, chef || supervisor);
             visible(handoffDestination, waiter);
             visible(assistanceButton, shared || waiter || supervisor);
+            visible(cashDestination, waiter || supervisor);
             visible(priorityDestination, supervisor);
             visible(reviewsButtonForStaff, supervisor);
             visible(historyDestination, waiter || supervisor);

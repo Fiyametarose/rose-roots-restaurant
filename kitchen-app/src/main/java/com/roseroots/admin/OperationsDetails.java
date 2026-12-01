@@ -117,6 +117,14 @@ final class OperationsDetails extends VBox {
                 entry("Timestamp", timestamp(transaction, "timestamp")),
                 entry("Associated order", value(transaction, "orderId")),
                 entry("Associated session", value(transaction, "sessionId"))));
+        var cash = object(transaction, "cash");
+        if (cash != null) {
+            facts.getChildren().add(fields(entry("Collected by", value(cash, "collector")),
+                    entry("Collector role", value(cash, "role")), entry("Collected at", timestamp(cash, "collectedAt")),
+                    entry("Cash received", amount(cash, "receivedMinor", currency)),
+                    entry("Change returned", amount(cash, "changeMinor", currency)),
+                    entry("Verified by", value(cash, "verifier")), entry("Verified at", timestamp(cash, "verifiedAt"))));
+        }
         var receipt = object(transaction, "receipt");
         if (receipt == null) {
             facts.getChildren().add(label("No issued receipt supplied.", "muted"));

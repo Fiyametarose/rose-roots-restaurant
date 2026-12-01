@@ -116,7 +116,8 @@ public final class RestPaymentClient implements PaymentService {
         }
         return new Payment.Attempt(id, session, status, amount(json, "billVersion", 1),
                 amount(json, "version", 1), amount(json, "amountMinor", 0),
-                json.get("cancellationRequested").getAsBoolean(), receipt);
+                json.get("cancellationRequested").getAsBoolean(), receipt,
+                json.has("cashCollected") && json.get("cashCollected").getAsBoolean());
     }
 
     private static void verify(JsonObject json, UUID session, boolean cash) {
