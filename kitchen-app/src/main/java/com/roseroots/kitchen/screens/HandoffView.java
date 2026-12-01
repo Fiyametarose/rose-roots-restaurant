@@ -1,6 +1,5 @@
 package com.roseroots.kitchen.screens;
 
-import com.roseroots.kitchen.components.StaffDialogs;
 
 import com.roseroots.kitchen.model.KitchenBoard;
 import com.roseroots.kitchen.model.Ticket;
@@ -11,9 +10,7 @@ import com.roseroots.kitchen.service.http.SpringBootKitchenService;
 import java.util.List;
 import java.util.stream.Collectors;
 import javafx.geometry.Pos;
-import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
-import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.HBox;
@@ -109,13 +106,8 @@ public final class HandoffView extends VBox {
                 String action = ticket.type() == Type.DINE_IN ? "Confirm served" : "Confirm collected";
                 var confirm = new Button(action);
                 confirm.setDisable(!remote.canConfirmHandoff());
-                confirm.setOnAction(event -> {
-                    var dialog = new Alert(Alert.AlertType.CONFIRMATION, action + " for " + ticket.destination() + "?",
-                            ButtonType.OK, ButtonType.CANCEL);
-                    dialog.initOwner(getScene().getWindow());
-                    StaffDialogs.theme(dialog);
-                    dialog.showAndWait().filter(ButtonType.OK::equals).ifPresent(accepted -> service.handoff(ticket));
-                });
+                confirm.setOnAction(event -> HandoffConfirmation.show(getScene().getWindow(), ticket,
+                        () -> remote.handoff(ticket)));
                 card.getChildren().add(confirm);
             }
             list.getChildren().add(card);

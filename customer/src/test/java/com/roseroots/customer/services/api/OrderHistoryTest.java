@@ -73,6 +73,20 @@ class OrderHistoryTest {
                 Map.of(safe.orders().getFirst().id(), OrderTrackingFixture.totals(200000)), safe.totals(), Map.of()));
     }
 
+    @Test void aDelayedReadySnapshotCannotReplaceCollectedHistory() {
+        var order = OrderTrackingFixture.history(now).orders().getLast();
+        var ready = new Ordering.Accepted(order.id(), order.sessionId(), order.mode(), Ordering.Status.READY,
+                order.acceptedAt(), order.visitAllergy(), order.lines(), order.totals(), 4, order.feedback());
+        var collected = new Ordering.Accepted(order.id(), order.sessionId(), order.mode(), Ordering.Status.COLLECTED,
+                order.acceptedAt(), order.visitAllergy(), order.lines(), order.totals(), 5, order.feedback());
+        var totals = Map.of(order.id(), order.totals());
+        var before = new OrderHistory(order.sessionId(), List.of(ready), totals, order.totals(), Map.of());
+        var after = new OrderHistory(order.sessionId(), List.of(collected), totals, order.totals(), Map.of());
+        assertTrue(before.isOlderThan(after));
+        assertFalse(after.isOlderThan(before));
+        assertFalse(after.isOlderThan(after));
+    }
+
     @Test void displaysOnlyCurrentServerEstimates() {
         var history = OrderTrackingFixture.history(now);
         assertEquals(12, history.remaining(OrderTrackingFixture.ACTIVE_ORDER, now).orElseThrow().latest().toMinutes());

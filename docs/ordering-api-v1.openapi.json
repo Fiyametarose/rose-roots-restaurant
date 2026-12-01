@@ -5971,6 +5971,7 @@
               "properties": {
                 "action": { "enum": ["ACKNOWLEDGE", "ESCALATE", "RESPOND", "RESOLVE"] },
                 "at": { "$ref": "#/components/schemas/Timestamp" },
+                "version": { "type": "integer", "minimum": 2, "description": "Version recorded by the action." },
                 "message": { "type": ["string", "null"], "maxLength": 240 }
               }
             }

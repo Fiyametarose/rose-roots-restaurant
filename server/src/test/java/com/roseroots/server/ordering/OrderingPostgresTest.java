@@ -1428,6 +1428,8 @@ class OrderingPostgresTest {
         assertEquals("SERVED", history.path("orderStatus").asText());
         assertFalse(history.has("ownerStaffId"));
         assertEquals("We are checking.", history.at("/events/1/message").asText());
+        assertEquals(3, history.at("/events/1/version").asLong());
+        assertEquals(5, history.at("/events/3/version").asLong());
         assertEquals("RESOLVE", history.at("/events/3/action").asText());
         assertFalse(history.toString().contains("actorStaffId"));
         assertEquals(4L, db.sql("""

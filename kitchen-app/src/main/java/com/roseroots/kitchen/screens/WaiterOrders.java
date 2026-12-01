@@ -1,6 +1,5 @@
 package com.roseroots.kitchen.screens;
 
-import com.roseroots.kitchen.components.StaffDialogs;
 import com.roseroots.kitchen.model.Ticket;
 import com.roseroots.kitchen.model.Ticket.Status;
 import com.roseroots.kitchen.service.http.SpringBootKitchenService;
@@ -14,9 +13,7 @@ import java.util.stream.Collectors;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.scene.Node;
-import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
-import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -180,14 +177,7 @@ final class WaiterOrders extends VBox {
 
     private void confirm(Ticket ticket) {
         if (ticket == null || !service.canConfirmHandoff()) return;
-        String action = ticket.type() == Ticket.Type.DINE_IN ? "Confirm served" : "Confirm collected";
-        var dialog = new Alert(Alert.AlertType.CONFIRMATION,
-                action + " for " + ticket.displayReference() + " · " + ticket.destination() + "?",
-                ButtonType.OK, ButtonType.CANCEL);
-        dialog.setHeaderText(action);
-        dialog.initOwner(getScene().getWindow());
-        StaffDialogs.theme(dialog);
-        dialog.showAndWait().filter(ButtonType.OK::equals).ifPresent(accepted -> service.handoff(ticket));
+        HandoffConfirmation.show(getScene().getWindow(), ticket, () -> service.handoff(ticket));
     }
 
     private static int prepared(Ticket.Item item) {

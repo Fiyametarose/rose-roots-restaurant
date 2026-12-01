@@ -8,7 +8,7 @@ public record ConnectedAssistanceRequest(UUID id, UUID sessionId, String destina
                                          State status, long version, Instant updatedAt, UUID ownerStaffId,
                                          Instant submittedAt, String orderNumber, String orderStatus,
                                          Instant orderAcceptedAt, boolean rush, boolean delayed, java.util.List<Event> events) {
-    public record Event(String action, String message, Instant at) {}
+    public record Event(String action, String message, Instant at, long version) {}
     public enum Type {
         WAITER("Call waiter"), DRINKING_WATER("Drinking water"), CUTLERY("Cutlery"), NAPKINS("Napkins"),
         ORDER_HELP("Order help"), BILL("Bill help"), OTHER("Other assistance"),
@@ -37,7 +37,8 @@ public record ConnectedAssistanceRequest(UUID id, UUID sessionId, String destina
         if (concern) object.getAsJsonArray("events").forEach(value -> {
             var event = value.getAsJsonObject();
             events.add(new Event(event.get("action").getAsString(), event.get("message").isJsonNull()
-                    ? "" : event.get("message").getAsString(), Instant.parse(event.get("at").getAsString())));
+                    ? "" : event.get("message").getAsString(), Instant.parse(event.get("at").getAsString()),
+                    event.has("version") ? event.get("version").getAsLong() : 0));
         });
         return new ConnectedAssistanceRequest(id, session, object.get("serviceDestination").getAsString(),
                 Type.valueOf(object.get("type").getAsString()), object.get("note").getAsString(), status, version,
@@ -48,6 +49,11 @@ public record ConnectedAssistanceRequest(UUID id, UUID sessionId, String destina
                 concern ? Instant.parse(object.get("orderAcceptedAt").getAsString()) : null,
                 concern && object.get("orderRush").getAsBoolean(),
                 concern && object.has("orderDelayed") && object.get("orderDelayed").getAsBoolean(), java.util.List.copyOf(events));
+    }
+
+    public boolean recorded(String action, String message, long expectedVersion) {
+        return events.stream().anyMatch(event -> event.version() == expectedVersion + 1
+                && event.action().equals(action) && event.message().equals(message));
     }
 
     public boolean concern() { return !orderNumber.isEmpty(); }

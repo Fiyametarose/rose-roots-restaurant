@@ -190,17 +190,24 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         int generation = ++subscription;
         try {
             watch = service.watch(Ordering.canonicalId(session.sessionId()), update -> Platform.runLater(() -> {
-                if (generation == subscription && getScene() != null && session == customer.terminalSession()) receive(update);
+                if (generation == subscription && getScene() != null && sameVisit(session, customer.terminalSession())) receive(update);
             }));
         } catch (RuntimeException error) {
             receive(new OrderTrackingService.Update(OrderTrackingService.State.ERROR, null));
         }
     }
 
+    static boolean sameVisit(TerminalSession expected, TerminalSession current) {
+        return expected != null && current != null && expected.sessionId() != null
+                && expected.sessionId().equals(current.sessionId()) && expected.mode() == current.mode()
+                && expected.device().deviceId().equals(current.device().deviceId());
+    }
+
     private void receive(OrderTrackingService.Update update) {
         var snapshot = update.history();
         if (snapshot != null && (session == null || !snapshot.sessionId().toString().equals(session.sessionId())
-                || snapshot.orders().stream().anyMatch(order -> order.mode() != session.mode()))) {
+                || snapshot.orders().stream().anyMatch(order -> order.mode() != session.mode())
+                || history != null && snapshot.isOlderThan(history))) {
             connectionState = OrderTrackingService.State.ERROR;
             renderList();
             notice.setText(messages.text("orders.error"));

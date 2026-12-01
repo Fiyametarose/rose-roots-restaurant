@@ -29,7 +29,7 @@ class AssistanceRequests {
                 o.status IN ('RECEIVED','PREPARING') AND
                     coalesce(o.delayed_override, o.delay_at <= now(), false) AS order_delayed,
                 coalesce((SELECT jsonb_agg(jsonb_build_object('action', t.concern_action,
-                    'message', t.response, 'at', t.occurred_at) ORDER BY t.version)
+                    'message', t.response, 'at', t.occurred_at, 'version', t.version) ORDER BY t.version)
                     FROM assistance_transition t WHERE t.request_id=a.id AND t.concern_action IS NOT NULL), '[]') AS events
             FROM assistance_request a JOIN dining_session s ON s.id = a.session_id
             LEFT JOIN accepted_order o ON o.id=a.order_id AND o.session_id=a.session_id

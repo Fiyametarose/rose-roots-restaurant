@@ -480,6 +480,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         body.addProperty("expectedVersion", displayed.server().version());
         cancelPoll();
         begin(Status.CONNECTED, "Confirming handoff…");
+        var scope = staff;
         send("/api/v1/kitchen/orders/" + displayed.server().id() + "/handoff", body, "POST")
                 .thenApply(raw -> {
                     var result = parse(() -> json.ticket(KitchenTicketJson.object(raw)));
@@ -488,7 +489,11 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                         throw unreadable();
                     }
                     return rejectOlderVersions(List.of(displayed), List.of(result)).getFirst();
-                }).whenComplete((result, error) -> completeAction(displayed.id(), result, error, false));
+                }).whenComplete((result, error) -> {
+                    synchronized (this) {
+                        if (staff == scope) completeAction(displayed.id(), result, error, false);
+                    }
+                });
     }
 
     private void completeAction(long ticketId, Ticket updated, Throwable error, boolean review) {

@@ -39,6 +39,21 @@ public record OrderHistory(UUID sessionId, List<Ordering.Accepted> orders, Map<U
         }
     }
 
+    public boolean isOlderThan(OrderHistory displayed) {
+        var versions = new java.util.HashMap<UUID, Ordering.Accepted>();
+        orders.forEach(order -> versions.put(order.id(), order));
+        for (var prior : displayed.orders()) {
+            var current = versions.get(prior.id());
+            if (current == null || current.version() < prior.version()) return true;
+            var itemVersions = new java.util.HashMap<UUID, Long>();
+            current.lines().forEach(item -> itemVersions.put(item.id(), item.version()));
+            if (prior.lines().stream().anyMatch(item -> itemVersions.getOrDefault(item.id(), -1L) < item.version())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean validTotals(Ordering.Totals value) {
         return value != null && "KES".equals(value.currency()) && value.subtotalMinor() >= 0
                 && value.serviceMinor() >= 0 && value.taxMinor() >= 0

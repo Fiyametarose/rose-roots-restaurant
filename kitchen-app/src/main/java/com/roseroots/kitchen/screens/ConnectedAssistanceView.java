@@ -36,7 +36,7 @@ public final class ConnectedAssistanceView extends VBox {
     private SpringBootKitchenService.StaffSession shownStaff;
     private boolean shownDuty;
     private record DraftKey(UUID requestId, String action) {}
-    private record ResponseDraft(String text, int anchor, int caret) {}
+    private record ResponseDraft(String text, int anchor, int caret, long expectedVersion) {}
     private final Map<DraftKey, ResponseDraft> responseDrafts = new java.util.HashMap<>();
     private record Waiter(UUID id, String username) {
         @Override public String toString() { return username; }
@@ -148,6 +148,9 @@ public final class ConnectedAssistanceView extends VBox {
                     || shownStaff != rest.signedInStaff() || shownDuty != rest.waiterOnDuty();
             failures = 0;
             snapshot = requests;
+            boolean recovered = false;
+            for (var request : requests) recovered |= reconcileDrafts(request);
+            if (recovered) status.setText("Response confirmed in the request history.");
             if (action != null) {
                 if (snapshot.contains(action)) {
                     write(action);
@@ -163,6 +166,12 @@ public final class ConnectedAssistanceView extends VBox {
         }
         next.setDuration(Duration.seconds(Math.min(30, 3L << failures)));
         next.playFromStart();
+    }
+
+    private boolean reconcileDrafts(ConnectedAssistanceRequest request) {
+        return responseDrafts.entrySet().removeIf(entry -> entry.getKey().requestId().equals(request.id())
+                && request.recorded(entry.getKey().action(), entry.getValue().text().strip(),
+                        entry.getValue().expectedVersion()));
     }
 
     private void advance(ConnectedAssistanceRequest request) {
@@ -204,12 +213,11 @@ public final class ConnectedAssistanceView extends VBox {
                 snapshot = snapshot.stream().map(row -> row.id().equals(updated.id()) ? updated : row).toList();
                 status.setText("Assistance status saved.");
             } else {
-                snapshot = List.of();
                 status.setText("The change could not be confirmed. Checking the latest requests.");
             }
             rows.setDisable(false);
             render();
-            read();
+            if (!fetching) read();
         }));
     }
 
@@ -222,7 +230,7 @@ public final class ConnectedAssistanceView extends VBox {
                 return;
             }
             var key = new DraftKey(request.id(), action);
-            var saved = responseDrafts.getOrDefault(key, new ResponseDraft("", 0, 0));
+            var saved = responseDrafts.getOrDefault(key, new ResponseDraft("", 0, 0, 0));
             var dialog = new javafx.scene.control.TextInputDialog(saved.text());
             dialog.getEditor().setAccessibleText("Message to Customer");
             dialog.setOnShown(ignored -> javafx.application.Platform.runLater(() ->
@@ -239,7 +247,7 @@ public final class ConnectedAssistanceView extends VBox {
             var result = dialog.showAndWait();
             if (rest.signedInStaff() != actor) return;
             result.ifPresent(text -> {
-                responseDrafts.put(key, new ResponseDraft(text, dialog.getEditor().getAnchor(), dialog.getEditor().getCaretPosition()));
+                responseDrafts.put(key, new ResponseDraft(text, dialog.getEditor().getAnchor(), dialog.getEditor().getCaretPosition(), request.version()));
                 save(rest.updateConcern(request, action, text.strip()), () -> responseDrafts.remove(key));
             });
         });
