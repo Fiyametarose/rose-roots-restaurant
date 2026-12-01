@@ -3,6 +3,9 @@ package com.roseroots.admin;
 import com.roseroots.kitchen.components.StaffDialogs;
 
 import com.google.gson.JsonObject;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import javafx.scene.control.Button;
@@ -13,15 +16,19 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 
 final class StaffWorkspace extends VBox {
+    private static final DateTimeFormatter CREDENTIAL_TIME = DateTimeFormatter
+            .ofPattern("MMM d, uuuu · HH:mm z").withZone(ZoneId.systemDefault());
     private final AdminApi api;
     private final Runnable expired;
     private final VBox accountList = new VBox(6);
@@ -58,22 +65,25 @@ final class StaffWorkspace extends VBox {
         roleLabel.setLabelFor(role);
         var passwordLabel = new Label("Initial password");
         passwordLabel.setLabelFor(password);
+        var roleSummary = text(roleDescription(role.getValue()));
+        role.valueProperty().addListener((observable, old, selected) -> roleSummary.setText(roleDescription(selected)));
         var form = new VBox(8, new Label("Create staff account"),
                 new FlowPane(12, 8, new VBox(4, usernameLabel, username), new VBox(4, roleLabel, role),
-                        new VBox(4, passwordLabel, password)), create);
+                        new VBox(4, passwordLabel, password)), roleSummary, create);
         form.getStyleClass().add("staff-panel");
         var accountPanel = new VBox(12, form, refresh, accounts);
-        var access = new VBox(10, new Label("Chef: preparation and allergy review"),
-                new Label("Supervisor: priority and reassignment"), new Label("Waiter: table service and collection"),
-                new Label("Manager: restaurant administration and cash confirmation"));
-        access.getStyleClass().add("staff-panel");
         var workstationPanel = new VBox(10, new Label("Shared Kitchen workstations"),
+                text("A workstation credential connects this device to the shared Kitchen dashboard. Staff sign in personally for preparation, handoff and other actions assigned to their role."),
+                text("Customer terminals use their own separate credentials."),
                 new FlowPane(8, 5, workstationLabel, issueWorkstation, copyWorkstation), workstationRows);
-        var areas = new TabPane(new Tab("Staff Accounts", accountPanel), new Tab("Roles & Access", access),
-                new Tab("Workstations", workstationPanel));
+        var workstationTab = scrollableTab("Kitchen Workstations", workstationPanel);
+        var areas = new TabPane(scrollableTab("Staff Accounts", accountPanel), workstationTab);
         areas.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        areas.setMinHeight(0);
+        setMinHeight(0);
+        VBox.setVgrow(areas, Priority.ALWAYS);
         areas.getSelectionModel().selectedItemProperty().addListener((observable, old, selected) -> {
-            if (selected != null && selected.getContent() != workstationPanel) clearWorkstationToken();
+            if (selected != workstationTab) clearWorkstationToken();
         });
         status.setWrapText(true);
         getChildren().addAll(heading, status, areas);
@@ -82,8 +92,10 @@ final class StaffWorkspace extends VBox {
             clearWorkstationToken();
             String label = workstationLabel.getText();
             run(() -> api.issueWorkstation(label), result -> {
-                workstationToken = result.get("bearerToken").getAsString();
-                copyWorkstation.setVisible(true);
+                if (areas.getSelectionModel().getSelectedItem() == workstationTab && getScene() != null) {
+                    workstationToken = result.get("bearerToken").getAsString();
+                    copyWorkstation.setVisible(true);
+                }
                 workstationLabel.clear();
                 load();
             });
@@ -100,6 +112,30 @@ final class StaffWorkspace extends VBox {
             }
         });
         load();
+    }
+
+    private static Tab scrollableTab(String title, VBox content) {
+        var scroll = new ScrollPane(content);
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setAccessibleText(title);
+        return new Tab(title, scroll);
+    }
+
+    private static Label text(String value) {
+        var label = new Label(value);
+        label.setWrapText(true);
+        return label;
+    }
+
+    private static String roleDescription(String role) {
+        return switch (role) {
+            case "CHEF" -> "Chef · Claims and prepares items at assigned stations and makes allergy-review decisions.";
+            case "SUPERVISOR" -> "Supervisor · Manages order priority and can reassign preparation and Assistance.";
+            case "WAITER" -> "Waiter · Handles assigned Assistance and confirms service or pickup while on duty.";
+            case "MANAGER" -> "Manager · Administers the restaurant, manages access and confirms collected cash.";
+            case null, default -> "";
+        };
     }
 
     private void create() {
@@ -138,14 +174,17 @@ final class StaffWorkspace extends VBox {
         });
     }
 
-    private FlowPane workstationRow(JsonObject workstation) {
+    private VBox workstationRow(JsonObject workstation) {
         boolean revoked = workstation.has("revokedAt") && !workstation.get("revokedAt").isJsonNull();
-        String expiry = workstation.get("expiresAt").getAsString();
-        var revoke = new Button("Revoke");
+        var expiry = OffsetDateTime.parse(workstation.get("expiresAt").getAsString());
+        String state = revoked ? "Revoked" : expiry.isAfter(OffsetDateTime.now()) ? "Active" : "Expired";
+        String name = workstation.get("label").getAsString();
+        var revoke = new Button("Revoke credential");
+        revoke.setAccessibleText("Revoke credential for " + name);
         revoke.setDisable(revoked);
         revoke.setOnAction(event -> {
             var confirmation = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
-                    "Revoke access for " + workstation.get("label").getAsString() + "?");
+                    "Revoke the credential for " + name + "? The device will lose shared Kitchen access.");
             confirmation.initOwner(getScene().getWindow());
             StaffDialogs.theme(confirmation);
             StaffDialogs.destructive(confirmation, javafx.scene.control.ButtonType.OK);
@@ -156,8 +195,12 @@ final class StaffWorkspace extends VBox {
                 return null;
             }, result -> load());
         });
-        return new FlowPane(8, 5, new Label(workstation.get("label").getAsString()
-                + (revoked ? " · Revoked" : " · Expires " + expiry)), revoke);
+        var row = new VBox(5, text(name), text("Credential " + state), text("Expiry " + CREDENTIAL_TIME.format(expiry)));
+        if (revoked) row.getChildren().add(text("Revoked " + CREDENTIAL_TIME.format(
+                OffsetDateTime.parse(workstation.get("revokedAt").getAsString()))));
+        row.getChildren().add(revoke);
+        row.getStyleClass().add("staff-panel");
+        return row;
     }
 
     private void clearWorkstationToken() {
@@ -165,19 +208,21 @@ final class StaffWorkspace extends VBox {
         copyWorkstation.setVisible(false);
     }
 
-    private FlowPane row(JsonObject account) {
+    private VBox row(JsonObject account) {
         String state = account.get("state").getAsString();
         String label = switch (state) {
             case "ACTIVE" -> account.get("needsPasswordSetup").getAsBoolean() ? "Active · Password setup required" : "Active";
             case "ARCHIVED" -> "Archived";
             default -> "Deactivated";
         };
-        var controls = new FlowPane(8, 5, new Label(account.get("username").getAsString() + " · "
-                + account.get("role").getAsString()), new Label(label));
+        var controls = new FlowPane(8, 5);
+        var card = new VBox(6, text(account.get("username").getAsString() + " · " + label),
+                text(roleDescription(account.get("role").getAsString())), controls);
+        card.getStyleClass().add("staff-panel");
         if ("ARCHIVED".equals(state)) {
             controls.getChildren().add(transition(account, "Restore", "DEACTIVATED",
                     "Restore the account to the current list? It will remain deactivated until a new password is set."));
-            return controls;
+            return card;
         }
         boolean active = "ACTIVE".equals(state);
         var passwordAction = new Button(active ? "Set staff password" : "Activate with new password");
@@ -187,7 +232,7 @@ final class StaffWorkspace extends VBox {
                 "Deactivate this account and revoke its access?"));
         controls.getChildren().add(transition(account, "Archive", "ARCHIVED",
                 "Archive this account and revoke its access? Historical activity will be retained."));
-        return controls;
+        return card;
     }
 
     private Button transition(JsonObject account, String action, String state, String message) {
@@ -209,7 +254,8 @@ final class StaffWorkspace extends VBox {
         dialog.setTitle(active ? "Set staff password" : "Activate staff account");
         var secret = new PasswordField();
         secret.setPromptText("New password (12 characters minimum)");
-        dialog.getDialogPane().setContent(new VBox(6, new Label("This ends existing sessions and retires the previous bearer credential."), secret));
+        dialog.getDialogPane().setContent(new VBox(6, text(roleDescription(account.get("role").getAsString())),
+                text("This ends existing sessions and retires the previous bearer credential."), secret));
         var confirm = new ButtonType(active ? "Set password" : "Activate", ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(confirm, ButtonType.CANCEL);
         dialog.getDialogPane().lookupButton(confirm).disableProperty().bind(secret.textProperty().length().lessThan(12));

@@ -230,7 +230,9 @@ public final class AdminWorkspace {
                     () -> ((ScrollPane) root.getCenter()).setVvalue(0)));
         } else if (destination == AdminSection.STAFF) {
             AdminApi active = session;
-            page.getChildren().setAll(new StaffWorkspace(active, () -> expired(active)));
+            var staff = new StaffWorkspace(active, () -> expired(active));
+            VBox.setVgrow(staff, javafx.scene.layout.Priority.ALWAYS);
+            page.getChildren().setAll(staff);
         } else if (destination == AdminSection.KITCHEN) {
             AdminApi active = session;
             var configuration = new KitchenConfigurationWorkspace(active, () -> expired(active));
