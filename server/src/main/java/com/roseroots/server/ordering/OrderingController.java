@@ -222,12 +222,16 @@ class OrderingController {
     @PostMapping(path = "/kitchen/items/{id}/allergy-review", consumes = JSON_MEDIA)
     ResponseEntity<String> review(@AuthenticationPrincipal Actor actor, @PathVariable("id") String item,
                                   HttpServletRequest request) {
-        var body = fields(body(request), "decision", "reason", "expectedVersion");
-        String reason = text(body, "reason", 240).strip();
-        if (reason.isBlank()) {
-            throw OrderingProblem.bad("A review reason is required.");
+        var input = body(request);
+        var body = input != null && input.has("reason")
+                ? fields(input, "decision", "reason", "expectedVersion")
+                : fields(input, "decision", "expectedVersion");
+        String decision = choice(body, "decision", "APPROVE", "DECLINE");
+        String reason = body.has("reason") ? VisitReviews.plain(text(body, "reason", 240)).strip() : "";
+        if ("DECLINE".equals(decision) && reason.isBlank()) {
+            throw OrderingProblem.bad("Enter the reason this dish cannot be safely prepared.");
         }
-        return response(200, ordering.review(actor, id(item), choice(body, "decision", "APPROVE", "DECLINE"),
+        return response(200, ordering.review(actor, id(item), decision,
                 reason, integer(body, "expectedVersion", 1, MAX_SAFE)));
     }
 

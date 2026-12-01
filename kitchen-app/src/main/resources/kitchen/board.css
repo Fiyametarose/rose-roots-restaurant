@@ -197,3 +197,8 @@
 .staff-duty { -fx-padding: 3 8; -fx-background-color: #f5e7c8; -fx-background-radius: 6; }
 .staff-identity, .staff-field { -fx-font-weight: bold; }
 .staff-error { -fx-text-fill: #8e2727; }
+
+.chef-ticket .ticket-id, .chef-ticket .destination, .chef-ticket .item-name { -fx-font-size: 15px; }
+.chef-ticket .metadata, .chef-ticket .allergen, .chef-ticket .item-action { -fx-font-size: 13px; }
+.staff-identity, .staff-duty { -fx-font-size: 14px; }
+.prep-audit-entry { -fx-font-size: 14px; }

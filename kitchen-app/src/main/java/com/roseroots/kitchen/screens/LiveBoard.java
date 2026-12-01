@@ -35,6 +35,7 @@ public final class LiveBoard extends VBox {
     private final Label active = label("0", "summary-number");
     private final EnumMap<Status, Label> summaryCounts = new EnumMap<>(Status.class);
     private final Label readyCaption = label("", "lane-caption");
+    private final EnumMap<Status, ScrollPane> laneScrolls = new EnumMap<>(Status.class);
     private final EnumMap<Status, VBox> lists = new EnumMap<>(Status.class);
     private final EnumMap<Status, Label> counts = new EnumMap<>(Status.class);
     private final List<TicketCard> cards = new ArrayList<>();
@@ -135,6 +136,7 @@ public final class LiveBoard extends VBox {
         list.getStyleClass().add("ticket-list");
         lists.put(status, list);
         ScrollPane scroll = new ScrollPane(list);
+        laneScrolls.put(status, scroll);
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         VBox.setVgrow(scroll, Priority.ALWAYS);
@@ -155,6 +157,11 @@ public final class LiveBoard extends VBox {
     }
 
     public void redraw() {
+        var focus = getScene() == null ? null : getScene().getFocusOwner();
+        String focusedAction = focus == null || focus.getId() == null || !focus.getId().startsWith("chef-action-")
+                ? null : focus.getId();
+        var scrollPositions = new EnumMap<Status, Double>(Status.class);
+        laneScrolls.forEach((status, scroll) -> scrollPositions.put(status, scroll.getVvalue()));
         OffsetDateTime now = OffsetDateTime.now(clock);
         List<Ticket> tickets = service.activeTickets();
         var columns = KitchenBoard.columns(tickets, station, now, item ->
@@ -197,6 +204,11 @@ public final class LiveBoard extends VBox {
                 cards.add(card);
                 list.getChildren().add(card);
             }
+        }
+        scrollPositions.forEach((status, position) -> laneScrolls.get(status).setVvalue(position));
+        if (focusedAction != null && lookup("#" + focusedAction) instanceof javafx.scene.control.Button action
+                && !action.isDisabled()) {
+            action.requestFocus();
         }
     }
 

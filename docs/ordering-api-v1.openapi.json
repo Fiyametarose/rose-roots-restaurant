@@ -2413,7 +2413,6 @@
                 "approve": {
                   "value": {
                     "decision": "APPROVE",
-                    "reason": "Verified the ingredients and cross-contact controls.",
                     "expectedVersion": 1
                   }
                 },
@@ -2464,7 +2463,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "description": "This slice accepts APPROVE and DECLINE on held, unstarted items. A same-restaurant Kitchen bearer with the individually provisioned allergy-review permission is required. expectedVersion refers to the item. Replays using the previous version return VERSION_CONFLICT. Reasons are private audit data. Customer sees a separate safe reviewMessage. Decline cancels only the affected item and removes it from the payable bill."
+        "description": "This slice accepts APPROVE and DECLINE on held, unstarted items. A same-restaurant Kitchen bearer with the individually provisioned allergy-review permission is required. expectedVersion refers to the item. Replays using the previous version return VERSION_CONFLICT. A decline requires a private reason. Approval does not require a written reason. Decisions apply to the entire accepted line and the audit records the affected quantity. Customer sees a separate safe reviewMessage. Decline cancels only the affected item and removes it from the payable bill."
       }
     },
     "/kitchen/orders/{id}/rush": {
@@ -5372,9 +5371,13 @@
             "additionalProperties": false,
             "required": [
               "decision",
-              "reason",
               "expectedVersion"
             ],
+            "if": { "properties": { "decision": { "const": "DECLINE" } } },
+            "then": {
+              "required": ["reason"],
+              "properties": { "reason": { "minLength": 1 } }
+            },
             "properties": {
               "decision": {
                 "type": "string",
@@ -5387,7 +5390,7 @@
               },
               "reason": {
                 "type": "string",
-                "minLength": 1,
+                "description": "Required and nonblank for DECLINE. Optional for APPROVE.",
                 "maxLength": 240
               },
               "expectedVersion": {

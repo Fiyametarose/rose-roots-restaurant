@@ -80,43 +80,130 @@ public final class TicketCard extends VBox {
     }
 
     public void showPreparationActions(Card entry, com.roseroots.kitchen.service.http.SpringBootKitchenService service) {
+        var chef = service.signedInStaff();
+        if (chef == null || !"CHEF".equals(chef.role())) return;
+        getStyleClass().add("chef-ticket");
         for (Item item : entry.items()) {
-            if (item.status() == Status.CANCELLED) continue;
+            if (item.status() == Status.CANCELLED || item.server() == null) continue;
             VBox row = itemRows.get(item.id());
             var data = item.server();
-            if (data == null) continue;
+            if ("PENDING_ALLERGY_REVIEW".equals(data.allergyReviewStatus()) && item.status() == Status.RECEIVED) {
+                row.getChildren().add(label(item.quantity() + " units held for a whole-line Chef review.", "allergen"));
+                if (chef.allergyReviewer()) {
+                    var review = new FlowPane(6, 4);
+                    var approve = chefAction("Approve preparation", item, () ->
+                            ChefReviewDialog.show(row.getScene().getWindow(), service, ticket.id(), item, true));
+                    var decline = chefAction("Decline item", item, () ->
+                            ChefReviewDialog.show(row.getScene().getWindow(), service, ticket.id(), item, false));
+                    approve.setDisable(!service.writesAvailable());
+                    decline.setDisable(!service.writesAvailable());
+                    review.getChildren().addAll(approve, decline);
+                    row.getChildren().add(review);
+                }
+                continue;
+            }
             var progress = data.quantityProgress();
-            if (progress != null || item.quantity() > 1 && data.chefId() == null) {
-                if (progress != null) row.getChildren().add(label(progress.ready() + " of " + item.quantity()
-                        + " ready · " + progress.available() + " available to claim", "metadata"));
-                if (item.actionable()) row.getChildren().add(label("Open Details to manage quantities.", "metadata"));
+            boolean quantityBased = progress != null || item.quantity() > 1 && data.chefId() == null;
+            if (quantityBased) {
+                int allocated = progress == null ? 0 : progress.allocated();
+                int available = progress == null ? item.quantity() : progress.available();
+                int ready = progress == null ? 0 : progress.ready();
+                row.getChildren().add(label(item.quantity() + " ordered | " + allocated + " allocated | "
+                        + available + " unclaimed | " + ready + " ready", "metadata"));
+                var actions = new FlowPane(6, 4);
+                row.getChildren().add(actions);
+                if (item.actionable() && available > 0 && service.canPrepare(item)) {
+                    actions.getChildren().add(chefAction("Claim units", item, () ->
+                            claim(row, service, item, allocated, available)));
+                }
+                if (progress != null && item.actionable()) {
+                    service.allocations(item).whenComplete((result, failure) -> javafx.application.Platform.runLater(() -> {
+                        if (row.getScene() == null || chef != service.signedInStaff()) return;
+                        if (failure != null) {
+                            row.getChildren().add(label("Could not load your allocations. Open Details to retry.", "metadata"));
+                            return;
+                        }
+                        for (var element : result.getAsJsonArray("allocations")) {
+                            var allocation = element.getAsJsonObject();
+                            if (!chef.id().toString().equals(allocation.get("chefId").getAsString())) continue;
+                            String status = allocation.get("status").getAsString();
+                            if ("RELEASED".equals(status)) continue;
+                            int units = allocation.get("quantity").getAsInt();
+                            var own = new FlowPane(6, 4, label("You | " + units + " " + status.toLowerCase(Locale.ROOT), "metadata"));
+                            if ("CLAIMED".equals(status)) {
+                                if (service.canPrepare(item)) own.getChildren().add(allocationAction(
+                                        service, item, allocation, "Start preparing", "STARTED"));
+                                if (service.writesAvailable()) own.getChildren().add(allocationAction(
+                                        service, item, allocation, "Release units", "RELEASED"));
+                            } else if ("PREPARING".equals(status) && service.canPrepare(item)) {
+                                own.getChildren().add(allocationAction(service, item, allocation, "Mark ready", "READY"));
+                            }
+                            row.getChildren().add(own);
+                        }
+                    }));
+                }
                 continue;
             }
             row.getChildren().add(label(item.status().label + " | Chef: "
                     + (data.chefName() == null ? "Unassigned" : data.chefName()), "metadata"));
-            if (!item.actionable()) {
-                if ("PENDING_ALLERGY_REVIEW".equals(data.allergyReviewStatus()))
-                    row.getChildren().add(label("Allergy hold. Review in Details.", "allergen"));
-                continue;
+            if (!item.actionable()) continue;
+            boolean unassigned = data.chefId() == null && item.status() == Status.RECEIVED;
+            boolean owner = chef.id().equals(data.chefId());
+            var actions = new FlowPane(6, 4);
+            if (service.canPrepare(item) && (unassigned || owner)) {
+                String action = unassigned ? "Claim item" : item.status() == Status.RECEIVED ? "Start preparing" : "Mark ready";
+                actions.getChildren().add(chefAction(action, item, () -> {
+                    if (unassigned) service.ownership(item, "CLAIMED", null, null);
+                    else service.advanceItem(ticket.id(), item);
+                }));
             }
-            var chef = service.signedInStaff();
-            boolean claim = data.chefId() == null && item.status() == Status.RECEIVED;
-            boolean owner = chef != null && chef.id().equals(data.chefId());
-            if (!service.canPrepare(item) || !claim && !owner) {
-                if (chef != null && "CHEF".equals(chef.role()))
-                    row.getChildren().add(label("Requires duty, station qualification and ownership.", "metadata"));
-                continue;
+            if (owner && item.status() == Status.RECEIVED && service.writesAvailable()) {
+                actions.getChildren().add(chefAction("Release item", item, () ->
+                        service.ownership(item, "RELEASED", null, null)));
             }
-            String title = claim ? "Claim item" : item.status() == Status.RECEIVED ? "Start preparing" : "Mark ready";
-            Button action = new Button(title);
-            action.getStyleClass().add("item-action");
-            action.setAccessibleText(title + ": " + item.name());
-            action.setOnAction(event -> {
-                action.setDisable(true);
-                if (claim) service.ownership(item, "CLAIMED", null, null);
-                else service.advanceItem(ticket.id(), item);
-            });
-            row.getChildren().add(action);
+            row.getChildren().add(actions);
+        }
+    }
+
+    private static Button allocationAction(com.roseroots.kitchen.service.http.SpringBootKitchenService service,
+            Item item, com.google.gson.JsonObject allocation, String text, String action) {
+        String id = allocation.get("id").getAsString();
+        var button = chefAction(text, item, () -> service.updateAllocation(item, id,
+                allocation.get("version").getAsLong(), action, null, null));
+        button.setId(button.getId() + "-" + id);
+        return button;
+    }
+
+    private static Button chefAction(String title, Item item, Runnable action) {
+        var button = new Button(title);
+        button.getStyleClass().add("item-action");
+        button.setAccessibleText(title + ": " + item.name());
+        button.setId("chef-action-" + item.id() + "-" + title.toLowerCase(Locale.ROOT).replace(' ', '-'));
+        button.setOnAction(event -> action.run());
+        return button;
+    }
+
+    private static void claim(VBox row, com.roseroots.kitchen.service.http.SpringBootKitchenService service,
+                              Item item, int allocated, int available) {
+        if (available == 1) {
+            service.claimQuantity(item, 1);
+            return;
+        }
+        var actor = service.signedInStaff();
+        var dialog = new javafx.scene.control.Dialog<javafx.scene.control.ButtonType>();
+        dialog.initOwner(row.getScene().getWindow());
+        dialog.setTitle("Claim units");
+        dialog.setHeaderText(item.name());
+        var quantity = new javafx.scene.control.Spinner<Integer>(1, available, 1);
+        quantity.setAccessibleText("Units to claim for " + item.name());
+        dialog.getDialogPane().setContent(new VBox(8,
+                label("Ordered: " + item.quantity() + " | Allocated: " + allocated
+                        + " | Available: " + available, "metadata"), quantity));
+        var confirm = new javafx.scene.control.ButtonType("Claim", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().setAll(confirm, javafx.scene.control.ButtonType.CANCEL);
+        StaffDialogs.theme(dialog);
+        if (dialog.showAndWait().orElse(null) == confirm && actor == service.signedInStaff()) {
+            service.claimQuantity(item, quantity.getValue());
         }
     }
 

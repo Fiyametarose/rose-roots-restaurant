@@ -1582,7 +1582,6 @@ class OrderingPostgresTest {
                     var dialog = Window.getWindows().stream().filter(Window::isShowing)
                             .map(window -> window.getScene().getRoot()).filter(DialogPane.class::isInstance)
                             .map(DialogPane.class::cast).findFirst().orElseThrow();
-                    ((TextField) dialog.lookup(".text-field")).setText("Verified the preparation controls.");
                     ((Button) dialog.lookupButton(ButtonType.OK)).fire();
                 });
                 button(details, "Approve preparation").fire();
@@ -1993,7 +1992,11 @@ class OrderingPostgresTest {
         String order = accepted.path("id").asText();
         problem(review(STAFF_TOKEN, first, "APPROVE", 1), 403, "FORBIDDEN");
         problem(send(PREP_TOKEN, "PATCH", itemPath(first), transition("PREPARING", 1), null), 409, "REVIEW_REQUIRED");
-        var approved = json(review(CHEF_TOKEN, first, "APPROVE", 1), 200);
+        var approved = json(send(CHEF_TOKEN, "POST", "/kitchen/items/" + first + "/allergy-review",
+                object().put("decision", "APPROVE").put("expectedVersion", 1), null), 200);
+        problem(send(CHEF_TOKEN, "POST", "/kitchen/items/" + second + "/allergy-review",
+                object().put("decision", "DECLINE").put("expectedVersion", 1).put("reason", "  "), null),
+                400, "BAD_REQUEST");
         assertEquals("APPROVED_FOR_PREPARATION", approved.at("/order/lines/0/allergyReviewStatus").asText());
         assertFalse(approved.at("/order/lines/0/allergyRisk/unresolved").asBoolean());
         problem(review(CHEF_TOKEN, first, "APPROVE", 1), 409, "VERSION_CONFLICT");
@@ -2016,8 +2019,9 @@ class OrderingPostgresTest {
         assertFalse(declined.toString().contains("Private fixture reason"));
         assertEquals(2L, db.sql("""
                 SELECT count(*) FROM order_item_allergy_review r JOIN ordering_credential c ON c.id = r.reviewer_id
-                WHERE c.token_sha256 = :hash AND r.reason = 'Private fixture reason'
-                    AND r.item_id IN (CAST(:first AS uuid), CAST(:second AS uuid))
+                WHERE c.token_sha256 = :hash AND r.affected_quantity = 1 AND r.reviewer_staff_id IS NOT NULL
+                    AND ((r.item_id = CAST(:first AS uuid) AND r.decision='APPROVE' AND r.reason='')
+                      OR (r.item_id = CAST(:second AS uuid) AND r.decision='DECLINE' AND r.reason='Private fixture reason'))
                 """).param("hash", digest(CHEF_RAW)).param("first", first).param("second", second)
                 .query(Long.class).single());
         var served = json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff",

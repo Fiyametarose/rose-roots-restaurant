@@ -202,11 +202,29 @@ public final class OrderDetails extends VBox {
             else for (var element : result.getAsJsonArray("events")) {
                 var entry = element.getAsJsonObject();
                 String reason = value(entry, "reason", "");
-                entries.getChildren().add(label(value(entry, "action", "") + " · " + value(entry, "actor", "Unknown")
-                        + " · " + value(entry, "occurredAt", "") + " · v" + value(entry, "version", "")
-                        + "\n" + value(entry, "previousStatus", "") + " → " + value(entry, "nextStatus", "")
-                        + " · " + value(entry, "previousChef", "Unassigned") + " → " + value(entry, "nextChef", "Unassigned")
-                        + (reason.isEmpty() ? "" : "\n" + reason), "metadata"));
+                String action = switch (value(entry, "action", "")) {
+                    case "CLAIMED" -> "Claimed";
+                    case "STARTED" -> "Started preparation";
+                    case "READY" -> "Marked ready";
+                    case "RELEASED" -> "Released";
+                    case "REASSIGNED" -> "Transferred";
+                    default -> value(entry, "action", "Update");
+                };
+                String quantity = value(entry, "quantity", "");
+                String units = quantity.isEmpty() ? "" : " " + quantity + ("1".equals(quantity) ? " unit" : " units");
+                String time = value(entry, "occurredAt", "");
+                String timestamp = time.isEmpty() ? "" : SUBMITTED.format(
+                        java.time.Instant.parse(time).atZone(java.time.ZoneId.systemDefault()));
+                String previousStatus = value(entry, "previousStatus", "");
+                String nextStatus = value(entry, "nextStatus", "");
+                String previousChef = value(entry, "previousChef", "Unassigned");
+                String nextChef = value(entry, "nextChef", "Unassigned");
+                String transitions = (previousStatus.isEmpty() || nextStatus.isEmpty() ? ""
+                        : "\nStatus: " + previousStatus + " to " + nextStatus)
+                        + (previousChef.equals(nextChef) ? "" : "\nChef: " + previousChef + " to " + nextChef);
+                entries.getChildren().add(label(action + units + " | " + value(entry, "actor", "Unknown")
+                        + "\n" + timestamp + " | v" + value(entry, "version", "") + transitions
+                        + (reason.isEmpty() ? "" : "\n" + reason), "prep-audit-entry"));
             }
             if (entries.getChildren().isEmpty()) entries.getChildren().add(label("No preparation history recorded.", "metadata"));
             var dialog = new javafx.scene.control.Dialog<Void>();
@@ -346,19 +364,9 @@ public final class OrderDetails extends VBox {
     }
 
     private void promptReview(long ticketId, Ticket.Item item, boolean approve) {
-        var dialog = new TextInputDialog();
-        dialog.initOwner(getScene().getWindow());
-        dialog.setTitle("Chef allergy review");
-        dialog.setHeaderText(approve ? "Record the verified preparation controls" : "Record why this item cannot be prepared");
-        dialog.setContentText("Private reason");
-        var submit = dialog.getDialogPane().lookupButton(javafx.scene.control.ButtonType.OK);
-        submit.disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(() -> {
-            String reason = dialog.getEditor().getText().strip();
-            return reason.isBlank() || reason.length() > 240;
-        }, dialog.getEditor().textProperty()));
-        StaffDialogs.theme(dialog);
-        if (!approve) StaffDialogs.destructive(dialog, javafx.scene.control.ButtonType.OK);
-        dialog.showAndWait().ifPresent(reason -> service.reviewAllergy(ticketId, item, approve, reason.strip()));
+        if (service instanceof SpringBootKitchenService remote) {
+            com.roseroots.kitchen.components.ChefReviewDialog.show(getScene().getWindow(), remote, ticketId, item, approve);
+        }
     }
 
     public void refresh() {
