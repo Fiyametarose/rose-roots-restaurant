@@ -17,10 +17,12 @@ import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 
@@ -48,9 +50,13 @@ final class KitchenConfigurationWorkspace extends VBox {
         this.expired = expired;
         status.setWrapText(true);
         status.setAccessibleText("Kitchen configuration status");
-        var tabs = new TabPane(new Tab("Stations & assignments", stations),
-                new Tab("Chef shifts", shifts), new Tab("Waiter service", service), new Tab("Order priority", new ManagerPriorityWorkspace(api, expired)));
+        var tabs = new TabPane(scrollableTab("Stations & assignments", stations),
+                scrollableTab("Chef shifts", shifts), scrollableTab("Waiter service", service),
+                scrollableTab("Order priority", new ManagerPriorityWorkspace(api, expired)));
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        setMinHeight(0);
+        tabs.setMinHeight(0);
+        VBox.setVgrow(tabs, Priority.ALWAYS);
         getChildren().addAll(new FlowPane(8, 5, refresh, status), tabs);
         refresh.setOnAction(event -> load("Configuration refreshed.", null));
         clock.setCycleCount(Timeline.INDEFINITE);
@@ -59,6 +65,15 @@ final class KitchenConfigurationWorkspace extends VBox {
             else clock.play();
         });
         load("", null);
+    }
+
+    private static Tab scrollableTab(String title, VBox content) {
+        var scroll = new ScrollPane(content);
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setPannable(true);
+        scroll.setAccessibleText(title);
+        return new Tab(title, scroll);
     }
 
     private void tick() { clockUpdates.forEach(Runnable::run); }

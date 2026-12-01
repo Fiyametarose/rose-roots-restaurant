@@ -233,7 +233,9 @@ public final class AdminWorkspace {
             page.getChildren().setAll(new StaffWorkspace(active, () -> expired(active)));
         } else if (destination == AdminSection.KITCHEN) {
             AdminApi active = session;
-            page.getChildren().setAll(new KitchenConfigurationWorkspace(active, () -> expired(active)));
+            var configuration = new KitchenConfigurationWorkspace(active, () -> expired(active));
+            VBox.setVgrow(configuration, javafx.scene.layout.Priority.ALWAYS);
+            page.getChildren().setAll(configuration);
         } else if (destination == AdminSection.TABLES) {
             AdminApi active = session;
             page.getChildren().setAll(new VisitsWorkspace(active, () -> expired(active)));
