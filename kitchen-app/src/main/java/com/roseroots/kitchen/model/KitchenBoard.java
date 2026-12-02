@@ -122,6 +122,15 @@ public final class KitchenBoard {
         return Map.copyOf(groups);
     }
 
+    public static boolean needsWaiterHandoff(Ticket ticket) {
+        if (!Status.LANES.contains(ticket.status())) return false;
+        if (ticket.server() != null && ticket.server().pickupProofRequired()) {
+            return ticket.status() == Status.READY && ticket.readyQuantity() > 0;
+        }
+        return ticket.readyQuantity() > 0
+                || ticket.handedOffQuantity() > 0 && ticket.outstandingQuantity() > 0;
+    }
+
     public static List<Ticket> priorityQueue(List<Ticket> tickets, Status status, OffsetDateTime now) {
         return tickets.stream().filter(ticket -> ticket.status() == status)
                 .sorted(status == Status.RECEIVED ? queueOrder(now) : OLDEST).toList();

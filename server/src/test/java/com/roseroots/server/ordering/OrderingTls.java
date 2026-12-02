@@ -15,7 +15,7 @@ record OrderingTls(Path store, String password, SSLContext trust) {
         Path store = directory.resolve("ordering.p12");
         String password = UUID.randomUUID().toString();
         var command = new ProcessBuilder(keytool.toString(), "-genkeypair", "-alias", "ordering",
-                "-keyalg", "RSA", "-validity", "2", "-dname", "CN=127.0.0.1", "-ext", "SAN=IP:127.0.0.1",
+                "-keyalg", "RSA", "-validity", "2", "-dname", "CN=127.0.0.1", "-ext", "SAN=IP:127.0.0.1,DNS:localhost",
                 "-storetype", "PKCS12", "-keystore", store.toString(), "-storepass:env", "ORDERING_TEST_STORE_PASSWORD")
                 .redirectErrorStream(true).redirectOutput(directory.resolve("keytool.txt").toFile());
         command.environment().put("ORDERING_TEST_STORE_PASSWORD", password);
@@ -29,6 +29,8 @@ record OrderingTls(Path store, String password, SSLContext trust) {
         try (var bytes = Files.newInputStream(store)) {
             identity.load(bytes, password.toCharArray());
         }
+        var certificate = (java.security.cert.X509Certificate) identity.getCertificate("ordering");
+        certificate.verify(certificate.getPublicKey());
         var trusted = KeyStore.getInstance("PKCS12");
         trusted.load(null, null);
         trusted.setCertificateEntry("ordering", identity.getCertificate("ordering"));

@@ -115,6 +115,7 @@ class KitchenBoardTest {
                 false, false, "", null));
 
         assertEquals(2, partial.readyQuantity());
+        assertTrue(KitchenBoard.needsWaiterHandoff(partial));
         assertEquals(0, partial.handedOffQuantity());
         assertEquals(3, partial.outstandingQuantity());
         assertEquals(List.of(900L), KitchenBoard.handoff(List.of(partial)).get(Type.DINE_IN)
@@ -127,6 +128,7 @@ class KitchenBoardTest {
                 List.of(), List.of(handedOffLine), null, new Ticket.ServerOrder(id, session, 5, Status.PREPARING,
                 false, false, "", null));
         assertEquals(0, partlyServed.readyQuantity());
+        assertTrue(KitchenBoard.needsWaiterHandoff(partlyServed));
         assertEquals(2, partlyServed.handedOffQuantity());
         assertEquals(3, partlyServed.outstandingQuantity());
         assertTrue(KitchenBoard.handoff(List.of(partlyServed)).get(Type.DINE_IN).isEmpty());

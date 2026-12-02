@@ -30,6 +30,7 @@ final class TakeawayDisplay {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
     private final PauseTransition refresh = new PauseTransition();
     private final Label connection = label("Connecting to pickup orders...", "pickup-connection");
+    private final TilePane submitted = tiles();
     private final TilePane preparing = tiles();
     private final TilePane ready = tiles();
     private HttpRequest request;
@@ -49,22 +50,28 @@ final class TakeawayDisplay {
 
         var columns = new GridPane(16, 16);
         columns.setPadding(new Insets(18));
+        var waiting = section("SUBMITTED", submitted, "pickup-submitted");
         var cooking = section("PREPARING", preparing, "pickup-preparing");
-        var pickup = section("READY FOR PICKUP", ready, "pickup-ready");
-        columns.add(cooking, 0, 0);
-        columns.add(pickup, 1, 0);
-        GridPane.setHgrow(cooking, Priority.ALWAYS);
-        GridPane.setHgrow(pickup, Priority.ALWAYS);
-        GridPane.setValignment(cooking, javafx.geometry.VPos.TOP);
-        GridPane.setValignment(pickup, javafx.geometry.VPos.TOP);
+        var pickup = section("READY TO COLLECT", ready, "pickup-ready");
+        var sections = List.of(waiting, cooking, pickup);
+        for (int i = 0; i < sections.size(); i++) {
+            var section = sections.get(i);
+            columns.add(section, 0, i);
+            GridPane.setHgrow(section, Priority.ALWAYS);
+            GridPane.setValignment(section, javafx.geometry.VPos.TOP);
+        }
 
         var scroller = new ScrollPane(columns);
         scroller.setFitToWidth(true);
         scroller.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         scroller.viewportBoundsProperty().addListener((property, before, after) -> {
-            boolean wide = after.getWidth() >= 760;
-            GridPane.setColumnIndex(pickup, wide ? 1 : 0);
-            GridPane.setRowIndex(pickup, wide ? 0 : 1);
+            boolean wide = after.getWidth() >= 780;
+            for (int i = 0; i < sections.size(); i++) {
+                var section = sections.get(i);
+                GridPane.setColumnIndex(section, wide ? i : 0);
+                GridPane.setRowIndex(section, wide ? 0 : i);
+                section.setPrefWidth(Math.max(0, (after.getWidth() - (wide ? 68 : 36)) / (wide ? 3 : 1)));
+            }
         });
 
         var shell = new BorderPane(scroller);
@@ -108,6 +115,7 @@ final class TakeawayDisplay {
                 failures = 0;
                 connection.setText("Watch for your pickup number");
                 if (!snapshot.equals(shown)) {
+                    render(submitted, snapshot.submitted(), "No orders awaiting preparation");
                     render(preparing, snapshot.preparing(), "No orders preparing");
                     render(ready, snapshot.ready(), "No orders ready for pickup");
                     shown = snapshot;
@@ -116,6 +124,7 @@ final class TakeawayDisplay {
                 failures = Math.min(failures + 1, 4);
                 connection.setText("Pickup status unavailable. Reconnecting...");
                 shown = null;
+                submitted.getChildren().clear();
                 preparing.getChildren().clear();
                 ready.getChildren().clear();
             }
@@ -135,7 +144,7 @@ final class TakeawayDisplay {
 
     private static TilePane tiles() {
         var tile = new TilePane(10, 10);
-        tile.setPrefColumns(2);
+        tile.setPrefColumns(1);
         tile.setTileAlignment(Pos.CENTER);
         return tile;
     }
@@ -153,14 +162,15 @@ final class TakeawayDisplay {
         return label;
     }
 
-    record Snapshot(List<String> preparing, List<String> ready) {
+    record Snapshot(List<String> submitted, List<String> preparing, List<String> ready) {
         static Snapshot read(String body) {
             var json = JsonParser.parseString(body).getAsJsonObject();
-            if (!json.keySet().equals(Set.of("preparing", "ready"))) {
+            if (!json.keySet().equals(Set.of("submitted", "preparing", "ready"))) {
                 throw new IllegalArgumentException("Unexpected fields in pickup display");
             }
             var seen = new HashSet<String>();
-            return new Snapshot(references(json.getAsJsonArray("preparing"), seen),
+            return new Snapshot(references(json.getAsJsonArray("submitted"), seen),
+                    references(json.getAsJsonArray("preparing"), seen),
                     references(json.getAsJsonArray("ready"), seen));
         }
 

@@ -18,13 +18,13 @@ class TakeawayDisplayController {
         this.jdbc = jdbc;
     }
 
-    record Pickup(String reference, boolean ready) {}
-    record Display(List<String> preparing, List<String> ready) {}
+    record Pickup(String reference, String status) {}
+    record Display(List<String> preparing, List<String> ready, List<String> submitted) {}
 
     @GetMapping(PATH)
     ResponseEntity<Display> display() {
         var active = jdbc.sql("""
-                SELECT s.pickup_reference, o.status='READY' AS ready
+                SELECT s.pickup_reference, o.status
                 FROM takeaway_checkout c
                 JOIN dining_session s ON s.id=c.session_id
                 JOIN accepted_order o ON o.id=c.accepted_order_id AND o.session_id=s.id
@@ -34,10 +34,13 @@ class TakeawayDisplayController {
                     AND o.status IN ('RECEIVED','PREPARING','READY')
                     AND s.pickup_reference ~ '^P-[0-9]{3,19}$'
                 ORDER BY o.accepted_at,o.sequence
-                """).query((row, i) -> new Pickup(row.getString(1), row.getBoolean(2))).list();
+                """).query((row, i) -> new Pickup(row.getString(1), row.getString(2))).list();
         var result = new Display(
-                active.stream().filter(pickup -> !pickup.ready()).map(Pickup::reference).toList(),
-                active.stream().filter(Pickup::ready).map(Pickup::reference).toList());
+                references(active, "PREPARING"), references(active, "READY"), references(active, "RECEIVED"));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+    }
+
+    private static List<String> references(List<Pickup> active, String status) {
+        return active.stream().filter(pickup -> status.equals(pickup.status())).map(Pickup::reference).toList();
     }
 }

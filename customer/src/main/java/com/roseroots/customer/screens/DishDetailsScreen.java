@@ -105,7 +105,7 @@ public final class DishDetailsScreen extends StackPane {
                 if (lineId != null) {
                     goCart.run();
                 }
-            });
+            }, goMenu);
             var columns = new FlowPane(18, 18, overview, customizer);
             columns.getStyleClass().add("dish-columns");
             scroller.viewportBoundsProperty().addListener((property, previous, next) -> {
@@ -116,7 +116,6 @@ public final class DishDetailsScreen extends StackPane {
             });
             content.getChildren().add(columns);
         }
-        shell.showContinueOrdering(goMenu);
         shell.showContent(scroller);
         getChildren().add(shell);
     }

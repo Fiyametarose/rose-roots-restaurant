@@ -18,7 +18,6 @@ public final class CartSummaryBar extends BorderPane {
     private final Label count = new Label();
     private final Label total = new Label();
     private final Button review;
-    private final FlowPane status;
 
     public CartSummaryBar(CustomerState state, RestaurantSettings settings, Messages messages, Runnable goCart) {
         this.state = state;
@@ -30,25 +29,16 @@ public final class CartSummaryBar extends BorderPane {
         count.getStyleClass().add("cart-summary-count");
         total.getStyleClass().add("cart-summary-total");
         total.setWrapText(true);
-        status = new FlowPane(10, 4, title, count, total);
+        var status = new FlowPane(10, 4, title, count, total);
         status.setAlignment(Pos.CENTER_LEFT);
         setCenter(status);
         review = CustomerShell.action(messages.text("cart.review"), false, goCart);
         review.setId("review-cart");
         review.getStyleClass().add("cart-summary-action");
         if (goCart != null) {
-            setRight(review);
+            status.getChildren().add(review);
         }
-        BorderPane.setAlignment(review, Pos.CENTER_RIGHT);
         refresh();
-    }
-
-    public void showContinueOrdering(Runnable goMenu) {
-        var continueOrdering = CustomerShell.action(messages.text("cart.continue"), false, goMenu);
-        continueOrdering.setId("continue-ordering");
-        continueOrdering.getStyleClass().add("cart-summary-action");
-        setRight(null);
-        status.getChildren().addAll(continueOrdering, review);
     }
 
     public void refresh() {
@@ -58,6 +48,8 @@ public final class CartSummaryBar extends BorderPane {
         total.setText(messages.text("cart.total") + "  " +
                 MenuText.price(com.roseroots.customer.models.CartPricing.calculate(state.cart().total(),
                         settings.cartCharges(), settings.currency()).total(), settings.currency(), state.locale()));
+        setVisible(quantity > 0);
+        setManaged(quantity > 0);
         review.setDisable(quantity == 0);
     }
 

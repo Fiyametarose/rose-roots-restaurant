@@ -20,18 +20,21 @@ public final class RestPaymentClient implements PaymentService {
             long settled = amount(json, "settledMinor", 0);
             long outstanding = amount(json, "outstandingMinor", 0);
             if (payable - settled != outstanding) throw invalid();
+            var blocked = json.getAsJsonArray("blockedReasons").asList().stream().map(value -> value.getAsString())
+                    .collect(Collectors.toUnmodifiableSet());
             return new Payment.Balance(session, amount(json, "billVersion", 1), payable, settled, outstanding,
-                    json.getAsJsonArray("blockedReasons").asList().stream().map(value -> value.getAsString())
-                            .collect(Collectors.toUnmodifiableSet()),
+                    blocked,
                     optionalId(json, "openAttemptId"), json.has("settledAttemptId") ? optionalId(json, "settledAttemptId") : null,
                     json.getAsJsonArray("availableMethods").asList().stream()
-                            .anyMatch(value -> "CASH".equals(value.getAsString())));
+                            .anyMatch(value -> "CASH".equals(value.getAsString())),
+                    json.has("readyToFinish") ? json.get("readyToFinish").getAsBoolean()
+                            : blocked.contains("SESSION_NOT_OPEN"));
         });
     }
 
-    /** The server closes a settled visit automatically after handoff and any open Assistance. */
+    /** The server confirms when settlement and service permit the final review. */
     public static boolean readyForReviewInvitation(Payment.Balance balance) {
-        return balance.blocked().contains("SESSION_NOT_OPEN")
+        return balance.readyToFinish()
                 && balance.outstanding() == 0 && balance.openAttempt() == null
                 && balance.settledAttempt() != null;
     }

@@ -198,10 +198,6 @@ public final class CustomerShell extends BorderPane {
         setCenter(area);
     }
 
-    public void showContinueOrdering(Runnable goMenu) {
-        cartSummary.showContinueOrdering(goMenu);
-    }
-
     public void refreshCart() {
         cart.setText(messages.text("catalog.cart") + "  ·  " +
                 java.text.NumberFormat.getIntegerInstance(state.locale()).format(state.cart().count()));

@@ -16,6 +16,8 @@ class VisitReviewInvitationTest {
     void onlyOffersReviewForCompletedAndFullySettledVisits() {
         assertTrue(allowed(0, null, payment, "SESSION_NOT_OPEN", "ALREADY_SETTLED"));
         assertFalse(allowed(0, null, payment, "ALREADY_SETTLED"));
+        assertTrue(RestPaymentClient.readyForReviewInvitation(new Payment.Balance(
+                session, 2, 100, 100, 0, Set.of("ALREADY_SETTLED"), null, payment, true, true)));
         assertFalse(allowed(0, null, null, "SESSION_NOT_OPEN"));
         assertFalse(allowed(5, null, payment, "SESSION_NOT_OPEN"));
         assertFalse(allowed(0, UUID.randomUUID(), payment, "SESSION_NOT_OPEN"));

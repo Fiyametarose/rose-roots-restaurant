@@ -72,7 +72,7 @@ public final class StaffCashWorkspace extends VBox {
                 boolean takeaway = list.asList().stream().anyMatch(entry -> entry.getAsJsonObject().has("takeawayCheckout"));
                 status.setText(list.isEmpty() ? "No pending cash requests." : takeaway
                         ? "Takeaway cash is recorded before the order reaches Kitchen."
-                        : "Only a Manager can verify recorded cash.");
+                        : "Confirm only after receiving the full cash amount.");
             }
         }));
     }

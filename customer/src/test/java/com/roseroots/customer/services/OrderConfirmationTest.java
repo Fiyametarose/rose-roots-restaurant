@@ -49,6 +49,7 @@ class OrderConfirmationTest {
         customer.activateSession(new TerminalSession(sessionId.toString(),
                 new TerminalDevice("terminal", new TerminalDevice.TableAssignment(UUID.randomUUID().toString(), "01"), false),
                 ServiceMode.DINE_IN, TerminalSession.Status.OPEN, null, List.of()), true);
+        assertFalse(customer.saveDish(null, dish, 2));
         assertTrue(customer.saveDish(null, dish));
         var original = customer.cart().lines().getFirst();
         assertEquals(0, original.packagedQuantity());
@@ -56,7 +57,7 @@ class OrderConfirmationTest {
         flow.requestQuote(changed);
         assertEquals(0, flow.quote().lines().getFirst().packagedQuantity());
         assertThrows(IllegalArgumentException.class, () -> customer.cart().setPackagedQuantity(original.id(), 3));
-        customer.cart().setPackagedQuantity(original.id(), 1);
+        assertTrue(customer.saveDish(original.id(), original.dish().withQuantity(2), 1));
         assertNull(flow.quote());
         flow.requestQuote(changed);
         assertEquals(1, flow.quote().lines().getFirst().packagedQuantity());

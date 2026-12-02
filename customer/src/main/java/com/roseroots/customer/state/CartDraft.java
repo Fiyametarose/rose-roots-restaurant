@@ -12,12 +12,13 @@ public final class CartDraft {
     private final Map<UUID, Line> lines = new LinkedHashMap<>();
 
     void save(UUID id, ConfiguredDish dish) {
+        var prior = lines.get(id);
+        save(id, dish, prior == null ? 0 : Math.min(prior.packagedQuantity(), dish.quantity()));
+    }
+
+    void save(UUID id, ConfiguredDish dish, int packaged) {
         UUID key = id == null ? UUID.randomUUID() : id;
-        if (id != null && !lines.containsKey(id)) {
-            throw new IllegalArgumentException("Cart item no longer exists");
-        }
-        var prior = lines.get(key);
-        int packaged = prior == null ? 0 : Math.min(prior.packagedQuantity(), dish.quantity());
+        if (id != null && !lines.containsKey(id)) throw new IllegalArgumentException("Cart item no longer exists");
         var match = lines.values().stream().filter(line -> !line.id().equals(key)
                 && identical(line.dish(), dish)
                 && line.quantity() + dish.quantity() <= ConfiguredDish.MAX_QUANTITY).findFirst();

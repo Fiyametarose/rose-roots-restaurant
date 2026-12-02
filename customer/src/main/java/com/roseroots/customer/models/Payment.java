@@ -11,7 +11,13 @@ public final class Payment {
     public enum Status { PENDING, SUCCEEDED, FAILED, CANCELLED }
 
     public record Balance(UUID sessionId, long billVersion, long payable, long settled, long outstanding,
-                          Set<String> blocked, UUID openAttempt, UUID settledAttempt, boolean cashAvailable) {
+                          Set<String> blocked, UUID openAttempt, UUID settledAttempt, boolean cashAvailable,
+                          boolean readyToFinish) {
+        public Balance(UUID sessionId, long billVersion, long payable, long settled, long outstanding,
+                       Set<String> blocked, UUID openAttempt, UUID settledAttempt, boolean cashAvailable) {
+            this(sessionId, billVersion, payable, settled, outstanding, blocked, openAttempt, settledAttempt,
+                    cashAvailable, blocked.contains("SESSION_NOT_OPEN"));
+        }
         public Balance(UUID sessionId, long billVersion, long payable, long settled, long outstanding,
                        Set<String> blocked, UUID openAttempt, boolean cashAvailable) {
             this(sessionId, billVersion, payable, settled, outstanding, blocked, openAttempt, null, cashAvailable);

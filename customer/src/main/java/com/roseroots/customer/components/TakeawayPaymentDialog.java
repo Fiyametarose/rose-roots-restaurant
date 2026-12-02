@@ -27,17 +27,29 @@ public final class TakeawayPaymentDialog {
     private final CustomerState customer;
     private final SpringBootOrderService service;
     private final Runnable released;
+    private final com.roseroots.customer.services.RestaurantSettings settings;
     private Dialog<Void> showing;
 
-    public TakeawayPaymentDialog(Window owner, CustomerState customer, SpringBootOrderService service, Runnable released) {
+    public TakeawayPaymentDialog(Window owner, CustomerState customer, SpringBootOrderService service,
+                                 com.roseroots.customer.services.RestaurantSettings settings, Runnable released) {
         this.owner = owner;
         this.customer = customer;
         this.service = service;
         this.released = released;
+        this.settings = settings;
     }
 
     private static boolean present(JsonObject value, String key) {
         return value.has(key) && !value.get(key).isJsonNull();
+    }
+
+    static boolean receiptMatches(JsonObject checkout, com.roseroots.customer.models.Payment.Receipt receipt) {
+        return receipt != null && "SUCCEEDED".equals(checkout.get("status").getAsString())
+                && receipt.sessionId().toString().equals(checkout.get("sessionId").getAsString())
+                && receipt.id().toString().equals(checkout.get("receiptId").getAsString())
+                && receipt.paymentId().toString().equals(checkout.get("paymentId").getAsString())
+                && receipt.amount() == checkout.get("amountMinor").getAsLong()
+                && checkout.get("pickupReference").getAsString().equals(receipt.pickupReference());
     }
 
     public void resume() {
@@ -75,10 +87,13 @@ public final class TakeawayPaymentDialog {
         var start = CustomerShell.action(messages.text("takeaway.requestCash"), true, () -> {});
         var cancel = CustomerShell.action(messages.text("takeaway.cancelCash"), false, () -> {});
         var next = CustomerShell.action(messages.text("session.newCustomer"), true, () -> {});
-        var receipt = new VBox(6);
+        var pickup = FoodCard.label("", "dish-name");
+        pickup.visibleProperty().bind(pickup.textProperty().isNotEmpty());
+        pickup.managedProperty().bind(pickup.visibleProperty());
+        var exportStatus = FoodCard.label("", "catalog-muted");
         var actions = new FlowPane(8, 6);
-        var content = new VBox(10, amount, status, details, actions, receipt);
-        var receiptButton = CustomerShell.action(messages.text("pay.receipt"), false, () -> {});
+        var content = new VBox(10, pickup, amount, status, details, actions, exportStatus);
+        var receiptButton = CustomerShell.action(messages.text("takeaway.savePdf"), false, () -> {});
         var scroll = new javafx.scene.control.ScrollPane(content);
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(javafx.scene.control.ScrollPane.ScrollBarPolicy.NEVER);
@@ -103,19 +118,24 @@ public final class TakeawayPaymentDialog {
                 status.setText(refundDue == 0 ? messages.text("takeaway.paid")
                         : messages.text("takeaway.refundDue") + " " + MenuText.price(
                                 BigDecimal.valueOf(refundDue, 2), Currency.getInstance("KES"), customer.locale()));
-                details.setText(messages.text("takeaway.keepProof") + "\n"
-                        + messages.text("takeaway.pickup") + " " + snapshot.get("pickupReference").getAsString() + "\n"
-                        + messages.text("takeaway.pin") + " " + snapshot.get("pin").getAsString() + "\n"
+                pickup.setText(messages.text("takeaway.pickup") + " " + snapshot.get("pickupReference").getAsString());
+                details.setText(messages.text("takeaway.pin") + " " + snapshot.get("pin").getAsString() + "\n"
+                        + messages.text("takeaway.keepProof") + "\n"
                         + messages.text("takeaway.receiptProof") + " " + snapshot.get("receiptProof").getAsString());
                 actions.getChildren().addAll(receiptButton, next);
             } else {
+                pickup.setText("");
                 details.setText(messages.text("takeaway.pickup") + " " + snapshot.get("pickupReference").getAsString());
-                status.setText(messages.text(!"PENDING".equals(state) ? "takeaway.checkoutUnavailable"
+                status.setText(messages.text("CANCELLED".equals(state) ? "orders.status.cancelled"
+                        : !"PENDING".equals(state) ? "takeaway.checkoutUnavailable"
                         : snapshot.get("cashCaptured").getAsBoolean() ? "takeaway.cashRecovery"
                         : snapshot.get("cancellationRequested").getAsBoolean() ? "takeaway.cancellationPending"
                         : "takeaway.payInstruction"));
-                if ("PENDING".equals(state) && !snapshot.get("cashCaptured").getAsBoolean()
-                        && !snapshot.get("cancellationRequested").getAsBoolean()) actions.getChildren().add(cancel);
+                if ("PENDING".equals(state) && !snapshot.get("cashCaptured").getAsBoolean()) {
+                    actions.getChildren().add(cancel);
+                } else if ("CANCELLED".equals(state)) {
+                    actions.getChildren().add(next);
+                }
             }
         };
         java.util.function.Consumer<CompletionStage<JsonObject>> refresh = work -> {
@@ -147,8 +167,14 @@ public final class TakeawayPaymentDialog {
                     .whenComplete((verified, failure) -> Platform.runLater(() -> {
                         receiptButton.setDisable(false);
                         if (showing != dialog || customer.terminalSession() != visit) return;
-                        if (failure == null) PaymentDialog.renderReceipt(receipt, verified, messages, customer.locale());
-                        else status.setText(messages.text("pay.receiptUnavailable"));
+                        if (failure != null || !receiptMatches(current, verified)) {
+                            exportStatus.setText(messages.text("pay.receiptUnavailable"));
+                            return;
+                        }
+                        exportStatus.setText("");
+                        var result = TakeawayReceiptPrint.save(verified, settings.brand().name(), messages,
+                                customer.locale(), current.get("receiptProof").getAsString());
+                        if (!result) exportStatus.setText(messages.text("takeaway.pdfUnavailable"));
                     }));
         });
         start.setOnAction(event -> refresh.accept(service.stageTakeaway(draft, quote.id())
@@ -156,9 +182,19 @@ public final class TakeawayPaymentDialog {
         cancel.setOnAction(event -> {
             var snapshot = data[0];
             refresh.accept(service.cancelTakeaway(session, Ordering.canonicalId(snapshot.get("paymentId").getAsString()),
-                    snapshot.get("version").getAsLong()).thenCompose(result -> service.takeawayCheckout(session)));
+                    snapshot.get("version").getAsLong()).handle((result, failure) -> result)
+                    .thenCompose(result -> service.takeawayCheckout(session)));
         });
-        next.setOnAction(event -> refresh.accept(service.releaseTakeaway(session)));
+        next.setOnAction(event -> {
+            if ("CANCELLED".equals(data[0].get("status").getAsString())) {
+                var payments = new com.roseroots.customer.services.api.RestPaymentClient(service);
+                refresh.accept(payments.startNewCustomer(session).thenApply(closed -> {
+                    var result = new JsonObject();
+                    result.addProperty("released", closed);
+                    return result;
+                }));
+            } else refresh.accept(service.releaseTakeaway(session));
+        });
         var poll = new Timeline(new KeyFrame(Duration.seconds(3), event -> {
             if (!busy[0] && data[0] != null) refresh.accept(service.takeawayCheckout(session));
         }));

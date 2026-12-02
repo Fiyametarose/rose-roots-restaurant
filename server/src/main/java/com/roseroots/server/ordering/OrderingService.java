@@ -455,6 +455,22 @@ class OrderingService {
         return result;
     }
 
+    // Called with the visit locked by resetOwned, as for individual Customer changes.
+    void cancelUnstartedVisitItems(Actor actor, UUID session) {
+        record Line(UUID order, UUID item, long version) {}
+        var lines = jdbc.sql("""
+                SELECT o.id,i.id,i.version FROM accepted_order o JOIN accepted_order_item i ON i.order_id=o.id
+                WHERE o.session_id=:session AND i.preparation_status='RECEIVED' ORDER BY o.id,i.id
+                """).param("session", session).query((row, index) -> new Line(
+                        row.getObject(1, UUID.class), row.getObject(2, UUID.class), row.getLong(3))).list();
+        for (var line : lines) {
+            long orderVersion = jdbc.sql("SELECT version FROM accepted_order WHERE id=:id")
+                    .param("id", line.order()).query(Long.class).single();
+            changeCustomerItem(actor, session, line.order(), line.item(), UUID.randomUUID(),
+                    line.version(), orderVersion, null, null);
+        }
+    }
+
     private CustomerItem customerItem(Actor actor, UUID session, UUID order, UUID item, long version, long orderVersion) {
         var versions = jdbc.sql("""
                 SELECT o.version,s.bill_version FROM accepted_order o JOIN dining_session s ON s.id=o.session_id

@@ -122,9 +122,22 @@ public final class ReviewDialog extends Dialog<Void> {
         var editor = new VBox(10, FoodCard.label(text.text("review.rating"), "dish-section-heading"), stars, rating,
                 FoodCard.label(text.text("review.topics"), "dish-section-heading"), topics,
                 FoodCard.label(text.text("review.comment"), "dish-section-heading"), comment, privacy);
-        var actions = new FlowPane(8, 5, submit, retry, refresh);
-        if (onFinish != null) {
-            retry.textProperty().set(text.text("review.submitFinish"));
+        var actions = new FlowPane(8, 5, submit);
+        var skip = CustomerShell.action(text.text("review.finishWithout"), false, finish);
+        var eligibilityRetry = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
+                javafx.util.Duration.seconds(5), event -> {
+                    if (!visit.checked()) visit.refresh();
+                }));
+        eligibilityRetry.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        if (onFinish == null) actions.getChildren().addAll(retry, refresh);
+        else {
+            close.setVisible(false);
+            close.setManaged(false);
+            actions.getChildren().add(skip);
+            submit.setOnAction(event -> {
+                if (visit.phase() == ReviewState.Phase.UNCERTAIN) visit.retry();
+                else visit.submit();
+            });
         }
         var body = new VBox(8, heading, FoodCard.label(text.text("review.optional"), "catalog-muted"), editor);
         body.getStyleClass().addAll("dish-information", "assistance-body");
@@ -157,11 +170,10 @@ public final class ReviewDialog extends Dialog<Void> {
                     : number.format(selected) + " / " + number.format(5));
             topicChoices.values().forEach(box -> box.setDisable(!visit.writable()));
             comment.setEditable(visit.writable());
-            submit.setDisable(!visit.canSend());
-            if (onFinish != null) {
-                submit.setVisible(visit.phase() != ReviewState.Phase.UNCERTAIN);
-                submit.setManaged(submit.isVisible());
-            }
+            boolean uncertain = visit.phase() == ReviewState.Phase.UNCERTAIN;
+            submit.setDisable(onFinish != null && uncertain
+                    ? !visit.available() || visit.checking() : !visit.canSend());
+            skip.setDisable(visit.phase() == ReviewState.Phase.SENDING);
             retry.setVisible(visit.phase() == ReviewState.Phase.UNCERTAIN);
             retry.setManaged(retry.isVisible());
             retry.setDisable(!visit.available() || visit.checking());
@@ -192,10 +204,14 @@ public final class ReviewDialog extends Dialog<Void> {
             visit.observe(render);
             visit.refresh();
             render.run();
-            if (onFinish != null) idle.playFromStart();
+            if (onFinish != null) {
+                idle.playFromStart();
+                eligibilityRetry.playFromStart();
+            }
         });
         setOnHidden(event -> {
             idle.stop();
+            eligibilityRetry.stop();
             visit.observe(() -> {});
         });
         render.run();

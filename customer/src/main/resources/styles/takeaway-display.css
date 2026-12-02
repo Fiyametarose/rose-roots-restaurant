@@ -20,6 +20,10 @@
     -fx-font-size: 22px;
     -fx-font-weight: bold;
 }
+.pickup-submitted .pickup-section-title {
+    -fx-background-color: #f5e8c9;
+    -fx-text-fill: -rr-forest-green;
+}
 .pickup-preparing .pickup-section-title {
     -fx-background-color: -rr-forest-green;
     -fx-text-fill: -rr-cream;

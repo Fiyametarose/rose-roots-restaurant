@@ -56,7 +56,6 @@ public final class CartScreen extends StackPane {
     private final Button clear;
     private final OrderConfirmation confirmation;
     private final Runnable goAccepted;
-    private String packagingFocus;
     private java.util.function.BiConsumer<Ordering.Draft, Ordering.Quote> takeawayCheckout;
     private final VBox reviewControls = new VBox(7);
     private final CheckBox reviewed;
@@ -234,11 +233,6 @@ public final class CartScreen extends StackPane {
                         + MenuText.packaging(messages, state.locale(), state.cart().count(), packed), "dish-description"));
             }
             renderConfirmation();
-            if (packagingFocus != null && !confirmation.busy()) {
-                var focus = lookup("#" + packagingFocus);
-                packagingFocus = null;
-                if (focus != null && !focus.isDisabled()) Platform.runLater(focus::requestFocus);
-            }
         }
         allergy.setText(MenuText.allergyDisclosure(state.sessionAllergy(), messages));
         shell.refreshCart();
@@ -260,7 +254,8 @@ public final class CartScreen extends StackPane {
                         price == null ? money(line.item().price()) : minor(price.baseUnitMinor()), null));
         if (confirmation != null) {
             details.getChildren().add(valueRow(messages.text("confirm.quantity"), Integer.toString(line.quantity()), null));
-            if (showsPackaging()) details.getChildren().add(packagingControls(line));
+            if (showsPackaging()) details.getChildren().add(FoodCard.label(
+                    MenuText.packaging(messages, state.locale(), line.quantity(), line.packagedQuantity()), "dish-description"));
         }
         HBox.setHgrow(details, Priority.ALWAYS);
         for (var group : line.item().customizationGroups()) {
@@ -300,31 +295,6 @@ public final class CartScreen extends StackPane {
 
     private boolean showsPackaging() {
         return confirmation != null && state.serviceMode() == com.roseroots.customer.models.ServiceMode.DINE_IN;
-    }
-
-    private VBox packagingControls(CartDraft.Line line) {
-        int packed = line.packagedQuantity();
-        var counts = FoodCard.label(MenuText.packaging(messages, state.locale(), line.quantity(), packed), "dish-description");
-        var minus = CustomerShell.action("−", false, () -> adjustPackaging(line, -1));
-        var plus = CustomerShell.action("+", false, () -> adjustPackaging(line, 1));
-        minus.setId("pack-minus-" + line.id());
-        plus.setId("pack-plus-" + line.id());
-        minus.setAccessibleText(messages.text("packaging.remove") + " " + line.item().name().in(state.locale()));
-        plus.setAccessibleText(messages.text("packaging.add") + " " + line.item().name().in(state.locale()));
-        for (var button : java.util.List.of(minus, plus)) button.getStyleClass().add("packaging-step");
-        minus.setDisable(packed == 0 || confirmation.unresolved());
-        plus.setDisable(packed == line.quantity() || confirmation.unresolved());
-        return new VBox(3, counts, new FlowPane(7, 4, minus, plus));
-    }
-
-    private void adjustPackaging(CartDraft.Line line, int change) {
-        int packed = line.packagedQuantity() + change;
-        if (confirmation.busy() || confirmation.unresolved() || state.cart().line(line.id()) != line
-                || packed < 0 || packed > line.quantity()) return;
-        state.cart().setPackagedQuantity(line.id(), packed);
-        boolean focusPlus = packed == 0 || packed < line.quantity() && change > 0;
-        packagingFocus = (focusPlus ? "pack-plus-" : "pack-minus-") + line.id();
-        refreshQuote();
     }
 
     private void addEditActions(VBox details, CartDraft.Line line) {

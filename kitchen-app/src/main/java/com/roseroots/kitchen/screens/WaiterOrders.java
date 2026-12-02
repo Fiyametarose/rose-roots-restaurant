@@ -1,5 +1,6 @@
 package com.roseroots.kitchen.screens;
 
+import com.roseroots.kitchen.model.KitchenBoard;
 import com.roseroots.kitchen.model.Ticket;
 import com.roseroots.kitchen.model.Ticket.Status;
 import com.roseroots.kitchen.service.http.SpringBootKitchenService;
@@ -35,7 +36,6 @@ final class WaiterOrders extends VBox {
     private final ComboBox<Service> filter = new ComboBox<>();
     private final Label counts = label("", "metadata");
     private final VBox active = new VBox(8);
-    private final VBox recent = new VBox(8);
     private final Map<Long, Card> cards = new HashMap<>();
     private static final java.time.format.DateTimeFormatter HANDOFF_TIME =
             java.time.format.DateTimeFormatter.ofPattern("HH:mm z").withZone(java.time.ZoneId.systemDefault());
@@ -49,8 +49,7 @@ final class WaiterOrders extends VBox {
         filter.setAccessibleText("Filter orders by service type");
         filter.setOnAction(event -> refresh());
         var controls = new FlowPane(10, 6, filter, counts);
-        var groups = new VBox(12, label("Active orders", "detail-section"), active,
-                label("Recent service, pickup and cancellations", "detail-section"), recent);
+        var groups = new VBox(12, label("Orders awaiting handoff", "detail-section"), active);
         var scroll = new ScrollPane(groups);
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
@@ -70,18 +69,14 @@ final class WaiterOrders extends VBox {
             staff = service.signedInStaff();
             cards.clear();
         }
-        var open = service.activeTickets().stream()
+        var open = service.activeTickets().stream().filter(KitchenBoard::needsWaiterHandoff)
                 .sorted(Comparator.comparing(Ticket::orderedAt)).toList();
-        var completed = service.recentWaiterOrders().stream()
-                .sorted(Comparator.comparing(WaiterOrders::recentTime).reversed()).toList();
         var visible = new java.util.HashSet<Long>();
         open.forEach(ticket -> visible.add(ticket.id()));
-        completed.forEach(ticket -> visible.add(ticket.id()));
         cards.keySet().retainAll(visible);
         counts.setText(open.stream().filter(ticket -> ticket.status() == Status.READY).count()
                 + " ready · " + open.size() + " active");
         display(active, open, "No active orders match this service filter.");
-        display(recent, completed, "No recent orders match this service filter.");
     }
 
     private void display(VBox container, List<Ticket> tickets, String empty) {
@@ -106,11 +101,6 @@ final class WaiterOrders extends VBox {
             children.remove(expected);
             children.add(index, expected);
         }
-    }
-
-    private static Instant recentTime(Ticket ticket) {
-        var handoff = ticket.server().handoff();
-        return handoff == null ? ticket.orderedAt().toInstant() : handoff.completedAt().toInstant();
     }
 
     private final class Card extends VBox {
@@ -143,11 +133,12 @@ final class WaiterOrders extends VBox {
             var eligible = ticket.items().stream().filter(item -> item.status() != Status.CANCELLED).toList();
             int ready = eligible.stream().mapToInt(WaiterOrders::prepared).sum();
             int handedOff = eligible.stream().mapToInt(Ticket.Item::handedOffQuantity).sum();
-            status.setText(ready > 0 && ticket.status() != Status.READY ? "Partially ready"
+            status.setText(ticket.status() == Status.READY
+                    ? ticket.type() == Ticket.Type.DINE_IN ? "DINE-IN | READY TO SERVE" : "TAKEAWAY | READY TO COLLECT"
+                    : ready > 0 ? "Partially ready"
                     : handedOff > 0 && ticket.outstandingQuantity() > 0
                             ? ticket.type() == Ticket.Type.DINE_IN ? "Partially served" : "Partially collected"
-                            : ticket.server().pickupProofRequired() && ticket.status() == Status.READY
-                                    ? "TAKEAWAY | READY FOR COLLECTION" : state(ticket.status()));
+                            : state(ticket.status()));
             if (ticket.status() == Status.READY && !status.getStyleClass().contains("detail-stage-current")) {
                 status.getStyleClass().add("detail-stage-current");
             } else if (ticket.status() != Status.READY) status.getStyleClass().remove("detail-stage-current");
@@ -160,7 +151,7 @@ final class WaiterOrders extends VBox {
             int excluded = ticket.items().stream().filter(item -> item.status() == Status.CANCELLED)
                     .mapToInt(Ticket.Item::quantity).sum();
             summary.setText(ready + " ready · " + handedOff + (ticket.type() == Ticket.Type.DINE_IN
-                    ? " served · " : " collected · ") + ticket.outstandingQuantity() + " outstanding"
+                    ? " served · " : " collected · ") + ticket.outstandingQuantity() + " still to prepare | " + (ready + ticket.outstandingQuantity()) + " remaining for handoff"
                     + (excluded == 0 ? "" : " · " + excluded + " excluded from handoff"));
             details.setText("Item details for " + ticket.displayReference());
             lines.getChildren().setAll(ticket.items().stream().map(item -> label(line(ticket, item), "item-name")).toList());

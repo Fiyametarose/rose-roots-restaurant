@@ -26,7 +26,7 @@ import javafx.util.Duration;
 
 public final class DishCustomizer extends VBox {
     public DishCustomizer(MenuItem item, UUID lineId, CustomerState state, RestaurantSettings settings,
-                          Messages messages, Runnable saved) {
+                          Messages messages, Runnable saved, Runnable goMenu) {
         super(10);
         getStyleClass().add("dish-information");
         var line = lineId == null ? null : state.cart().line(lineId);
@@ -82,6 +82,34 @@ public final class DishCustomizer extends VBox {
         var plus = CustomerShell.action("+", false, () -> count.setText(Integer.toString(++quantity[0])));
         plus.setAccessibleText(messages.text("custom.more"));
         plus.setId("increase-dish-quantity");
+        boolean dineIn = state.serviceMode() == com.roseroots.customer.models.ServiceMode.DINE_IN;
+        int[] packed = {dineIn && line != null ? line.packagedQuantity() : 0};
+        var packageChoice = new CheckBox(messages.text("packaging.choose"));
+        packageChoice.setWrapText(true);
+        packageChoice.setSelected(packed[0] > 0);
+        var packageSummary = FoodCard.label("", "dish-description");
+        var packLess = CustomerShell.action("−", false, () -> {});
+        var packMore = CustomerShell.action("+", false, () -> {});
+        packLess.setAccessibleText(messages.text("packaging.remove"));
+        packMore.setAccessibleText(messages.text("packaging.add"));
+        packLess.getStyleClass().add("packaging-step");
+        packMore.getStyleClass().add("packaging-step");
+        var packing = new FlowPane(7, 5, packLess, packMore);
+        packing.visibleProperty().bind(packageChoice.selectedProperty().and(count.textProperty().isNotEqualTo("1")));
+        packing.managedProperty().bind(packing.visibleProperty());
+        Runnable updatePacking = () -> {
+            packed[0] = packageChoice.isSelected() ? Math.max(1, Math.min(packed[0], quantity[0])) : 0;
+            packLess.setDisable(packed[0] <= 1);
+            packMore.setDisable(packed[0] >= quantity[0]);
+            packageSummary.setText(MenuText.packaging(messages, state.locale(), quantity[0], packed[0]));
+        };
+        packLess.setOnAction(event -> { packed[0]--; updatePacking.run(); });
+        packMore.setOnAction(event -> { packed[0]++; updatePacking.run(); });
+        packageChoice.selectedProperty().addListener(ignored -> updatePacking.run());
+        count.textProperty().addListener(ignored -> updatePacking.run());
+        updatePacking.run();
+        var savedDish = new java.util.concurrent.atomic.AtomicReference<>(prior);
+        int[] savedPacked = {packed[0]};
         Runnable update = () -> {
             minus.setDisable(quantity[0] == 1);
             plus.setDisable(quantity[0] == ConfiguredDish.MAX_QUANTITY);
@@ -119,7 +147,8 @@ public final class DishCustomizer extends VBox {
         });
         add.setOnAction(event -> {
             if (feedback.getStatus() == Animation.Status.RUNNING) return;
-            if (!state.saveDish(lineId, configured.get())) {
+            var dish = configured.get();
+            if (!state.saveDish(lineId, dish, packed[0])) {
                 notice.setText(messages.text("custom.notAdded"));
                 return;
             }
@@ -131,11 +160,14 @@ public final class DishCustomizer extends VBox {
             } else {
                 notice.setText(messages.text("custom.saved"));
             }
+            savedDish.set(dish);
+            savedPacked[0] = packed[0];
             saved.run();
         });
         getChildren().addAll(FoodCard.label(messages.text("custom.title"), "dish-panel-title"),
                 new FlowPane(9, 5, FoodCard.label(messages.text("custom.quantity"), "dish-section-heading"),
                         minus, count, plus));
+        if (dineIn) getChildren().addAll(packageChoice, packing, packageSummary);
         for (var group : item.customizationGroups()) {
             var buttons = new FlowPane(8, 5);
             var props = new LinkedHashMap<String, javafx.beans.value.ObservableBooleanValue>();
@@ -178,7 +210,39 @@ public final class DishCustomizer extends VBox {
         getChildren().addAll(FoodCard.label(messages.text("custom.itemAllergies"), "dish-panel-title"),
                 FoodCard.label(messages.text("confirm.itemAllergyScope"), "catalog-muted"),
                 none, allergies, warning, other, instructions, FoodCard.label(messages.text("custom.note"), "catalog-muted"),
-                remember, total, add, notice);
+                remember, total, add);
+        var initial = new java.util.concurrent.atomic.AtomicReference<ConfiguredDish>();
+        try { initial.set(configured.get()); } catch (IllegalArgumentException ignored) { }
+        var continueOrdering = CustomerShell.action(messages.text("cart.continue"), false, () -> {
+            boolean unchanged;
+            try {
+                var baseline = savedDish.get() == null ? initial.get() : savedDish.get();
+                unchanged = configured.get().equals(baseline) && packed[0] == savedPacked[0];
+            } catch (IllegalArgumentException invalid) {
+                unchanged = false;
+            }
+            if (!unchanged) {
+                var cancel = new javafx.scene.control.ButtonType(messages.text("catalog.cancelFilters"),
+                        javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
+                var leave = new javafx.scene.control.ButtonType(messages.text("cart.continue"),
+                        javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+                var dialog = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
+                        messages.text("custom.discardChanges"), cancel, leave);
+                dialog.initOwner(getScene().getWindow());
+                dialog.setHeaderText(null);
+                var pane = dialog.getDialogPane();
+                pane.getStylesheets().add(getClass().getResource("/styles/theme.css").toExternalForm());
+                pane.getStyleClass().add("assistance-dialog");
+                if ("am".equals(messages.language())) pane.getStyleClass().add("ethiopic");
+                messages.applyDirection(pane);
+                ((javafx.scene.control.Button) pane.lookupButton(leave)).setDefaultButton(false);
+                if (dialog.showAndWait().orElse(cancel) != leave) return;
+            }
+            goMenu.run();
+        });
+        continueOrdering.setId("continue-ordering");
+        continueOrdering.setMaxWidth(Double.MAX_VALUE);
+        getChildren().addAll(continueOrdering, notice);
         selectors.values().forEach(group -> group.values().forEach(property -> property.addListener(o -> update.run())));
         count.textProperty().addListener(o -> update.run());
         selectedAllergens.values().forEach(box -> box.selectedProperty().addListener(o -> update.run()));

@@ -128,11 +128,6 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         var billHeader = new VBox(4, billHeading,
                 FoodCard.label(CustomerShell.sessionContext(customer, messages), "orders-bill-context"));
         billHeader.getStyleClass().add("orders-bill-header");
-        var review = CustomerShell.action(messages.text("review.action"), false, () ->
-                new com.roseroots.customer.components.ReviewDialog(getScene().getWindow(), customer).show());
-        review.setId("open-review");
-        review.visibleProperty().bind(filters.visibleProperty());
-        review.managedProperty().bind(review.visibleProperty());
         billPanel = new VBox(11, billHeader, summary, more, bill, backToOrders);
         billPanel.getStyleClass().addAll("dish-information", "orders-bill-panel");
         var listScroll = scroll(cards);
@@ -158,7 +153,7 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
             }
         });
         VBox.setVgrow(responsive, Priority.ALWAYS);
-        var titleRow = new FlowPane(16, 8, heading, filters, review);
+        var titleRow = new FlowPane(16, 8, heading, filters);
         titleRow.setAlignment(Pos.CENTER_LEFT);
         var body = new VBox(9, titleRow, notice, responsive);
         if (fixture) body.getChildren().add(0, label("orders.fixture", "customization-warning"));
@@ -248,7 +243,7 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
             var hidden = dialog.getOnHidden();
             dialog.setOnHidden(event -> {
                 if (hidden != null) hidden.handle(event);
-                if (dialog.hasVerifiedReceipt()) afterReceipt.run();
+                afterReceipt.run();
             });
             dialog.show();
         });
@@ -321,25 +316,29 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
             completion.stop();
             retry.setVisible(false);
             service.balance(visitId).whenComplete((balance, failure) -> javafx.application.Platform.runLater(() -> {
-                checking[0] = false;
                 if (!current.getAsBoolean()) return;
-                if (failure == null && !localWork.getAsBoolean()
-                        && com.roseroots.customer.services.api.RestPaymentClient.readyForReviewInvitation(balance)) {
-                    var owner = getScene().getWindow();
-                    if (javafx.stage.Window.getWindows().stream().anyMatch(window -> window instanceof javafx.stage.Stage stage
-                            && stage.getOwner() == owner && stage.isShowing())) {
+                try {
+                    if (failure == null && !localWork.getAsBoolean()
+                            && com.roseroots.customer.services.api.RestPaymentClient.readyForReviewInvitation(balance)) {
+                        var owner = getScene().getWindow();
+                        if (javafx.stage.Window.getWindows().stream().anyMatch(window -> window instanceof javafx.stage.Stage stage
+                                && stage.getOwner() == owner && stage.isShowing())) {
+                            completion.playFromStart();
+                            return;
+                        }
+                        customer.clearDraft(true);
+                        invited[0] = true;
+                        notice.setText("");
+                        new com.roseroots.customer.components.VisitReviewInvitation(getScene().getWindow(), customer, current, finish).show();
+                    } else {
+                        notice.setText(messages.text(failure != null ? "orders.finishRetry"
+                                : localWork.getAsBoolean() ? "orders.finishLocalWork"
+                                : "orders.finishBlocked"));
+                        retry.setVisible(true);
                         completion.playFromStart();
-                        return;
                     }
-                    invited[0] = true;
-                    notice.setText("");
-                    new com.roseroots.customer.components.VisitReviewInvitation(getScene().getWindow(), customer, current, finish).show();
-                } else {
-                    notice.setText(messages.text(failure != null ? "orders.finishRetry"
-                            : localWork.getAsBoolean() ? "orders.finishLocalWork"
-                            : "orders.finishBlocked"));
-                    retry.setVisible(true);
-                    completion.playFromStart();
+                } finally {
+                    checking[0] = false;
                 }
             }));
         };
@@ -350,6 +349,7 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         completion.setOnFinished(event -> check.run());
         sceneProperty().addListener((property, old, scene) -> {
             if (scene == null) completion.stop();
+            else completion.playFromStart();
         });
         afterReceipt = () -> {
             if (invited[0]) finish.run();
@@ -443,7 +443,8 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
             box.getChildren().add(eta);
         }
         var items = new VBox(6);
-        order.lines().forEach(line -> items.getChildren().add(item(order, line)));
+        var orderActions = new FlowPane(8, 6);
+        order.lines().forEach(line -> items.getChildren().add(item(order, line, orderActions)));
         var catalog = customer.menu().catalog();
         var first = catalog == null ? null : order.lines().stream()
                 .filter(line -> line.preparation() != Ordering.Status.CANCELLED && line.review() != Ordering.Review.DECLINED)
@@ -465,12 +466,13 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
             var assistance = CustomerShell.action(messages.text("assistance.type.order_enquiry"), false, () ->
                     new com.roseroots.customer.components.AssistanceDialog(getScene().getWindow(), customer, false, order).show());
             assistance.setId("assistance-for-order");
-            box.getChildren().add(assistance);
+            orderActions.getChildren().add(assistance);
         }
+        if (!orderActions.getChildren().isEmpty() && orderActions.getParent() == null) box.getChildren().add(orderActions);
         return box;
     }
 
-    private VBox item(Ordering.Accepted order, Ordering.AcceptedLine line) {
+    private VBox item(Ordering.Accepted order, Ordering.AcceptedLine line, FlowPane orderActions) {
         var price = line.pricing();
         if (line.review() == Ordering.Review.DECLINED) return declinedItem(order, line);
         String detail = statusText(line.preparation());
@@ -536,7 +538,12 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         if (feedback != null && (line.preparation() == Ordering.Status.SERVED
                 || line.preparation() == Ordering.Status.COLLECTED)) {
             var rating = dishFeedbackAction(order, line);
-            if (rating != null) item.getChildren().add(rating);
+            if (rating != null && orderActions.getParent() == null) {
+                orderActions.getChildren().add(rating);
+                item.getChildren().add(orderActions);
+            } else if (rating != null) {
+                item.getChildren().add(rating);
+            }
         }
         return item;
     }

@@ -1367,9 +1367,8 @@ class OrderingPostgresTest {
             assertEquals(3, managerTicket.at("/order/lines/0/quantityProgress/outstanding").asInt());
 
             var payable = get(customer, "/sessions/" + visit + "/payable-balance", 200);
-            problem(send(customer, "POST", "/sessions/" + visit + "/payments",
-                    object().put("method", "CASH").put("expectedBillVersion", payable.path("billVersion").asLong()),
-                    UUID.randomUUID()), 409, "HANDOFF_REQUIRED");
+            assertTrue(payable.path("blockedReasons").toString().contains("HANDOFF_REQUIRED"));
+            assertFalse(payable.path("readyToFinish").asBoolean());
 
             long oldVersion = beforeHandoff.path("version").asLong();
             String handoffPath = "/kitchen/orders/" + orderId + "/handoff";
@@ -2370,6 +2369,10 @@ class OrderingPostgresTest {
                 servedClearLine.at("/order/lines/1/allergyReviewStatus").asText());
         assertEquals(0, db.sql("SELECT count(*) FROM order_handoff WHERE order_id=CAST(:id AS uuid)")
                 .param("id", order).query(Integer.class).single());
+        String paymentPath = "/sessions/" + session;
+        var heldBill = get(terminal, paymentPath + "/payable-balance", 200);
+        var cash = object().put("method", "CASH").put("expectedBillVersion", heldBill.path("billVersion").asLong());
+        problem(send(terminal, "POST", paymentPath + "/payments", cash, UUID.randomUUID()), 409, "CHEF_DECISION_PENDING");
         var declined = json(review(CHEF_TOKEN, second, "DECLINE", 1), 200);
         assertEquals("SERVED", declined.at("/order/status").asText());
         assertFalse(declined.at("/order/lines/1/billable").asBoolean());
@@ -2519,6 +2522,58 @@ class OrderingPostgresTest {
     }
 
     @Test
+    void dineInPaymentRequiresServiceAtInitiationAndAtCashConfirmation() throws Exception {
+        String terminal = terminal(true);
+        String visit = session(terminal, "DINE_IN", 201);
+        String path = "/sessions/" + visit;
+        String order = submitNew(terminal, visit, dish());
+        var balance = get(terminal, path + "/payable-balance", 200);
+        long bill = balance.path("billVersion").asLong();
+        assertTrue(balance.path("outstandingMinor").asLong() > 0);
+        assertTrue(balance.path("blockedReasons").toString().contains("HANDOFF_REQUIRED"));
+        var request = object().put("method", "CASH").put("expectedBillVersion", bill);
+        problem(send(terminal, "POST", path + "/payments", request, UUID.randomUUID()), 409, "HANDOFF_REQUIRED");
+        String item = get(terminal, "/orders/" + order, 200).at("/lines/0/id").asText();
+        patch(item, "PREPARING", 1, 200);
+        problem(send(terminal, "POST", path + "/payments", request, UUID.randomUUID()), 409, "HANDOFF_REQUIRED");
+        patch(item, "READY", 2, 200);
+        problem(send(terminal, "POST", path + "/payments", request, UUID.randomUUID()), 409, "HANDOFF_REQUIRED");
+        assertEquals("OPEN", get(terminal, path, 200).path("status").asText());
+
+        // Model a pending attempt created by the previous release before service.
+        String attempt = UUID.randomUUID().toString();
+        long amount = balance.path("outstandingMinor").asLong();
+        db.sql("""
+                INSERT INTO payment_attempt(id,session_id,idempotency_key,method,status,bill_version,amount_minor,currency,snapshot)
+                VALUES (CAST(:id AS uuid),CAST(:visit AS uuid),CAST(:id AS uuid),'CASH','PENDING',:bill,:amount,'KES','{}'::jsonb)
+                """).param("id", attempt).param("visit", visit).param("bill", bill).param("amount", amount).update();
+        String cash = "/kitchen/cash-payments/" + attempt;
+        var tender = object().put("expectedVersion", 1).put("receivedMinor", amount);
+        problem(send(HANDOFF_TOKEN, "POST", cash, tender, null), 409, "HANDOFF_REQUIRED");
+        assertEquals(0, db.sql("SELECT count(*) FROM cash_collection WHERE payment_id=CAST(:id AS uuid)")
+                .param("id", attempt).query(Integer.class).single());
+        db.sql("UPDATE payment_attempt SET status='CANCELLED' WHERE id=CAST(:id AS uuid)").param("id", attempt).update();
+        json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff", transition("SERVED", 3), null), 200);
+        assertFalse(get(terminal, path + "/payable-balance", 200).path("readyToFinish").asBoolean());
+        var payment = json(send(terminal, "POST", path + "/payments", request, UUID.randomUUID()), 201);
+        var paid = json(send(HANDOFF_TOKEN, "POST", "/kitchen/cash-payments/" + payment.path("id").asText(), tender, null), 200);
+        assertEquals("SUCCEEDED", paid.path("status").asText());
+        assertTrue(get(terminal, path + "/payable-balance", 200).path("readyToFinish").asBoolean());
+        assertEquals("OPEN", get(terminal, path, 200).path("status").asText());
+        assertEquals("CLOSED", json(send(terminal, "POST", path + "/close",
+                object().put("expectedBillVersion", bill + 1), null), 200).path("status").asText());
+    }
+
+    @Test
+    void pickupDisplayUsesVerifiedHttpsThroughLocalhostSan() throws Exception {
+        var url = URI.create("https://localhost:" + server.getWebServer().getPort() + "/api/v1/takeaway-display");
+        var response = client.send(HttpRequest.newBuilder(url).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+        assertTrue(response.sslSession().isPresent());
+        assertEquals(3, parse(response.body()).size());
+    }
+
+    @Test
     void publicTakeawayDisplayExcludesUnrelatedOrdersAndProtectsPrivateEndpoints() throws Exception {
         assertEquals(array(), get(null, "/takeaway-display", 200).path("preparing"));
         String terminal = terminal(true);
@@ -2531,7 +2586,8 @@ class OrderingPostgresTest {
         var display = json(reply, 200);
         assertEquals(array(), display.path("preparing"));
         assertEquals(array(), display.path("ready"));
-        assertEquals(2, display.size());
+        assertEquals(array(), display.path("submitted"));
+        assertEquals(3, display.size());
         assertEquals("no-store", reply.headers().firstValue("Cache-Control").orElseThrow());
         assertEquals(403, send(terminal, "POST", "/takeaway-display", object(), null).statusCode());
         assertEquals(401, send(null, "GET", "/orders/" + dineOrder, null, null).statusCode());
@@ -2555,6 +2611,7 @@ class OrderingPostgresTest {
                 SELECT :menu,id,60 FROM kitchen_station WHERE code='HOT'
                 """).param("menu", unavailableDish).update();
         draft.withArray("lines").add(draft(session, unavailableDish).at("/lines/0"));
+        draft.withArray("lines").add(draft(session, dish()).at("/lines/0"));
         var quote = json(send(terminal, "POST", "/order-quotes", draft, null), 200);
         var submission = submitBody(draft, quote);
         problem(send(terminal, "POST", "/orders", submission, UUID.randomUUID()), 409, "TAKEAWAY_PAYMENT_REQUIRED");
@@ -2592,7 +2649,7 @@ class OrderingPostgresTest {
         assertEquals("SUCCEEDED", json(send(HANDOFF_TOKEN, "POST", cash, tender, null), 200).path("status").asText());
         assertEquals("SUCCEEDED", json(send(HANDOFF_TOKEN, "POST", cash, tender, null), 200).path("status").asText());
         var paid = get(terminal, path, 200);
-        assertPickupDisplay(publicReference, "preparing");
+        assertPickupDisplay(publicReference, "submitted");
         String order = paid.path("orderId").asText();
         assertTrue(paid.path("pin").asText().matches("[0-9]{6}"));
         assertTrue(paid.path("receiptProof").asText().length() > 20);
@@ -2629,6 +2686,10 @@ class OrderingPostgresTest {
         patch(item, "PREPARING", 1, 200);
         assertPickupDisplay(publicReference, "preparing");
         patch(item, "READY", 2, 200);
+        assertPickupDisplay(publicReference, "preparing");
+        String secondItem = original.at("/lines/3/id").asText();
+        patch(secondItem, "PREPARING", 1, 200);
+        patch(secondItem, "READY", 2, 200);
         assertPickupDisplay(publicReference, "ready");
         int version = ticket(order).at("/order/version").asInt();
         String handoff = "/kitchen/orders/" + order + "/handoff";
@@ -2672,7 +2733,9 @@ class OrderingPostgresTest {
 
     private static void assertPickupDisplay(String reference, String section) throws Exception {
         var publicView = get(null, "/takeaway-display", 200);
-        assertEquals(2, publicView.size());
+        assertEquals(3, publicView.size());
+        assertEquals(section.equals("submitted"), publicView.path("submitted").valueStream()
+                .anyMatch(value -> reference.equals(value.asText())));
         assertEquals(section.equals("preparing"), publicView.path("preparing").valueStream()
                 .anyMatch(value -> reference.equals(value.asText())));
         assertEquals(section.equals("ready"), publicView.path("ready").valueStream()
@@ -2752,21 +2815,80 @@ class OrderingPostgresTest {
     }
 
     @Test
-    void customerResetRequiresExplicitItemCancellationAndKeepsTheOrder() throws Exception {
+    void customerResetCancelsUnstartedItemsAndKeepsTheOrder() throws Exception {
         String terminal = terminal(true);
         String visit = session(terminal, "TAKEAWAY", 201);
         String order = submitNew(terminal, visit, dish());
-        String item = get(terminal, "/orders/" + order, 200).at("/lines/0/id").asText();
         String path = "/sessions/" + visit;
         var reset = object().put("intent", "START_NEW_CUSTOMER").put("expectedBillVersion", 2);
-        problem(send(terminal, "POST", path + "/close", reset, null), 409, "RESET_CANCEL_ITEMS");
-        json(send(terminal, "POST", path + "/orders/" + order + "/items/" + item + "/cancel",
-                object().put("expectedOrderVersion", 1).put("expectedItemVersion", 1), UUID.randomUUID()), 200);
-        problem(send(terminal, "POST", path + "/close", reset, null), 409, "BILL_VERSION_CONFLICT");
-        reset.put("expectedBillVersion", 3);
         assertEquals("CLOSED", json(send(terminal, "POST", path + "/close", reset, null), 200).path("status").asText());
         assertEquals("CANCELLED", get(terminal, "/orders/" + order, 200).path("status").asText());
         assertNotEquals(visit, session(terminal, "TAKEAWAY", 201));
+    }
+
+    @Test
+    void customerResetPreservesVisitWhenPreparationHasStarted() throws Exception {
+        String terminal = terminal(true);
+        String visit = session(terminal, "DINE_IN", 201);
+        String order = submitNew(terminal, visit, dish());
+        String item = get(terminal, "/orders/" + order, 200).at("/lines/0/id").asText();
+        patch(item, "PREPARING", 1, 200);
+        String path = "/sessions/" + visit;
+        var reset = object().put("intent", "START_NEW_CUSTOMER")
+                .put("expectedBillVersion", get(terminal, path + "/payable-balance", 200).path("billVersion").asLong());
+        problem(send(terminal, "POST", path + "/close", reset, null), 409, "RESET_PREPARING");
+        assertEquals(visit, session(terminal, "DINE_IN", 200));
+        assertEquals("PREPARING", get(terminal, "/orders/" + order, 200).path("status").asText());
+    }
+
+    @Test
+    void unpaidTakeawayCancellationAndCashConfirmationCannotBothSucceed() throws Exception {
+        String terminal = terminal(true);
+        String visit = json(send(terminal, "POST", "/sessions", object().put("mode", "TAKEAWAY"), null), 201)
+                .path("id").asText();
+        String path = "/sessions/" + visit;
+        var draft = draft(visit, dish());
+        var quote = json(send(terminal, "POST", "/order-quotes", draft, null), 200);
+        var staged = json(send(terminal, "POST", path + "/takeaway-checkout", submitBody(draft, quote), null), 200);
+        String payment = staged.path("paymentId").asText();
+        String cancel = path + "/payments/" + payment + "/cancel";
+        var version = object().put("expectedVersion", staged.path("version").asLong());
+        var tender = version.deepCopy().put("receivedMinor", staged.path("amountMinor").asLong());
+        var customer = client.sendAsync(http(terminal, "POST", cancel, version, null), HttpResponse.BodyHandlers.ofString());
+        var staff = client.sendAsync(http(HANDOFF_TOKEN, "POST", "/kitchen/cash-payments/" + payment, tender, null),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(1, java.util.stream.Stream.of(customer.join(), staff.join())
+                .filter(response -> response.statusCode() == 200).count());
+        var checkout = get(terminal, path + "/takeaway-checkout", 200);
+        if (customer.join().statusCode() == 200) {
+            assertEquals("CANCELLED", checkout.path("status").asText());
+            assertFalse(checkout.hasNonNull("orderId"));
+            assertFalse(checkout.hasNonNull("receiptId"));
+            assertFalse(checkout.path("cashCaptured").asBoolean());
+            assertPickupDisplay(checkout.path("pickupReference").asText(), "");
+            assertEquals("CANCELLED", json(send(terminal, "POST", cancel, version, null), 200).path("status").asText());
+        } else {
+            assertEquals(409, customer.join().statusCode());
+            assertEquals("SUCCEEDED", checkout.path("status").asText());
+            assertTrue(checkout.hasNonNull("receiptId"));
+        }
+    }
+
+    @Test
+    void startNewCustomerCancelsUnpaidTakeawayCheckout() throws Exception {
+        String terminal = terminal(true);
+        String visit = json(send(terminal, "POST", "/sessions", object().put("mode", "TAKEAWAY"), null), 201)
+                .path("id").asText();
+        String path = "/sessions/" + visit;
+        var draft = draft(visit, dish());
+        var quote = json(send(terminal, "POST", "/order-quotes", draft, null), 200);
+        json(send(terminal, "POST", path + "/takeaway-checkout", submitBody(draft, quote), null), 200);
+        var reset = object().put("intent", "START_NEW_CUSTOMER")
+                .put("expectedBillVersion", get(terminal, path + "/payable-balance", 200).path("billVersion").asLong());
+        assertEquals("CLOSED", json(send(terminal, "POST", path + "/close", reset, null), 200).path("status").asText());
+        assertEquals("CANCELLED", get(terminal, path + "/takeaway-checkout", 200).path("status").asText());
+        var next = json(send(terminal, "POST", "/sessions", object().put("mode", "TAKEAWAY"), null), 201);
+        assertNotEquals(visit, next.path("id").asText());
     }
 
     @Test
@@ -3295,7 +3417,6 @@ class OrderingPostgresTest {
             long version = get(terminal, prefix + "/payable-balance", 200).path("billVersion").asLong();
             var cash = object().put("method", "CASH").put("expectedBillVersion", version);
             UUID key = UUID.randomUUID();
-            problem(send(terminal, "POST", prefix + "/payments", cash, key), 409, "HANDOFF_REQUIRED");
             String item = get(terminal, "/orders/" + order, 200).at("/lines/0/id").asText();
             patch(item, "PREPARING", 1, 200);
             patch(item, "READY", 2, 200);
@@ -3395,7 +3516,6 @@ class OrderingPostgresTest {
         var key = UUID.randomUUID();
         problem(send(terminal, "POST", prefix + "/payments", request.deepCopy().put("method", "MPESA"), key),
                 422, "PAYMENT_METHOD_UNAVAILABLE");
-        problem(send(terminal, "POST", prefix + "/payments", request, key), 409, "HANDOFF_REQUIRED");
         String item = get(terminal, "/orders/" + order, 200).at("/lines/0/id").asText();
         patch(item, "PREPARING", 1, 200);
         patch(item, "READY", 2, 200);
@@ -3446,7 +3566,7 @@ class OrderingPostgresTest {
             problem(send(HANDOFF_TOKEN, "POST", collectPath, tender.deepCopy().put("receivedMinor", 23000), null),
                     409, "CASH_ALREADY_COLLECTED");
             problem(send(terminal, "POST", prefix + "/payments/" + payment + "/cancel",
-                    object().put("expectedVersion", 1), null), 404, "NOT_FOUND");
+                    object().put("expectedVersion", 1), null), 409, "VERSION_CONFLICT");
             var settledBeforeReview = get(terminal, prefix + "/payments/" + payment, 200);
             assertEquals("SUCCEEDED", settledBeforeReview.path("status").asText());
             var originalReceipt = get(terminal, prefix + "/receipts/" + settledBeforeReview.path("receiptId").asText(), 200);
@@ -3460,7 +3580,8 @@ class OrderingPostgresTest {
             var paid = json(first.get(10, TimeUnit.SECONDS), 200);
             assertEquals(paid, json(second.get(10, TimeUnit.SECONDS), 200));
             assertEquals("SUCCEEDED", paid.path("status").asText());
-            assertEquals("CLOSED", get(terminal, prefix, 200).path("status").asText());
+            assertEquals("OPEN", get(terminal, prefix, 200).path("status").asText());
+            assertTrue(get(terminal, prefix + "/payable-balance", 200).path("readyToFinish").asBoolean());
             String receipt = paid.path("receiptId").asText();
             var document = get(terminal, prefix + "/receipts/" + receipt, 200);
             assertEquals(originalReceipt, document);
@@ -3481,7 +3602,7 @@ class OrderingPostgresTest {
             var resumeCompletion = object().put("mode", "DINE_IN").put("intent", "RESUME_COMPLETION");
             var resumed = json(send(terminal, "POST", "/sessions", resumeCompletion, null), 200);
             assertEquals(session, resumed.path("id").asText());
-            assertEquals("CLOSED", resumed.path("status").asText());
+            assertEquals("OPEN", resumed.path("status").asText());
             problem(send(terminal, "POST", "/sessions", resumeCompletion.deepCopy().put("mode", "TAKEAWAY"), null),
                     409, "SESSION_MODE_CONFLICT");
             problem(send(terminal(true), "POST", ownedClose, closeInput, null), 404, "NOT_FOUND");

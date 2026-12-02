@@ -1072,11 +1072,15 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                     case "INVALID_TRANSITION" -> "The requested action is no longer valid for this item or order.";
                     case "WAITER_NOT_AVAILABLE" -> "An on-duty waiter with permission for this table or pickup is required.";
                     case "VERSION_CONFLICT" -> "The ticket version changed.";
+                    case "PICKUP_PROOF_REQUIRED" -> "Enter the private pickup PIN or receipt proof before handing over the order.";
+                    case "PICKUP_PROOF_INVALID" -> "Pickup could not be verified. Check the pickup reference and private proof with the customer, then try again when allowed.";
                     case "ITEM_ALREADY_CLAIMED" -> "Another Chef already claimed this item.";
                     case "CHEF_NOT_AVAILABLE" -> "The Chef must be on duty and assigned to this station.";
                     default -> "The server rejected the current item state.";
                 };
-                case 429 -> "The server is rate limiting requests.";
+                case 429 -> "PICKUP_RETRY_LATER".equals(code)
+                        ? "Pickup could not be verified. Wait before trying again and recheck the pickup details with the customer."
+                        : "The server is rate limiting requests.";
                 default -> "The server rejected or could not complete the request (HTTP " + status + ").";
             });
             httpStatus = status;

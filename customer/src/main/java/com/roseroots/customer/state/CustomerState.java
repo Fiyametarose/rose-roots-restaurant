@@ -121,13 +121,20 @@ public final class CustomerState {
     }
 
     public boolean saveDish(UUID line, ConfiguredDish dish) {
-        if (terminalSession == null || !terminalSession.allowsCart()
+        var existing = cart.line(line);
+        return saveDish(line, dish, existing == null ? 0 : Math.min(existing.packagedQuantity(), dish.quantity()));
+    }
+
+    public boolean saveDish(UUID line, ConfiguredDish dish, int packagedQuantity) {
+        if (packagedQuantity < 0 || packagedQuantity > dish.quantity()
+                || packagedQuantity > 0 && serviceMode != ServiceMode.DINE_IN
+                || terminalSession == null || !terminalSession.allowsCart()
                 || dish.item().availability() != MenuItem.Availability.AVAILABLE
                 || (line != null && cart.line(line) == null)
                 || !ingredientConflicts(dish).isEmpty()) {
             return false;
         }
-        cart.save(line, dish);
+        cart.save(line, dish, packagedQuantity);
         return true;
     }
 

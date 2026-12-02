@@ -164,9 +164,8 @@ public final class PaymentDialog extends Dialog<Void> {
         else if (!value.cashAvailable() && attempt == null) notice.setText(messages.text("pay.unavailable"));
         else notice.setText("");
         if (prior == null || !java.util.Objects.equals(prior.receipt(), view.receipt())) renderReceipt(view.receipt());
+        if (com.roseroots.customer.services.api.RestPaymentClient.readyForReviewInvitation(value)) close();
     }
-
-    public boolean hasVerifiedReceipt() { return current != null && current.receipt() != null; }
 
     private void renderReceipt(Payment.Receipt value) {
         renderReceipt(receipt, value, messages, locale);
@@ -206,6 +205,7 @@ public final class PaymentDialog extends Dialog<Void> {
         show(cancel, pending && !attempt.cancellationRequested() && !attempt.cashCollected());
         start.setDisable(busy || !cash.isSelected());
         cancel.setDisable(busy || needsRefresh);
+        show(retry, needsRefresh);
         retry.setDisable(busy);
     }
 
