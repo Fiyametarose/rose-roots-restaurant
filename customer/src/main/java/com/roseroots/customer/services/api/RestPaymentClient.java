@@ -28,7 +28,9 @@ public final class RestPaymentClient implements PaymentService {
                     json.getAsJsonArray("availableMethods").asList().stream()
                             .anyMatch(value -> "CASH".equals(value.getAsString())),
                     json.has("readyToFinish") ? json.get("readyToFinish").getAsBoolean()
-                            : blocked.contains("SESSION_NOT_OPEN"));
+                            : blocked.contains("SESSION_NOT_OPEN"),
+                    json.getAsJsonArray("availableMethods").asList().stream()
+                            .anyMatch(value -> "MPESA".equals(value.getAsString())));
         });
     }
 
@@ -63,18 +65,32 @@ public final class RestPaymentClient implements PaymentService {
     }
 
     @Override public CompletionStage<Payment.Attempt> start(UUID session, long version, UUID key) {
+        return start(session, version, key, Payment.Method.CASH, null);
+    }
+
+    @Override public CompletionStage<Payment.Attempt> start(UUID session, long version, UUID key,
+                                                            Payment.Method method, String phone) {
         var body = new JsonObject();
         body.addProperty("expectedBillVersion", version);
-        body.addProperty("method", "CASH");
+        body.addProperty("method", method.name());
+        if (method == Payment.Method.MPESA) body.addProperty("phoneNumber", phone);
         return rest.call(path(session) + "payments", body, key, json -> {
             var attempt = readAttempt(json, session, null);
-            if (attempt.billVersion() != version) throw invalid();
+            if (attempt.billVersion() != version || attempt.method() != method) throw invalid();
             return attempt;
         });
     }
 
     @Override public CompletionStage<Payment.Attempt> attempt(UUID session, UUID id) {
         return rest.get(path(session) + "payments/" + id).thenApply(json -> readAttempt(json, session, id));
+    }
+
+    @Override public CompletionStage<Payment.Attempt> reconcile(UUID session, UUID id) {
+        return rest.call(path(session) + "payments/" + id + "/reconcile", new JsonObject(), null, json -> {
+            var attempt = readAttempt(json, session, id);
+            if (attempt.method() != Payment.Method.MPESA) throw invalid();
+            return attempt;
+        });
     }
 
     @Override public CompletionStage<Payment.Attempt> cancel(UUID session, UUID id, long version) {
@@ -121,8 +137,19 @@ public final class RestPaymentClient implements PaymentService {
         var service = json.getAsJsonObject("service");
         String pickup = service != null && "TAKEAWAY".equals(service.get("mode").getAsString())
                 ? service.get("pickupReference").getAsString() : null;
-        return new Payment.Receipt(id, session, id(json, "paymentId"), amount(json, "amountMinor", 0),
-                Instant.parse(json.get("verifiedAt").getAsString()), lines, pickup);
+        var method = method(json);
+        var number = json.get("mpesaReceiptNumber");
+        String reference = method == Payment.Method.MPESA && number != null && number.isJsonPrimitive()
+                && number.getAsJsonPrimitive().isString() && number.getAsString().matches("[A-Z0-9]{8,32}")
+                ? number.getAsString() : null;
+        long bill = amount(json, "amountMinor", 0);
+        long charged = method == Payment.Method.MPESA && json.has("chargedMinor") ? amount(json, "chargedMinor", 0) : bill;
+        if (charged != (method == Payment.Method.MPESA ? Payment.mpesaCharge(bill) : bill)
+                || json.has("roundingAdjustmentMinor") && amount(json, "roundingAdjustmentMinor", 0) != charged - bill) {
+            throw invalid();
+        }
+        return new Payment.Receipt(id, session, id(json, "paymentId"), bill,
+                Instant.parse(json.get("verifiedAt").getAsString()), lines, pickup, method, reference, charged);
     }
 
     private static Payment.Attempt readAttempt(JsonObject json, UUID session, UUID expected) {
@@ -136,12 +163,22 @@ public final class RestPaymentClient implements PaymentService {
         return new Payment.Attempt(id, session, status, amount(json, "billVersion", 1),
                 amount(json, "version", 1), amount(json, "amountMinor", 0),
                 json.get("cancellationRequested").getAsBoolean(), receipt,
-                json.has("cashCollected") && json.get("cashCollected").getAsBoolean());
+                json.has("cashCollected") && json.get("cashCollected").getAsBoolean(), method(json));
     }
 
-    private static void verify(JsonObject json, UUID session, boolean cash) {
+    private static void verify(JsonObject json, UUID session, boolean hasMethod) {
         if (!session.equals(id(json, "sessionId")) || !"KES".equals(json.get("currency").getAsString())
-                || cash && !"CASH".equals(json.get("method").getAsString())) throw invalid();
+                ) throw invalid();
+        if (hasMethod) method(json);
+    }
+
+    private static Payment.Method method(JsonObject json) {
+        if (!json.has("method") || json.get("method").isJsonNull()) throw invalid();
+        return switch (json.get("method").getAsString()) {
+            case "CASH" -> Payment.Method.CASH;
+            case "MPESA" -> Payment.Method.MPESA;
+            default -> throw invalid();
+        };
     }
 
     private static String path(UUID session) { return "sessions/" + session + "/"; }

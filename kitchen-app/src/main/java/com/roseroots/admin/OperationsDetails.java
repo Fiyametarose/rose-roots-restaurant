@@ -126,14 +126,26 @@ final class OperationsDetails extends VBox {
     }
 
     private Node payment(JsonObject transaction) {
-        var facts = new VBox(8, label(state(text(transaction, "method")), "catalog-emphasis"),
+        var facts = new VBox(8, label("MPESA".equals(text(transaction, "method")) ? "M-Pesa (sandbox)"
+                        : state(text(transaction, "method")), "catalog-emphasis"),
                 fields(entry("State", state(text(transaction, "status"))),
                 entry("Transaction type", state(text(transaction, "kind"))),
                 entry("Amount", amount(transaction, "amountMinor", currency)),
-                entry("Transaction reference", value(transaction, "reference")),
+                entry("Internal payment ID", value(transaction, "id")),
+                entry("Table / pickup", value(order, "serviceReference")),
                 entry("Timestamp", timestamp(transaction, "timestamp")),
                 entry("Associated order", value(transaction, "orderId")),
                 entry("Associated session", value(transaction, "sessionId"))));
+        if ("MPESA".equals(text(transaction, "method"))) {
+            facts.getChildren().add(entry("Verified M-Pesa reference", value(transaction, "reference")));
+            if (transaction.has("chargedMinor") && !transaction.get("chargedMinor").isJsonNull()) {
+                long adjustment = transaction.get("chargedMinor").getAsLong() - transaction.get("amountMinor").getAsLong();
+                var rounding = new JsonObject();
+                rounding.addProperty("minor", adjustment);
+                facts.getChildren().add(fields(entry("Rounding adjustment", amount(rounding, "minor", currency)),
+                        entry("M-Pesa amount charged", amount(transaction, "chargedMinor", currency))));
+            }
+        }
         var cash = object(transaction, "cash");
         if (cash != null) {
             facts.getChildren().add(fields(entry("Collected by", value(cash, "collector")),

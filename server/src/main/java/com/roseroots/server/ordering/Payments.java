@@ -24,7 +24,10 @@ class Payments {
     private final JdbcClient jdbc;
     private final OrderingService ordering;
 
-    Payments(JdbcClient jdbc, OrderingService ordering) {
+    private final DarajaGateway daraja;
+
+    Payments(JdbcClient jdbc, OrderingService ordering, DarajaGateway daraja) {
+        this.daraja = daraja;
         this.jdbc = jdbc;
         this.ordering = ordering;
     }
@@ -49,7 +52,7 @@ class Payments {
         var settled = jdbc.sql("""
                 SELECT p.id FROM payment_attempt p JOIN payment_receipt r
                   ON r.payment_id=p.id AND r.session_id=p.session_id
-                WHERE p.session_id=:session AND p.status='SUCCEEDED' AND p.method='CASH'
+                WHERE p.session_id=:session AND p.status='SUCCEEDED' AND p.method IN ('CASH','MPESA')
                 """).param("session", sessionId).query(UUID.class).optional();
         result.put("settledAttemptId", settled.map(UUID::toString).orElse(null));
         result.put("readyToFinish", visit.mode().equals("DINE_IN")
@@ -64,12 +67,13 @@ class Payments {
         }
         result.set("orders", orders(sessionId));
         result.set("blockedReasons", blocked);
-        result.putArray("availableMethods").add("CASH");
+        var methods = result.putArray("availableMethods").add("CASH");
+        if (daraja.enabled() && DarajaGateway.chargeable(facts.payable())) methods.add("MPESA");
         return result;
     }
 
     @Transactional
-    public OrderingService.Result start(Actor actor, UUID session, UUID key, String method, long expected) {
+    public OrderingService.Result start(Actor actor, UUID session, UUID key, String method, long expected, String phone) {
         var visit = ordering.ownedSession(actor, session, true);
         requireCurrentPaymentVisit(visit);
         if (TakeawayCheckout.required(jdbc, session)) {
@@ -79,12 +83,13 @@ class Payments {
                 .param("session", session).param("key", key).query(Payments::attemptRow).optional();
         if (replay.isPresent()) {
             var saved = replay.get();
-            if (!saved.method().equals(method) || saved.billVersion() != expected) {
+            if (!saved.method().equals(method) || saved.billVersion() != expected
+                    || "MPESA".equals(method) && !java.util.Objects.equals(phone, darajaPhone(UUID.fromString(saved.id())))) {
                 throw conflict("IDEMPOTENCY_CONFLICT", "The key was already used for a different payment request.");
             }
             return new OrderingService.Result(200, saved.json());
         }
-        if (!method.equals("CASH")) throw new OrderingProblem(422, "PAYMENT_METHOD_UNAVAILABLE", "The payment method is not enabled.");
+        if (!method.equals("CASH") && !(method.equals("MPESA") && daraja.enabled())) throw new OrderingProblem(422, "PAYMENT_METHOD_UNAVAILABLE", "The payment method is not enabled.");
         var facts = facts(session);
         checkBill(facts, expected);
         if (facts.held()) throw conflict("CHEF_DECISION_PENDING", "A Chef decision is still outstanding.");
@@ -94,6 +99,7 @@ class Payments {
         if (facts.pending() != null) throw conflict("PAYMENT_PENDING", "A payment is already pending for this visit.");
         if (facts.paid() > 0) throw conflict("ALREADY_SETTLED", "This visit already has a verified settlement.");
         if (facts.payable() == 0) throw conflict("NOTHING_DUE", "There is no payable balance.");
+        if ("MPESA".equals(method)) daraja.validate(phone, facts.payable());
         UUID id = UUID.randomUUID();
         var snapshot = object();
         snapshot.set("orders", orders(session));
@@ -104,6 +110,7 @@ class Payments {
                 """).param("id", id).param("session", session).param("key", key).param("method", method)
                 .param("bill", expected).param("amount", facts.payable()).param("snapshot", snapshot.toString()).update();
         audit(id, 1, "STARTED", actor.credentialId(), null, null);
+        if ("MPESA".equals(method)) registerDaraja(jdbc, id, phone);
         return new OrderingService.Result(201, attempt(session, id).json());
     }
 
@@ -117,7 +124,14 @@ class Payments {
     public ObjectNode cancel(Actor actor, UUID session, UUID id, long expected) {
         requireCurrentPaymentVisit(ordering.ownedSession(actor, session, true));
         var payment = attempt(session, id);
-        if (isTakeawayCheckout(id)) {
+        if ("MPESA".equals(payment.method()) && "PENDING".equals(payment.status()) && payment.version() == expected
+                && jdbc.sql("UPDATE daraja_stk_payment SET dispatch_at=now() WHERE payment_id=:id AND dispatch_at IS NULL")
+                        .param("id", id).update() == 1) {
+            finishPayment(id, "CANCELLED");
+            audit(id, expected + 1, "CANCELLATION_REQUESTED", actor.credentialId(), null, null);
+            return attempt(session, id).json();
+        }
+        if (payment.method().equals("CASH") && isTakeawayCheckout(id)) {
             if (payment.status().equals("CANCELLED") && payment.version() == expected + 1) return payment.json();
             cancelUnpaidTakeaway(actor, payment, id, expected);
             return attempt(session, id).json();
@@ -229,6 +243,7 @@ class Payments {
                     .param("staff", actor.staffId()).query(String.class).single();
         }
         var payment = attempt(session, id);
+        if (!payment.method().equals("CASH")) throw conflict("INVALID_TRANSITION", "Only cash can be collected here.");
         boolean takeaway = isTakeawayCheckout(id);
         var saved = collection(id);
         if (saved.isPresent()) {
@@ -242,7 +257,7 @@ class Payments {
                     || takeaway && "SUPERVISOR".equals(role))) {
                 if (takeaway) return staffPayment(payment);
                 validateCashSettlement(payment, expected, session);
-                return settleCollectedCash(payment, session, id);
+                return settle(payment, session, id);
             }
             throw conflict("CASH_ALREADY_COLLECTED", "Cash collection has already been recorded.");
         }
@@ -260,7 +275,7 @@ class Payments {
                 """).param("id", id).param("staff", actor == null ? null : actor.staffId())
                 .param("name", name).param("role", role).param("due", payment.amount())
                 .param("received", received).param("version", expected).update();
-        return takeaway ? staffPayment(payment) : settleCollectedCash(payment, session, id);
+        return takeaway ? staffPayment(payment) : settle(payment, session, id);
     }
 
     boolean isTakeawayCheckout(UUID payment) {
@@ -282,6 +297,10 @@ class Payments {
         var payment = attempt(session, id);
         if (!isTakeawayCheckout(id) || collection(id).isEmpty()) throw OrderingProblem.missing();
         if (payment.status().equals("SUCCEEDED")) return staffPayment(payment);
+        return admitPaidTakeaway(id, session, payment);
+    }
+
+    private ObjectNode admitPaidTakeaway(UUID id, UUID session, Attempt payment) {
         pending(payment, payment.version());
         TakeawayCapture capture = jdbc.sql("""
                 SELECT c.terminal_credential_id,s.restaurant_id,s.terminal_id,c.submission::text
@@ -300,7 +319,59 @@ class Payments {
                 .param("snapshot", takeawayReceiptSnapshot(session).toString()).update();
         jdbc.sql("UPDATE takeaway_checkout SET accepted_order_id=:order WHERE payment_id=:id")
                 .param("order", order).param("id", id).update();
-        return settleCollectedCash(attempt(session, id), session, id);
+        return settle(attempt(session, id), session, id);
+    }
+
+    static void registerDaraja(JdbcClient jdbc, UUID id, String phone) {
+        jdbc.sql("INSERT INTO daraja_stk_payment (payment_id,phone) VALUES (:id,:phone)")
+                .param("id", id).param("phone", phone).update();
+    }
+
+    private String darajaPhone(UUID id) {
+        return jdbc.sql("SELECT phone FROM daraja_stk_payment WHERE payment_id=:id")
+                .param("id", id).query(String.class).single();
+    }
+
+    boolean hasDarajaConfirmation(UUID id) {
+        return jdbc.sql("SELECT EXISTS(SELECT 1 FROM daraja_stk_payment WHERE payment_id=:id AND confirmed_at IS NOT NULL)")
+                .param("id", id).query(Boolean.class).single();
+    }
+
+    @Transactional
+    public void confirmDaraja(UUID id, String reference) {
+        UUID session = lockPaymentSession(id);
+        var payment = attempt(session, id);
+        if (!"MPESA".equals(payment.method()) || !"PENDING".equals(payment.status())) return;
+        jdbc.sql("""
+                UPDATE daraja_stk_payment SET confirmed_at=COALESCE(confirmed_at,now()),
+                    receipt_number=COALESCE(receipt_number,:reference) WHERE payment_id=:id
+                """).param("id", id).param("reference", reference).update();
+    }
+
+    @Transactional
+    public void failDaraja(UUID id, String status) {
+        UUID session = lockPaymentSession(id);
+        var payment = attempt(session, id);
+        if ("MPESA".equals(payment.method()) && "PENDING".equals(payment.status()) && !hasDarajaConfirmation(id)) {
+            finishPayment(id, status);
+        }
+    }
+
+    @Transactional
+    public void finishDaraja(UUID id) {
+        UUID session = lockPaymentSession(id);
+        var payment = attempt(session, id);
+        if (!"MPESA".equals(payment.method()) || !"PENDING".equals(payment.status()) || !hasDarajaConfirmation(id)) return;
+        if (isTakeawayCheckout(id)) {
+            admitPaidTakeaway(id, session, payment);
+            return;
+        }
+        var facts = facts(session);
+        checkBill(facts, payment.billVersion());
+        if (facts.held() || facts.dineIn() && facts.awaitingHandoff() || facts.payable() != payment.amount()) {
+            throw conflict("PAYMENT_NOT_READY", "The current bill cannot safely be settled.");
+        }
+        settle(payment, session, id);
     }
 
     private ObjectNode takeawayReceiptSnapshot(UUID session) {
@@ -343,7 +414,7 @@ class Payments {
         return managerPayment(payment);
     }
 
-    private ObjectNode settleCollectedCash(Attempt payment, UUID session, UUID id) {
+    private ObjectNode settle(Attempt payment, UUID session, UUID id) {
         var now = Instant.now();
         UUID receiptId = UUID.randomUUID();
         var receipt = object().put("id", receiptId.toString()).put("sessionId", session.toString())
@@ -354,6 +425,12 @@ class Payments {
                 FROM dining_session WHERE id=:session
                 """).param("session", session).query(String.class).single();
         receipt.set("service", parse(service));
+        if ("MPESA".equals(payment.method())) {
+            DarajaGateway.includeCharge(receipt, payment.amount());
+            jdbc.sql("SELECT receipt_number FROM daraja_stk_payment WHERE payment_id=:id")
+                    .param("id", id).query(String.class).optional()
+                    .ifPresent(number -> receipt.put("mpesaReceiptNumber", number));
+        }
         receipt.set("orders", payment.snapshot().path("orders"));
         receipt.set("lines", payment.snapshot().path("lines"));
         finishPayment(id, "SUCCEEDED");
@@ -399,7 +476,7 @@ class Payments {
         checkBill(facts, expected);
         if (facts.pending() != null) {
             var pending = attempt(session, facts.pending());
-            if (!isTakeawayCheckout(facts.pending()) || pending.cashCollected()) {
+            if (!isTakeawayCheckout(facts.pending()) || !pending.method().equals("CASH") || pending.cashCollected()) {
                 throw conflict("PAYMENT_PENDING", "Resolve the pending payment first.");
             }
             cancelUnpaidTakeaway(actor, pending, facts.pending(), pending.version());
@@ -595,23 +672,27 @@ class Payments {
                 .query(Payments::attemptRow).optional().orElseThrow(OrderingProblem::missing);
     }
 
-    private static final String ATTEMPTS = "SELECT p.*,r.id AS receipt_id,EXISTS(SELECT 1 FROM cash_collection c WHERE c.payment_id=p.id) AS cash_collected FROM payment_attempt p LEFT JOIN payment_receipt r ON r.payment_id=p.id";
+    private static final String ATTEMPTS = "SELECT p.*,r.id AS receipt_id,r.receipt->>'mpesaReceiptNumber' AS mpesa_receipt_number,EXISTS(SELECT 1 FROM cash_collection c WHERE c.payment_id=p.id) AS cash_collected FROM payment_attempt p LEFT JOIN payment_receipt r ON r.payment_id=p.id";
 
     private static Attempt attemptRow(ResultSet row, int index) throws SQLException {
         return new Attempt(row.getString("id"), row.getString("session_id"), row.getString("method"), row.getString("status"),
                 row.getLong("bill_version"), row.getLong("version"), row.getLong("amount_minor"),
                 row.getObject("created_at", OffsetDateTime.class).toInstant(), row.getObject("updated_at", OffsetDateTime.class).toInstant(),
-                row.getBoolean("cancellation_requested"), row.getString("receipt_id"), parse(row.getString("snapshot")), row.getBoolean("cash_collected"));
+                row.getBoolean("cancellation_requested"), row.getString("receipt_id"), parse(row.getString("snapshot")), row.getBoolean("cash_collected"), row.getString("mpesa_receipt_number"));
     }
 
     private record Facts(long version, long payable, long paid, UUID pending, boolean held, boolean awaitingHandoff, boolean dineIn) {}
 
     private record Attempt(String id, String sessionId, String method, String status, long billVersion, long version,
-                           long amount, Instant created, Instant updated, boolean cancellationRequested, String receipt, JsonNode snapshot, boolean cashCollected) {
+                           long amount, Instant created, Instant updated, boolean cancellationRequested, String receipt, JsonNode snapshot, boolean cashCollected,
+                           String mpesaReceiptNumber) {
         ObjectNode json() {
-            return object().put("id", id).put("sessionId", sessionId).put("method", method).put("status", status).put("currency", "KES")
+            var result = object().put("id", id).put("sessionId", sessionId).put("method", method).put("status", status).put("currency", "KES")
                     .put("billVersion", billVersion).put("version", version).put("amountMinor", amount).put("createdAt", created.toString())
                     .put("updatedAt", updated.toString()).put("cancellationRequested", cancellationRequested).put("receiptId", receipt).put("cashCollected", cashCollected);
+            if ("MPESA".equals(method)) DarajaGateway.includeCharge(result, amount);
+            if (mpesaReceiptNumber != null) result.put("mpesaReceiptNumber", mpesaReceiptNumber);
+            return result;
         }
     }
 }

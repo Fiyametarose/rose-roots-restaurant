@@ -20,7 +20,8 @@ import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
-import javafx.scene.control.CheckBox;
+import javafx.scene.control.RadioButton;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -38,7 +39,11 @@ public final class PaymentDialog extends Dialog<Void> {
     private final Label notice;
     private final Label status;
     private final VBox receipt = new VBox(8);
-    private final CheckBox cash;
+    private final RadioButton cash;
+    private final RadioButton mpesa;
+    private final ToggleGroup methods = new ToggleGroup();
+    private final TextField phone = new TextField();
+    private final Label mpesaAmounts;
     private final Button start;
     private final Button retry;
     private final Button cancel;
@@ -72,11 +77,18 @@ public final class PaymentDialog extends Dialog<Void> {
         status = FoodCard.label("", "assistance-result");
         status.setId("payment-status");
         notice = FoodCard.label("", "catalog-muted");
-        cash = new CheckBox(messages.text("pay.cash"));
-        cash.setId("payment-cash");
-        cash.setMinHeight(46);
-        cash.selectedProperty().addListener((property, previous, chosen) -> updateActions());
-        start = CustomerShell.action(messages.text("pay.start"), true, () -> perform(() -> checkout.start(current.balance()), false));
+        cash = methodButton(Payment.Method.CASH, "payment-cash");
+        mpesa = methodButton(Payment.Method.MPESA, "payment-mpesa");
+        phone.setPromptText(messages.text("pay.phone"));
+        phone.setAccessibleText(messages.text("pay.phone"));
+        phone.setId("payment-phone");
+        mpesaAmounts = FoodCard.label("", "dish-description");
+        var choices = new FlowPane(12, 6, cash, mpesa);
+        start = CustomerShell.action(messages.text("pay.start"), true, () -> {
+            var selected = selectedMethod();
+            var number = selected == Payment.Method.MPESA ? Payment.kenyanPhone(phone.getText()) : null;
+            perform(() -> checkout.start(current.balance(), selected, number), false);
+        });
         start.setId("payment-start");
         retry = CustomerShell.action(messages.text("pay.refresh"), false, () -> perform(() -> checkout.recover(true), false));
         retry.setId("payment-refresh");
@@ -84,7 +96,7 @@ public final class PaymentDialog extends Dialog<Void> {
         cancel.setId("payment-cancel");
         var actions = new FlowPane(8, 8, start, cancel, retry);
         var body = new VBox(10, title, FoodCard.label(context, "catalog-muted"), balance, status, notice,
-                cash, actions, receipt);
+                choices, phone, mpesaAmounts, actions, receipt);
         body.getStyleClass().add("assistance-body");
         var scroll = new ScrollPane(body);
         scroll.getStyleClass().add("payment-scroll");
@@ -104,7 +116,23 @@ public final class PaymentDialog extends Dialog<Void> {
             poll.stop();
             busy = false;
         });
+        methods.selectedToggleProperty().addListener(ignored -> updateActions());
+        phone.textProperty().addListener(ignored -> updateActions());
         updateActions();
+    }
+
+    private RadioButton methodButton(Payment.Method method, String id) {
+        var button = new RadioButton(messages.text(method.labelKey()));
+        button.setId(id);
+        button.setToggleGroup(methods);
+        button.setUserData(method);
+        button.setMinHeight(40);
+        return button;
+    }
+
+    private Payment.Method selectedMethod() {
+        var selected = methods.getSelectedToggle();
+        return selected == null ? null : (Payment.Method) selected.getUserData();
     }
 
     private void perform(Supplier<CompletionStage<PaymentCheckout.View>> request, boolean background) {
@@ -122,7 +150,7 @@ public final class PaymentDialog extends Dialog<Void> {
                     if (failure == null) render(view);
                     else {
                         needsRefresh = true;
-                        cash.setSelected(false);
+                        methods.selectToggle(null);
                         var error = PaymentCheckout.root(failure);
                         var code = error instanceof Problem problem ? problem.code() : "";
                         notice.setText(messages.text(switch (code) {
@@ -144,16 +172,20 @@ public final class PaymentDialog extends Dialog<Void> {
         var attempt = view.attempt();
         if (prior == null || prior.balance().billVersion() != value.billVersion() || !value.canStart()
                 || !java.util.Objects.equals(prior.attempt(), attempt)) {
-            cash.setSelected(false);
+            methods.selectToggle(null);
         }
         balance.setText(messages.text("pay.payable") + " " + money(value.payable()) + "\n"
                 + messages.text("pay.outstanding") + " " + money(value.outstanding()));
-        status.setText(attempt == null ? "" : messages.text(switch (attempt.status()) {
+        if (attempt != null && !java.util.Objects.equals(prior == null ? null : prior.attempt(), attempt)) phone.clear();
+        status.setText(attempt == null ? "" : messages.text(attempt.method().labelKey()) + " · "
+                + messages.text(switch (attempt.status()) {
             case PENDING -> attempt.cashCollected() ? "pay.collected"
-                    : attempt.cancellationRequested() ? "pay.cancelRequested" : "pay.pending";
+                    : attempt.cancellationRequested() ? attempt.method() == Payment.Method.MPESA
+                        ? "pay.mpesaCancelRequested" : "pay.cancelRequested"
+                    : attempt.method() == Payment.Method.MPESA ? "pay.mpesaPending" : "pay.pending";
             case SUCCEEDED -> "pay.succeeded";
-            case FAILED -> "pay.failed";
-            case CANCELLED -> "pay.cancelled";
+            case FAILED -> attempt.method() == Payment.Method.MPESA ? "pay.mpesaFailed" : "pay.failed";
+            case CANCELLED -> attempt.method() == Payment.Method.MPESA ? "orders.status.cancelled" : "pay.cancelled";
         }));
         if (view.receiptUnavailable()) notice.setText(messages.text("pay.receiptUnavailable"));
         else if (value.blocked().contains("HANDOFF_REQUIRED") && attempt == null) notice.setText(messages.text("orders.finishHandoff"));
@@ -177,9 +209,19 @@ public final class PaymentDialog extends Dialog<Void> {
         var title = FoodCard.label(messages.text("pay.receipt"), "dish-section-heading");
         title.setId("verified-receipt");
         receipt.getChildren().addAll(title,
+                FoodCard.label(messages.text(value.method() == Payment.Method.MPESA
+                        ? "pay.mpesaSandbox" : value.method().labelKey()), "dish-description"),
                 FoodCard.label(value.id().toString(), "catalog-muted"),
                 FoodCard.label(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(locale)
                         .withZone(ZoneId.systemDefault()).format(value.verifiedAt()), "catalog-muted"));
+        if (value.method() == Payment.Method.MPESA && value.mpesaReceiptNumber() != null) {
+            receipt.getChildren().add(FoodCard.label(messages.text("pay.mpesaReference") + " " + value.mpesaReceiptNumber(),
+                    "dish-description"));
+        }
+        if (value.method() == Payment.Method.MPESA) {
+            receipt.getChildren().add(FoodCard.label(mpesaTotals(value.amount(), value.chargedMinor(), messages, locale),
+                    "dish-description"));
+        }
         if (value.pickupReference() != null) receipt.getChildren().add(
                 FoodCard.label(value.pickupReference(), "dish-section-heading"));
         var numbers = java.text.NumberFormat.getIntegerInstance(locale);
@@ -198,12 +240,26 @@ public final class PaymentDialog extends Dialog<Void> {
     private void updateActions() {
         var attempt = current == null ? null : current.attempt();
         boolean pending = attempt != null && attempt.status() == Payment.Status.PENDING;
-        boolean selectable = current != null && !needsRefresh && current.balance().canStart()
+        boolean selectable = current != null && !needsRefresh
                 && !pending && (attempt == null || attempt.status() != Payment.Status.SUCCEEDED);
+        var selected = selectedMethod();
+        boolean mobile = selected == Payment.Method.MPESA;
+        start.setText(messages.text(mobile ? "pay.sendMpesa" : "pay.start"));
         show(cash, selectable);
+        show(mpesa, selectable);
+        show(phone, selectable && mobile);
+        show(mpesaAmounts, selectable && mobile);
+        if (selectable && mobile) {
+            long bill = current.balance().outstanding();
+            mpesaAmounts.setText(mpesaTotals(bill, Payment.mpesaCharge(bill), messages, locale));
+        }
         show(start, selectable);
+        cash.setDisable(busy || current == null || !current.balance().canStart(Payment.Method.CASH));
+        mpesa.setDisable(busy || current == null || !current.balance().canStart(Payment.Method.MPESA));
+        phone.setDisable(busy);
         show(cancel, pending && !attempt.cancellationRequested() && !attempt.cashCollected());
-        start.setDisable(busy || !cash.isSelected());
+        start.setDisable(busy || current == null || selected == null || !current.balance().canStart(selected)
+                || mobile && Payment.kenyanPhone(phone.getText()) == null);
         cancel.setDisable(busy || needsRefresh);
         show(retry, needsRefresh);
         retry.setDisable(busy);
@@ -212,6 +268,12 @@ public final class PaymentDialog extends Dialog<Void> {
     private static void show(javafx.scene.Node node, boolean visible) {
         node.setVisible(visible);
         node.setManaged(visible);
+    }
+
+    static String mpesaTotals(long bill, long charge, Messages messages, Locale locale) {
+        return messages.text("pay.payable") + " " + money(bill, locale) + "\n"
+                + messages.text("pay.roundingAdjustment") + " " + money(charge - bill, locale) + "\n"
+                + messages.text("pay.mpesaCharge") + " " + money(charge, locale);
     }
 
     private String money(long minor) { return money(minor, locale); }

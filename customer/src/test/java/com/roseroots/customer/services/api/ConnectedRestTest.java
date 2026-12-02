@@ -112,6 +112,7 @@ class ConnectedRestTest {
             verifyAssistance(rest, fixture, session, polls);
             verifyReview(rest, fixture);
             verifyPayment(rest, fixture);
+            verifyMpesa(rest, fixture, draft, quote.id());
             server.stop(0);
             assertProblem("CONNECTION_INTERRUPTED", () -> get(rest.order(draft.sessionId(), accepted.id())));
         } finally {
@@ -142,6 +143,37 @@ class ConnectedRestTest {
         assertEquals(314000, receipt.amount());
         assertEquals(fixture.line, receipt.lines().getFirst().price().clientLineId().toString());
         assertEquals(0, get(client.balance(id)).outstanding());
+    }
+
+    private static void verifyMpesa(SpringBootOrderService rest, Fixture fixture, Ordering.Draft dineIn, UUID quote) throws Exception {
+        fixture.mpesa = true;
+        fixture.cashStatus = null;
+        fixture.cashCancel = false;
+        var client = new RestPaymentClient(rest);
+        var session = dineIn.sessionId();
+        var balance = get(client.balance(session));
+        assertTrue(balance.canStart(Payment.Method.MPESA));
+        var pending = get(client.start(session, balance.billVersion(), fixture.cashKey,
+                Payment.Method.MPESA, "254712345678"));
+        assertEquals(Payment.Method.MPESA, pending.method());
+        assertEquals(Payment.Status.PENDING, pending.status());
+        var settled = get(client.reconcile(session, pending.id()));
+        assertEquals(Payment.Status.SUCCEEDED, settled.status());
+        assertEquals("SBXFIXTURE123", get(client.receipt(session, settled.receiptId())).mpesaReceiptNumber());
+
+        var takeaway = new Ordering.Draft(session, ServiceMode.TAKEAWAY, dineIn.visitAllergy(), dineIn.lines());
+        var staged = get(rest.stageTakeaway(takeaway, quote, Payment.Method.MPESA, "254712345678"));
+        assertEquals("MPESA", staged.get("method").getAsString());
+        assertEquals("PENDING", staged.get("status").getAsString());
+        assertFalse(staged.has("pin"));
+        assertFalse(staged.has("receiptProof"));
+        assertFalse(get(rest.takeawayCheckout(session)).has("pin"));
+        get(client.reconcile(session, pending.id()));
+        var accepted = get(rest.takeawayCheckout(session));
+        assertEquals("SUCCEEDED", accepted.get("status").getAsString());
+        assertTrue(accepted.has("pin"));
+        assertTrue(accepted.has("receiptProof"));
+        assertTrue(get(rest.releaseTakeaway(session)).get("released").getAsBoolean());
     }
 
     private static void verifyReview(SpringBootOrderService rest, Fixture fixture) throws Exception {
@@ -278,6 +310,8 @@ class ConnectedRestTest {
         final UUID cashReceipt = UUID.randomUUID();
         volatile String cashStatus;
         volatile boolean cashCancel;
+        volatile boolean mpesa;
+        volatile boolean takeawayStarted;
 
         private boolean payment(HttpExchange http, String path) throws IOException {
             if (!path.contains("/payable-balance") && !path.contains("/payments") && !path.contains("/receipts")) return false;
@@ -304,16 +338,18 @@ class ConnectedRestTest {
                 data.addProperty("openAttemptId", pending ? cashId.toString() : null);
                 var methods = new com.google.gson.JsonArray();
                 methods.add("CASH");
+                if (mpesa) methods.add("MPESA");
                 data.add("availableMethods", methods);
                 send(http, 200, data.toString(), "application/json");
                 return true;
             }
-            data.addProperty("method", "CASH");
+            data.addProperty("method", mpesa ? "MPESA" : "CASH");
             data.addProperty("amountMinor", 314000);
             if (resource.equals("receipts/" + cashReceipt) && paid) {
                 data.addProperty("id", cashReceipt.toString());
                 data.addProperty("paymentId", cashId.toString());
                 data.addProperty("verifiedAt", Instant.now().toString());
+                if (mpesa) data.addProperty("mpesaReceiptNumber", "SBXFIXTURE123");
                 data.add("orders", new com.google.gson.JsonArray());
                 var lines = new com.google.gson.JsonArray();
                 var entry = new JsonObject();
@@ -329,7 +365,8 @@ class ConnectedRestTest {
             if (resource.equals("payments") && "POST".equals(http.getRequestMethod())) {
                 var start = body(http);
                 if (!cashKey.toString().equals(http.getRequestHeaders().getFirst("Idempotency-Key"))
-                        || !"CASH".equals(start.get("method").getAsString())
+                        || !(mpesa ? "MPESA" : "CASH").equals(start.get("method").getAsString())
+                        || mpesa && !"254712345678".equals(start.get("phoneNumber").getAsString())
                         || start.get("expectedBillVersion").getAsLong() != 4) {
                     problem(http, 422, "INVALID_SELECTION");
                     return true;
@@ -342,6 +379,10 @@ class ConnectedRestTest {
                     return true;
                 }
                 cashCancel = true;
+            } else if (mpesa && resource.equals("payments/" + cashId + "/reconcile")
+                    && "POST".equals(http.getRequestMethod())) {
+                cashStatus = "SUCCEEDED";
+                paid = true;
             } else if (!resource.equals("payments/" + cashId) || cashStatus == null) {
                 problem(http, 404, "NOT_FOUND");
                 return true;
@@ -365,6 +406,32 @@ class ConnectedRestTest {
                     return;
                 }
                 var path = http.getRequestURI().getPath().substring("/api/v1/".length());
+                if (mpesa && path.equals("sessions/" + session + "/takeaway-checkout")) {
+                    if ("POST".equals(http.getRequestMethod())) {
+                        var request = body(http);
+                        if (!"MPESA".equals(request.get("method").getAsString())
+                                || !"254712345678".equals(request.get("phoneNumber").getAsString())) {
+                            problem(http, 422, "INVALID_SELECTION");
+                            return;
+                        }
+                        takeawayStarted = true;
+                        cashStatus = "PENDING";
+                    }
+                    var checkout = new JsonObject();
+                    checkout.addProperty("method", "MPESA");
+                    checkout.addProperty("status", cashStatus);
+                    if (takeawayStarted && "SUCCEEDED".equals(cashStatus)) {
+                        checkout.addProperty("pin", "531428");
+                        checkout.addProperty("receiptProof", "fixture-proof");
+                    }
+                    send(http, 200, checkout.toString(), "application/json");
+                    return;
+                }
+                if (mpesa && path.equals("sessions/" + session + "/takeaway-checkout/release")
+                        && "SUCCEEDED".equals(cashStatus)) {
+                    send(http, 200, "{\"released\":true}", "application/json");
+                    return;
+                }
                 if (payment(http, path)) return;
                 switch (path) {
                     case "device" -> send(http, 200, device.toString(), "application/json");

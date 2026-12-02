@@ -31,7 +31,10 @@ class TakeawayCheckout {
     private final JdbcClient jdbc;
     private final OrderingService ordering;
 
-    TakeawayCheckout(JdbcClient jdbc, OrderingService ordering) {
+    private final DarajaGateway daraja;
+
+    TakeawayCheckout(JdbcClient jdbc, OrderingService ordering, DarajaGateway daraja) {
+        this.daraja = daraja;
         this.jdbc = jdbc;
         this.ordering = ordering;
     }
@@ -42,13 +45,18 @@ class TakeawayCheckout {
     }
 
     @Transactional
-    public ObjectNode stage(Actor actor, UUID session, JsonNode submission, String bearer) {
+    public ObjectNode stage(Actor actor, UUID session, JsonNode submission, String bearer, String method, String phone) {
         var visit = ordering.ownedSession(actor, session, true);
         if (!required(jdbc, session) || !session.equals(id(submission, "sessionId"))) throw missing();
         var existing = jdbc.sql("SELECT submission::text FROM takeaway_checkout WHERE session_id=:id")
                 .param("id", session).query(String.class).optional();
         if (existing.isPresent()) {
-            if (!canonical(parse(existing.get())).equals(canonical(submission))) {
+            boolean samePayment = jdbc.sql("""
+                    SELECT p.method,d.phone FROM takeaway_checkout c JOIN payment_attempt p ON p.id=c.payment_id
+                    LEFT JOIN daraja_stk_payment d ON d.payment_id=p.id WHERE c.session_id=:id
+                    """).param("id", session).query((row,n) -> method.equals(row.getString(1))
+                            && java.util.Objects.equals(phone,row.getString(2))).single();
+            if (!samePayment || !canonical(parse(existing.get())).equals(canonical(submission))) {
                 throw conflict("CHECKOUT_EXISTS", "Resume the existing checkout first.");
             }
             return read(actor, session, bearer);
@@ -58,15 +66,17 @@ class TakeawayCheckout {
         var valid = ordering.validateCheckout(visit, submission, false);
         long amount = valid.price().subtotal();
         if (amount <= 0) throw conflict("NOTHING_DUE", "The checkout has no payable balance.");
+        if ("MPESA".equals(method)) daraja.validate(phone, amount);
         UUID payment = UUID.randomUUID();
         var pin = String.format(Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
         var proof = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(18));
         var encrypted = encrypt(pin + ":" + proof, bearer, session);
         jdbc.sql("""
                 INSERT INTO payment_attempt(id,session_id,idempotency_key,method,status,bill_version,amount_minor,currency,snapshot)
-                SELECT :payment,id,:payment,'CASH','PENDING',bill_version,:amount,'KES','{}'::jsonb
+                SELECT :payment,id,:payment,:method,'PENDING',bill_version,:amount,'KES','{}'::jsonb
                 FROM dining_session WHERE id=:session
-                """).param("payment", payment).param("session", session).param("amount", amount).update();
+                """).param("payment", payment).param("session", session).param("amount", amount).param("method", method).update();
+        if ("MPESA".equals(method)) Payments.registerDaraja(jdbc, payment, phone);
         jdbc.sql("""
                 INSERT INTO payment_audit(payment_id,version,event,terminal_credential_id)
                 VALUES (:payment,1,'STARTED',:actor)
@@ -84,7 +94,7 @@ class TakeawayCheckout {
     public ObjectNode read(Actor actor, UUID session, String bearer) {
         ordering.ownedSession(actor, session, false);
         return jdbc.sql("""
-                SELECT p.id,p.status,p.amount_minor,p.version,c.accepted_order_id,s.pickup_reference,
+                SELECT p.id,p.status,p.amount_minor,p.version,c.accepted_order_id,s.pickup_reference,p.method,
                     c.secret_cipher, c.terminal_credential_id, r.id AS receipt_id, p.cancellation_requested,
                     (SELECT coalesce(sum(f.amount_minor),0) FROM takeaway_refund f WHERE f.payment_id=p.id
                         AND f.returned_at IS NULL) AS refund_due,
@@ -94,12 +104,15 @@ class TakeawayCheckout {
                 WHERE c.session_id=:id
                 """).param("id", session).query((row, index) -> {
                     var result = object().put("sessionId", session.toString()).put("paymentId", row.getString("id"))
-                            .put("status", row.getString("status")).put("amountMinor", row.getLong("amount_minor"))
+                            .put("status", row.getString("status")).put("method", row.getString("method")).put("amountMinor", row.getLong("amount_minor"))
                             .put("version", row.getLong("version")).put("orderId", row.getString("accepted_order_id"))
                             .put("pickupReference", row.getString("pickup_reference"))
                             .put("receiptId", row.getString("receipt_id")).put("cashCaptured", row.getBoolean("captured"))
                             .put("cancellationRequested", row.getBoolean("cancellation_requested"))
                             .put("refundDueMinor", row.getLong("refund_due"));
+                    if ("MPESA".equals(row.getString("method"))) {
+                        DarajaGateway.includeCharge(result, row.getLong("amount_minor"));
+                    }
                     if ("SUCCEEDED".equals(row.getString("status")) && actor.credentialId().equals(
                             row.getObject("terminal_credential_id", UUID.class))) {
                         String[] secret = decrypt(row.getBytes("secret_cipher"), bearer, session).split(":", 2);
@@ -132,7 +145,8 @@ class TakeawayCheckout {
                     r.returned_at,r.returned_name,r.returned_role
                 FROM takeaway_refund r JOIN accepted_order_item i ON i.id=r.item_id
                 JOIN accepted_order o ON o.id=i.order_id JOIN dining_session s ON s.id=o.session_id
-                WHERE true
+                JOIN payment_attempt p ON p.id=r.payment_id
+                WHERE p.method='CASH'
                 """ + (actor == null ? "" : " AND r.returned_at IS NULL AND s.restaurant_id=:restaurant")
                 + (waiter ? " AND EXISTS (SELECT 1 FROM staff_account a WHERE a.id=:staff AND "
                         + StaffDuty.VISIT_COVERAGE + ")" : "") + " ORDER BY (r.returned_at IS NOT NULL),r.created_at,r.item_id LIMIT 200");
@@ -152,7 +166,8 @@ class TakeawayCheckout {
         UUID session = jdbc.sql("""
                 SELECT s.id FROM takeaway_refund r JOIN accepted_order_item i ON i.id=r.item_id
                 JOIN accepted_order o ON o.id=i.order_id JOIN dining_session s ON s.id=o.session_id
-                WHERE r.item_id=:item
+                JOIN payment_attempt p ON p.id=r.payment_id
+                WHERE r.item_id=:item AND p.method='CASH'
                 """ + (actor == null ? "" : " AND s.restaurant_id=:restaurant") + " FOR UPDATE OF s")
                 .param("item", item).params(actor == null ? java.util.Map.of() : java.util.Map.of("restaurant", actor.restaurantId()))
                 .query(UUID.class).optional().orElseThrow(OrderingProblem::missing);

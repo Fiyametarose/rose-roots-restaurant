@@ -305,7 +305,7 @@ final class OperationsWorkspace extends VBox {
         metrics.getChildren().setAll(metric("Total orders", value(summary, "totalOrders")),
                 metric("Active orders", value(summary, "activeOrders")),
                 metric("Completed orders", value(summary, "completedOrders")),
-                metric("Confirmed sales", amount(summary, "confirmedSalesMinor", currency)),
+                metric("Confirmed payments (includes sandbox)", amount(summary, "confirmedSalesMinor", currency)),
                 metric("Outstanding balance", amount(summary, "outstandingMinor", currency)),
                 metric("Pending / failed payments", paymentCounts(summary)));
     }

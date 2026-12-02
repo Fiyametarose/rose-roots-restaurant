@@ -25,7 +25,10 @@ class PaymentController {
     private final ReceiptRecovery recovery;
     private final TakeawayCheckout takeaway;
 
-    PaymentController(Payments payments, ReceiptRecovery recovery, TakeawayCheckout takeaway) {
+    private final DarajaPayments daraja;
+
+    PaymentController(Payments payments, ReceiptRecovery recovery, TakeawayCheckout takeaway, DarajaPayments daraja) {
+        this.daraja = daraja;
         this.payments = payments;
         this.recovery = recovery;
         this.takeaway = takeaway;
@@ -69,8 +72,16 @@ class PaymentController {
     ResponseEntity<String> stageTakeaway(@AuthenticationPrincipal Actor actor, @PathVariable("id") String session,
                                          HttpServletRequest request) {
         requireSecure(request);
-        var input = fields(body(request), "sessionId", "quoteId", "visitAllergy", "lines", "allergyReviewed");
-        return response(200, takeaway.stage(actor, id(session), input, bearer(request)));
+        var raw = body(request);
+        if (!(raw instanceof com.fasterxml.jackson.databind.node.ObjectNode input)) throw OrderingProblem.bad("Expected a checkout object.");
+        String method = input.has("method") ? choice(input, "method", "CASH", "MPESA") : "CASH";
+        String phone = "MPESA".equals(method) ? text(input, "phoneNumber", 12) : null;
+        input.remove("method");
+        if (phone != null) input.remove("phoneNumber");
+        fields(input, "sessionId", "quoteId", "visitAllergy", "lines", "allergyReviewed");
+        var staged = takeaway.stage(actor, id(session), input, bearer(request), method, phone);
+        if ("MPESA".equals(method)) daraja.dispatch(id(staged.path("paymentId").asText()));
+        return response(200, staged);
     }
 
     @GetMapping("/sessions/{id}/takeaway-checkout")
@@ -122,9 +133,19 @@ class PaymentController {
     @PostMapping(path = "/sessions/{id}/payments", consumes = JSON)
     ResponseEntity<String> start(@AuthenticationPrincipal Actor actor, @PathVariable("id") String session,
                                  @RequestHeader("Idempotency-Key") String key, HttpServletRequest request) {
-        var input = fields(body(request), "method", "expectedBillVersion");
-        return response(payments.start(actor, id(session), id(key), choice(input, "method", "CASH", "MPESA", "CARD"),
-                integer(input, "expectedBillVersion", 1, MAX_SAFE)));
+        var input = body(request);
+        if (input == null || !input.isObject()) throw OrderingProblem.bad("Expected a payment object.");
+        String method = choice(input, "method", "CASH", "MPESA", "CARD");
+        String phone = null;
+        if ("MPESA".equals(method)) {
+            requireSecure(request);
+            if (input.has("phoneNumber")) phone = text(fields(input, "method", "expectedBillVersion", "phoneNumber"), "phoneNumber", 12);
+            else fields(input, "method", "expectedBillVersion");
+        } else fields(input, "method", "expectedBillVersion");
+        var result = payments.start(actor, id(session), id(key), method,
+                integer(input, "expectedBillVersion", 1, MAX_SAFE), phone);
+        if ("MPESA".equals(method)) daraja.dispatch(id(result.body().path("id").asText()));
+        return response(result);
     }
 
     @GetMapping("/sessions/{id}/payments/{paymentId}")
@@ -138,6 +159,27 @@ class PaymentController {
                                   @PathVariable("paymentId") String payment, HttpServletRequest request) {
         var input = fields(body(request), "expectedVersion");
         return response(200, payments.cancel(actor, id(session), id(payment), integer(input, "expectedVersion", 1, MAX_SAFE)));
+    }
+
+    @PostMapping("/sessions/{id}/payments/{paymentId}/reconcile")
+    ResponseEntity<String> reconcile(@AuthenticationPrincipal Actor actor, @PathVariable("id") String session,
+                                     @PathVariable("paymentId") String payment, HttpServletRequest request) {
+        requireSecure(request);
+        var current = payments.read(actor, id(session), id(payment));
+        if ("MPESA".equals(current.path("method").asText()) && "PENDING".equals(current.path("status").asText())) {
+            daraja.dispatch(id(payment));
+            daraja.reconcile(id(payment));
+        }
+        return response(200, payments.read(actor, id(session), id(payment)));
+    }
+
+    @PostMapping(path = "/payments/daraja/callback/{paymentId}", consumes = JSON)
+    ResponseEntity<String> darajaCallback(@PathVariable("paymentId") String payment, HttpServletRequest request) {
+        requireSecure(request);
+        var input = body(request);
+        if (input == null || !input.isObject()) throw OrderingProblem.bad("Expected a callback object.");
+        daraja.callback(id(payment), input);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @GetMapping("/sessions/{id}/receipts/{receiptId}")

@@ -26,6 +26,12 @@ class TakeawayReceiptTest {
 
         checkout.addProperty("status", "SUCCEEDED");
         assertTrue(TakeawayPaymentDialog.receiptMatches(checkout, receipt));
+        checkout.addProperty("method", "MPESA");
+        assertFalse(TakeawayPaymentDialog.receiptMatches(checkout, receipt));
+        var mobile = new Payment.Receipt(receipt.id(), receipt.sessionId(), receipt.paymentId(), receipt.amount(),
+                receipt.verifiedAt(), receipt.lines(), receipt.pickupReference(), Payment.Method.MPESA);
+        assertTrue(TakeawayPaymentDialog.receiptMatches(checkout, mobile));
+        checkout.addProperty("method", "CASH");
         checkout.addProperty("pickupReference", "T015");
         assertFalse(TakeawayPaymentDialog.receiptMatches(checkout, receipt));
         checkout.addProperty("pickupReference", receipt.pickupReference());

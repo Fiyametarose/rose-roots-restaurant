@@ -96,7 +96,12 @@ class OrderingPostgresTest {
             throw new IllegalStateException(e);
         }
         tls = OrderingTls.create(media);
-        server = (ServletWebServerApplicationContext) new SpringApplicationBuilder(ServerApplication.class).run(
+        server = (ServletWebServerApplicationContext) new SpringApplicationBuilder(ServerApplication.class)
+                .initializers(context -> {
+                    var catalog = (org.springframework.context.support.GenericApplicationContext) context;
+                    catalog.registerBean("testDarajaGateway", DarajaGateway.class,
+                            () -> org.mockito.Mockito.mock(DarajaGateway.class), definition -> definition.setPrimary(true));
+                }).run(
                 "--spring.profiles.active=catalog,lan", "--server.address=127.0.0.1", "--server.port=0",
                 "--ROSE_SERVER_KEY_STORE=" + tls.store().toUri(), "--ROSE_SERVER_KEY_STORE_PASSWORD=" + tls.password(),
                 "--ROSE_DB_URL=" + url, "--ROSE_DB_USERNAME=" + USER, "--ROSE_DB_PASSWORD=" + PASSWORD,
@@ -161,7 +166,12 @@ class OrderingPostgresTest {
         client.close();
         server.close();
         String url = DATABASE + (DATABASE.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA;
-        server = (ServletWebServerApplicationContext) new SpringApplicationBuilder(ServerApplication.class).run(
+        server = (ServletWebServerApplicationContext) new SpringApplicationBuilder(ServerApplication.class)
+                .initializers(context -> {
+                    var catalog = (org.springframework.context.support.GenericApplicationContext) context;
+                    catalog.registerBean("testDarajaGateway", DarajaGateway.class,
+                            () -> org.mockito.Mockito.mock(DarajaGateway.class), definition -> definition.setPrimary(true));
+                }).run(
                 "--spring.profiles.active=catalog,lan", "--server.address=127.0.0.1", "--server.port=0",
                 "--ROSE_SERVER_KEY_STORE=" + tls.store().toUri(), "--ROSE_SERVER_KEY_STORE_PASSWORD=" + tls.password(),
                 "--ROSE_DB_URL=" + url, "--ROSE_DB_USERNAME=" + USER, "--ROSE_DB_PASSWORD=" + PASSWORD,
@@ -2571,6 +2581,166 @@ class OrderingPostgresTest {
         assertEquals(200, response.statusCode());
         assertTrue(response.sslSession().isPresent());
         assertEquals(3, parse(response.body()).size());
+    }
+
+    @Test
+    void darajaTakeawayReconcilesOnceAndNeverCollectsCash() throws Exception {
+        var gateway = server.getBean(DarajaGateway.class);
+        try {
+            org.mockito.Mockito.when(gateway.enabled()).thenReturn(true);
+            org.mockito.Mockito.when(gateway.accessToken()).thenReturn("fixture-access");
+            var provider = object().put("CheckoutRequestID", "ws_fixture_checkout").put("MerchantRequestID", "fixture-merchant");
+            org.mockito.Mockito.when(gateway.initiate(org.mockito.ArgumentMatchers.eq("fixture-access"),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("254700000000"),
+                    org.mockito.ArgumentMatchers.eq(42100L))).thenReturn(provider.deepCopy().put("ResponseCode", "0"));
+            org.mockito.Mockito.when(gateway.query("ws_fixture_checkout"))
+                    .thenThrow(new java.io.IOException("Fixture transport error"))
+                    .thenReturn(provider.deepCopy().put("ResultCode", 0).put("MpesaReceiptNumber", "SBXTAKE0123"));
+
+            String terminal = terminal(true);
+            String session = json(send(terminal, "POST", "/sessions", object().put("mode", "TAKEAWAY"), null), 201)
+                    .path("id").asText();
+            String path = "/sessions/" + session + "/takeaway-checkout";
+            var menu = dish();
+            db.sql("UPDATE catalog_item SET price=210.25 WHERE id=:id").param("id", menu).update();
+            var draft = draft(session, menu);
+            var allergyLine = draft(session, menu).withArray("lines").get(0).deepCopy();
+            ((ObjectNode) allergyLine).withObject("/allergy").put("kind", "DISCLOSED").putArray("allergens").add("SOY");
+            draft.withArray("lines").add(allergyLine);
+            var quote = json(send(terminal, "POST", "/order-quotes", draft, null), 200);
+            var submission = submitBody(draft, quote).put("method", "MPESA").put("phoneNumber", "254700000000");
+            var staged = json(send(terminal, "POST", path, submission, null), 200);
+            String payment = staged.path("paymentId").asText();
+            assertEquals("PENDING", staged.path("status").asText());
+            assertEquals("MPESA", staged.path("method").asText());
+            assertFalse(staged.hasNonNull("orderId"));
+            assertFalse(staged.hasNonNull("pin"));
+            json(send(terminal, "POST", path, submission, null), 200);
+            org.mockito.Mockito.verify(gateway).initiate("fixture-access", UUID.fromString(payment), "254700000000", 42100);
+            problem(send(HANDOFF_TOKEN, "POST", "/kitchen/cash-payments/" + payment,
+                    object().put("expectedVersion", 1).put("receivedMinor", 21000), null), 409, "INVALID_TRANSITION");
+            var callbackPath = "/payments/daraja/callback/" + payment;
+            var callback = object();
+            callback.putObject("Body").set("stkCallback", provider.deepCopy().put("ResultCode", 0).put("MpesaReceiptNumber", "FORGED00000"));
+            assertEquals(204, send(null, "POST", callbackPath, callback, null).statusCode());
+            assertEquals("PENDING", get(terminal, path, 200).path("status").asText());
+            db.sql("UPDATE daraja_stk_payment SET last_query_at=NULL WHERE payment_id=CAST(:id AS uuid)")
+                    .param("id", payment).update();
+            var first = client.sendAsync(http(null, "POST", callbackPath, callback, null), HttpResponse.BodyHandlers.ofString());
+            var second = client.sendAsync(http(null, "POST", callbackPath, callback, null), HttpResponse.BodyHandlers.ofString());
+            assertEquals(204, first.get(10, TimeUnit.SECONDS).statusCode());
+            assertEquals(204, second.get(10, TimeUnit.SECONDS).statusCode());
+            var confirmed = get(terminal, path, 200);
+            assertEquals("SUCCEEDED", confirmed.path("status").asText());
+            assertTrue(confirmed.hasNonNull("pin"));
+            assertTrue(confirmed.hasNonNull("receiptProof"));
+            var receipt = get(terminal, "/sessions/" + session + "/receipts/" + confirmed.path("receiptId").asText(), 200);
+            assertEquals("MPESA", receipt.path("method").asText());
+            assertEquals("SBXTAKE0123", receipt.path("mpesaReceiptNumber").asText());
+            assertEquals(42050, receipt.path("amountMinor").asLong());
+            assertEquals(42100, receipt.path("chargedMinor").asLong());
+            assertEquals(50, receipt.path("roundingAdjustmentMinor").asLong());
+            assertFalse(receipt.has("pin"));
+            String order = confirmed.path("orderId").asText();
+            var item = get(terminal, "/orders/" + order, 200).at("/lines/1/id").asText();
+            json(review(CHEF_TOKEN, item, "DECLINE", 1), 200);
+            problem(send(HANDOFF_TOKEN, "POST", "/kitchen/takeaway-refunds/" + item, object(), null), 404, "NOT_FOUND");
+            assertEquals(21025, get(terminal, path, 200).path("refundDueMinor").asLong());
+            assertEquals(0, db.sql("SELECT count(*) FROM takeaway_refund WHERE item_id=CAST(:id AS uuid) AND returned_at IS NOT NULL")
+                    .param("id", item).query(Integer.class).single());
+            assertEquals(1, db.sql("SELECT count(*) FROM accepted_order WHERE session_id=CAST(:id AS uuid)")
+                    .param("id", session).query(Integer.class).single());
+            assertEquals(1, db.sql("SELECT count(*) FROM payment_receipt WHERE payment_id=CAST(:id AS uuid)")
+                    .param("id", payment).query(Integer.class).single());
+        } finally {
+            org.mockito.Mockito.reset(gateway);
+        }
+    }
+
+    @Test
+    void darajaDineInReconcilesAndManagerCountsMultiOrderVisitOnce() throws Exception {
+        var gateway = server.getBean(DarajaGateway.class);
+        try {
+            org.mockito.Mockito.when(gateway.enabled()).thenReturn(true);
+            org.mockito.Mockito.when(gateway.accessToken()).thenReturn("fixture-access");
+            var provider = object().put("CheckoutRequestID", "ws_fixture_cancel").put("MerchantRequestID", "fixture-cancel");
+            var settledProvider = object().put("CheckoutRequestID", "ws_fixture_dine").put("MerchantRequestID", "fixture-dine");
+            org.mockito.Mockito.when(gateway.initiate(org.mockito.ArgumentMatchers.eq("fixture-access"),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("254700000000"),
+                    org.mockito.ArgumentMatchers.eq(42100L))).thenReturn(provider.deepCopy().put("ResponseCode", "0"),
+                            settledProvider.deepCopy().put("ResponseCode", "0"));
+            org.mockito.Mockito.when(gateway.query("ws_fixture_cancel")).thenReturn(provider.deepCopy().put("ResultCode", 1032));
+            org.mockito.Mockito.when(gateway.query("ws_fixture_dine")).thenReturn(
+                    settledProvider.deepCopy().put("ResultCode", 0).put("MpesaReceiptNumber", "SBXDINE0123"));
+            String terminal = terminal(true);
+            String session = session(terminal, "DINE_IN", 201);
+            String path = "/sessions/" + session;
+            var menu = dish();
+            db.sql("UPDATE catalog_item SET price=210.25 WHERE id=:id").param("id", menu).update();
+            String order = submitNew(terminal, session, menu);
+            String secondOrder = submitNew(terminal, session, menu);
+            var req = object().put("method", "MPESA").put("phoneNumber", "254700000000")
+                    .put("expectedBillVersion", get(terminal, path + "/payable-balance", 200).path("billVersion").asLong());
+            var key = UUID.randomUUID();
+            problem(send(terminal, "POST", path + "/payments", req, key), 409, "HANDOFF_REQUIRED");
+            String item = get(terminal, "/orders/" + order, 200).at("/lines/0/id").asText();
+            patch(item, "PREPARING", 1, 200);
+            patch(item, "READY", 2, 200);
+            json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff", transition("SERVED", 3), null), 200);
+            String secondItem = get(terminal, "/orders/" + secondOrder, 200).at("/lines/0/id").asText();
+            patch(secondItem, "PREPARING", 1, 200);
+            patch(secondItem, "READY", 2, 200);
+            json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + secondOrder + "/handoff", transition("SERVED", 3), null), 200);
+            var started = json(send(terminal, "POST", path + "/payments", req, key), 201);
+            String payment = path + "/payments/" + started.path("id").asText();
+            assertEquals("PENDING", started.path("status").asText());
+            problem(send(terminal, "POST", path + "/payments", req.deepCopy().put("phoneNumber", "254700000001"), key),
+                    409, "IDEMPOTENCY_CONFLICT");
+            assertEquals("CANCELLED", json(send(terminal, "POST", payment + "/reconcile", null, null), 200).path("status").asText());
+            assertTrue(get(terminal, path + "/payable-balance", 200).path("outstandingMinor").asLong() > 0);
+            var one = client.sendAsync(http(terminal, "POST", path + "/payments", req, UUID.randomUUID()), HttpResponse.BodyHandlers.ofString());
+            var two = client.sendAsync(http(terminal, "POST", path + "/payments", req, UUID.randomUUID()), HttpResponse.BodyHandlers.ofString());
+            var replies = java.util.List.of(one.get(10, TimeUnit.SECONDS), two.get(10, TimeUnit.SECONDS));
+            assertEquals(1, replies.stream().filter(reply -> reply.statusCode() == 201).count());
+            assertEquals(1, replies.stream().filter(reply -> reply.statusCode() == 409).count());
+            var pending = json(replies.stream().filter(reply -> reply.statusCode() == 201).findFirst().orElseThrow(), 201);
+            String id = pending.path("id").asText();
+            try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
+                managerLogin(manager);
+                String list = "/admin/orders?paymentMethod=MPESA&serviceType=DINE_IN";
+                var before = json(manager.send(request(list + "&paymentStatus=PENDING", null).GET().build(),
+                        HttpResponse.BodyHandlers.ofString()), 200);
+                assertEquals(0, before.at("/summary/confirmedSalesMinor").asLong());
+                var settled = json(send(terminal, "POST", path + "/payments/" + id + "/reconcile", null, null), 200);
+                assertEquals("SUCCEEDED", settled.path("status").asText());
+                assertEquals("SBXDINE0123", settled.path("mpesaReceiptNumber").asText());
+                assertEquals(42050, settled.path("amountMinor").asLong());
+                assertEquals(42100, settled.path("chargedMinor").asLong());
+                assertEquals(50, settled.path("roundingAdjustmentMinor").asLong());
+                assertEquals(42100, DarajaGateway.chargedMinor(42100));
+                var history = json(manager.send(request("/admin/orders/" + order, null).GET().build(),
+                        HttpResponse.BodyHandlers.ofString()), 200);
+                var recorded = history.path("payments").valueStream().filter(entry -> id.equals(entry.path("id").asText()))
+                        .findFirst().orElseThrow();
+                assertEquals("MPESA", recorded.path("method").asText());
+                assertEquals("SBXDINE0123", recorded.path("reference").asText());
+                assertEquals(settled.path("receiptId").asText(), recorded.at("/receipt/number").asText());
+                assertFalse(recorded.toString().contains("pin"));
+                var after = json(manager.send(request(list + "&paymentStatus=SUCCESSFUL", null).GET().build(),
+                        HttpResponse.BodyHandlers.ofString()), 200);
+                assertEquals(2, after.at("/summary/totalOrders").asLong());
+                assertEquals(42100, after.at("/summary/confirmedSalesMinor").asLong());
+                var cash = json(manager.send(request("/admin/orders?q=" + order + "&paymentMethod=CASH", null).GET().build(),
+                        HttpResponse.BodyHandlers.ofString()), 200);
+                assertEquals(0, cash.at("/summary/confirmedSalesMinor").asLong());
+            }
+            var finished = get(terminal, path + "/payable-balance", 200);
+            assertTrue(finished.path("readyToFinish").asBoolean());
+            json(send(terminal, "POST", path + "/close", object()
+                    .put("expectedBillVersion", finished.path("billVersion").asLong()), null), 200);
+        } finally {
+            org.mockito.Mockito.reset(gateway);
+        }
     }
 
     @Test

@@ -12,7 +12,11 @@ import java.util.prefs.BackingStoreException;
 import java.util.prefs.Preferences;
 
 public final class PaymentCheckout {
-    public record Recovery(long billVersion, UUID key, UUID attemptId) {}
+    public record Recovery(long billVersion, UUID key, UUID attemptId, Payment.Method method) {
+        public Recovery(long billVersion, UUID key, UUID attemptId) {
+            this(billVersion, key, attemptId, Payment.Method.CASH);
+        }
+    }
     public record View(Payment.Balance balance, Payment.Attempt attempt, Payment.Receipt receipt,
                        boolean receiptUnavailable) {}
 
@@ -22,10 +26,12 @@ public final class PaymentCheckout {
     }
 
     private static final Set<String> DEFINITE_REJECTION = Set.of("BILL_VERSION_CONFLICT", "CHEF_DECISION_PENDING",
-            "SESSION_NOT_OPEN", "HANDOFF_REQUIRED", "PAYMENT_METHOD_UNAVAILABLE", "NOTHING_DUE");
+            "SESSION_NOT_OPEN", "HANDOFF_REQUIRED", "PAYMENT_METHOD_UNAVAILABLE", "MPESA_WHOLE_SHILLINGS_REQUIRED", "BAD_REQUEST", "NOTHING_DUE");
     private final PaymentService service;
     private final Journal journal;
     private final UUID session;
+    // The phone is needed only to retry an ambiguous initiation with its original key.
+    private String pendingPhone;
 
     public PaymentCheckout(PaymentService service, Journal journal, UUID session) {
         this.service = service;
@@ -49,24 +55,37 @@ public final class PaymentCheckout {
             }
             if (entry != null && entry.attemptId() != null
                     && (balance.openAttempt() == null || balance.openAttempt().equals(entry.attemptId()))) {
-                return service.attempt(session, entry.attemptId()).thenCompose(attempt ->
+                return readAttempt(entry.attemptId()).thenCompose(attempt ->
                         describe(balance, attempt, entry, entry.key()));
             }
             if (balance.openAttempt() != null) {
-                return service.attempt(session, balance.openAttempt()).thenCompose(attempt ->
+                return readAttempt(balance.openAttempt()).thenCompose(attempt ->
                         describe(balance, attempt, entry, null));
             }
             if (entry != null) {
-                if (!replayIfUnknown) return CompletableFuture.failedFuture(new Problem("PAYMENT_OUTCOME_UNKNOWN", true));
+                if (!replayIfUnknown || entry.method() == Payment.Method.MPESA && pendingPhone == null) return CompletableFuture.failedFuture(new Problem("PAYMENT_OUTCOME_UNKNOWN", true));
                 return send(balance, entry);
             }
             return CompletableFuture.completedFuture(new View(balance, null, null, false));
         });
     }
 
+    private CompletionStage<Payment.Attempt> readAttempt(UUID id) {
+        return service.attempt(session, id).thenCompose(attempt -> {
+            requireSession(attempt.sessionId());
+            if (!id.equals(attempt.id())) throw new Problem("INVALID_RESPONSE", false);
+            return attempt.status() == Payment.Status.PENDING && attempt.method() == Payment.Method.MPESA
+                    ? service.reconcile(session, id) : CompletableFuture.completedFuture(attempt);
+        });
+    }
+
     public CompletionStage<View> start(Payment.Balance reviewed) {
+        return start(reviewed, Payment.Method.CASH, null);
+    }
+
+    public CompletionStage<View> start(Payment.Balance reviewed, Payment.Method method, String phone) {
         requireSession(reviewed.sessionId());
-        if (!reviewed.canStart()) return CompletableFuture.failedFuture(new Problem("PAYMENT_NOT_AVAILABLE", false));
+        if (!reviewed.canStart(method)) return CompletableFuture.failedFuture(new Problem("PAYMENT_NOT_AVAILABLE", false));
         var previous = journal.load(session);
         if (previous != null && previous.attemptId() == null) return recover(true);
         return service.balance(session).thenCompose(current -> {
@@ -75,16 +94,16 @@ public final class PaymentCheckout {
             if (current.billVersion() != reviewed.billVersion() || current.outstanding() != reviewed.outstanding()) {
                 return CompletableFuture.failedFuture(new Problem("BILL_VERSION_CONFLICT", false));
             }
-            if (!current.canStart()) return CompletableFuture.failedFuture(new Problem("PAYMENT_NOT_AVAILABLE", false));
+            if (!current.canStart(method)) return CompletableFuture.failedFuture(new Problem("PAYMENT_NOT_AVAILABLE", false));
             if (previous != null) {
                 return service.attempt(session, previous.attemptId()).thenCompose(attempt -> {
                     if (attempt.status() == Payment.Status.PENDING || attempt.status() == Payment.Status.SUCCEEDED) {
                         return describe(current, attempt, previous, previous.key());
                     }
-                    return begin(current, previous);
+                    return begin(current, previous, method, phone);
                 });
             }
-            return begin(current, previous);
+            return begin(current, previous, method, phone);
         });
     }
 
@@ -93,11 +112,12 @@ public final class PaymentCheckout {
         return service.cancel(session, attempt.id(), attempt.version()).thenCompose(ignored -> refresh());
     }
 
-    private CompletionStage<View> begin(Payment.Balance balance, Recovery previous) {
+    private CompletionStage<View> begin(Payment.Balance balance, Recovery previous, Payment.Method method, String phone) {
         Recovery entry;
         synchronized (journal) {
             if (!java.util.Objects.equals(previous, journal.load(session))) return refresh();
-            entry = new Recovery(balance.billVersion(), UUID.randomUUID(), null);
+            pendingPhone = phone;
+            entry = new Recovery(balance.billVersion(), UUID.randomUUID(), null, method);
             journal.save(session, entry);
         }
         return send(balance, entry);
@@ -105,7 +125,7 @@ public final class PaymentCheckout {
 
     private CompletionStage<View> send(Payment.Balance balance, Recovery entry) {
         return CompletableFuture.completedFuture(entry)
-                .thenCompose(value -> service.start(session, value.billVersion(), value.key()))
+                .thenCompose(value -> service.start(session, value.billVersion(), value.key(), value.method(), pendingPhone))
                 .whenComplete((attempt, failure) -> {
                     var cause = root(failure);
                     if (cause instanceof Problem problem && DEFINITE_REJECTION.contains(problem.code())) {
@@ -119,9 +139,10 @@ public final class PaymentCheckout {
     private CompletionStage<View> describe(Payment.Balance balance, Payment.Attempt attempt, Recovery expected, UUID key) {
         requireSession(attempt.sessionId());
         synchronized (journal) {
-            var updated = new Recovery(attempt.billVersion(), key, attempt.id());
+            var updated = new Recovery(attempt.billVersion(), key, attempt.id(), attempt.method());
             if (!updated.equals(expected) && java.util.Objects.equals(expected, journal.load(session))) {
                 journal.save(session, updated);
+                pendingPhone = null;
             }
         }
         if (attempt.status() != Payment.Status.SUCCEEDED) {
@@ -153,7 +174,8 @@ public final class PaymentCheckout {
         return CompletableFuture.completedFuture(attempt.receiptId()).thenCompose(id -> service.receipt(session, id))
                 .thenApply(receipt -> {
                     if (receipt == null || !receipt.id().equals(attempt.receiptId()) || !session.equals(receipt.sessionId())
-                            || !attempt.id().equals(receipt.paymentId()) || receipt.amount() != attempt.amount()) {
+                            || !attempt.id().equals(receipt.paymentId()) || receipt.amount() != attempt.amount()
+                            || receipt.method() != attempt.method()) {
                         throw new Problem("INVALID_RESPONSE", false);
                     }
                     return receipt;
@@ -177,14 +199,15 @@ public final class PaymentCheckout {
                 String encoded = preferences.get(session.toString(), "");
                 if (encoded.isEmpty()) return null;
                 var parts = encoded.split(":", -1);
-                return new Recovery(Long.parseLong(parts[0]), parse(parts[1]), parse(parts[2]));
+                return new Recovery(Long.parseLong(parts[0]), parse(parts[1]), parse(parts[2]),
+                        parts.length > 3 ? Payment.Method.valueOf(parts[3]) : Payment.Method.CASH);
             }
 
             @Override public void save(UUID session, Recovery recovery) {
                 String key = session.toString();
                 if (recovery == null) preferences.remove(key);
                 else preferences.put(key, recovery.billVersion() + ":"
-                        + encode(recovery.key()) + ":" + encode(recovery.attemptId()));
+                        + encode(recovery.key()) + ":" + encode(recovery.attemptId()) + ":" + recovery.method());
                 try {
                     preferences.flush();
                 } catch (BackingStoreException failure) {

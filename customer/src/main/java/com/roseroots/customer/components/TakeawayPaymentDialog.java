@@ -2,6 +2,9 @@ package com.roseroots.customer.components;
 
 import com.google.gson.JsonObject;
 import com.roseroots.customer.models.Ordering;
+import com.roseroots.customer.models.Payment;
+import com.roseroots.customer.services.api.RestPaymentClient;
+import com.roseroots.customer.state.PaymentCheckout;
 import com.roseroots.customer.models.TerminalSession;
 import com.roseroots.customer.services.api.SpringBootOrderService;
 import com.roseroots.customer.state.CustomerState;
@@ -49,8 +52,14 @@ public final class TakeawayPaymentDialog {
                 && receipt.sessionId().toString().equals(checkout.get("sessionId").getAsString())
                 && receipt.id().toString().equals(checkout.get("receiptId").getAsString())
                 && receipt.paymentId().toString().equals(checkout.get("paymentId").getAsString())
+                && receipt.method() == checkoutMethod(checkout)
                 && receipt.amount() == checkout.get("amountMinor").getAsLong()
                 && checkout.get("pickupReference").getAsString().equals(receipt.pickupReference());
+    }
+
+    private static Payment.Method checkoutMethod(JsonObject checkout) {
+        return checkout == null || !present(checkout, "method") ? Payment.Method.CASH
+                : Payment.Method.valueOf(checkout.get("method").getAsString());
     }
 
     private static boolean paidConfirmation(JsonObject checkout) {
@@ -108,8 +117,37 @@ public final class TakeawayPaymentDialog {
         scroll.setHbarPolicy(javafx.scene.control.ScrollPane.ScrollBarPolicy.NEVER);
         scroll.setPrefViewportHeight(Math.min(320, Math.max(130, owner.getHeight() - 135)));
         pane.setContent(scroll);
+        var cash = new javafx.scene.control.RadioButton(messages.text("pay.methodCash"));
+        var mpesa = new javafx.scene.control.RadioButton(messages.text("pay.methodMpesa"));
+        var methods = new javafx.scene.control.ToggleGroup();
+        cash.setToggleGroup(methods);
+        mpesa.setToggleGroup(methods);
+        cash.setSelected(true);
+        var phone = new javafx.scene.control.TextField();
+        phone.setPromptText(messages.text("pay.phone"));
+        phone.setAccessibleText(messages.text("pay.phone"));
+        var choices = new FlowPane(10, 6, cash, mpesa);
+        var payments = new RestPaymentClient(service);
+        content.getChildren().addAll(4, java.util.List.of(choices, phone));
+        phone.visibleProperty().bind(choices.visibleProperty().and(mpesa.selectedProperty()));
+        phone.managedProperty().bind(phone.visibleProperty());
+        choices.managedProperty().bind(choices.visibleProperty());
+        mpesa.setDisable(quote == null || quote.totals().totalMinor() <= 0);
         JsonObject[] data = {initial};
+        Runnable updateMethod = () -> {
+            if (data[0] == null) {
+                long bill = quote.totals().totalMinor();
+                status.setText(mpesa.isSelected() ? PaymentDialog.mpesaTotals(bill, Payment.mpesaCharge(bill),
+                        messages, customer.locale()) : messages.text("takeaway.payInstruction"));
+            }
+            start.setText(messages.text(mpesa.isSelected() ? "pay.sendMpesa" : "takeaway.requestCash"));
+            start.setDisable(mpesa.isSelected() && Payment.kenyanPhone(phone.getText()) == null);
+        };
+        methods.selectedToggleProperty().addListener(ignored -> updateMethod.run());
+        phone.textProperty().addListener(ignored -> updateMethod.run());
+        updateMethod.run();
         boolean[] busy = {false};
+        boolean[] awaitingCheckout = {false};
         boolean[] releasedByServer = {false};
         var inactivity = new PauseTransition(Duration.seconds(60));
         close.managedProperty().bind(close.visibleProperty());
@@ -124,21 +162,24 @@ public final class TakeawayPaymentDialog {
             long minor = snapshot == null ? quote.totals().totalMinor() : snapshot.get("amountMinor").getAsLong();
             amount.setText(MenuText.price(BigDecimal.valueOf(minor, 2), Currency.getInstance("KES"), customer.locale()));
             actions.getChildren().clear();
+            choices.setVisible(snapshot == null);
             if (snapshot == null) {
-                status.setText(messages.text("takeaway.payInstruction"));
+                updateMethod.run();
                 actions.getChildren().add(start);
                 return;
             }
+            phone.clear();
             String state = snapshot.get("status").getAsString();
+            var method = checkoutMethod(snapshot);
             if (paidConfirmation(snapshot)) {
                 close.setVisible(false);
                 if (inactivity.getStatus() != javafx.animation.Animation.Status.RUNNING) inactivity.playFromStart();
                 long refundDue = snapshot.get("refundDueMinor").getAsLong();
                 status.setText(refundDue == 0 ? messages.text("takeaway.paid")
-                        : messages.text("takeaway.refundDue") + " " + MenuText.price(
+                        : messages.text(method == Payment.Method.MPESA ? "pay.mpesaRefundPending" : "takeaway.refundDue") + " " + MenuText.price(
                                 BigDecimal.valueOf(refundDue, 2), Currency.getInstance("KES"), customer.locale()));
                 pickup.setText(messages.text("takeaway.pickup") + " " + snapshot.get("pickupReference").getAsString());
-                details.setText(messages.text("takeaway.pin") + " " + snapshot.get("pin").getAsString() + "\n"
+                details.setText(messages.text(method.labelKey()) + "\n" + messages.text("takeaway.pin") + " " + snapshot.get("pin").getAsString() + "\n"
                         + messages.text("takeaway.keepProof") + "\n"
                         + messages.text("takeaway.receiptProof") + " " + snapshot.get("receiptProof").getAsString());
                 actions.getChildren().addAll(receiptButton, finish);
@@ -147,14 +188,18 @@ public final class TakeawayPaymentDialog {
                 inactivity.stop();
                 pickup.setText("");
                 details.setText(messages.text("takeaway.pickup") + " " + snapshot.get("pickupReference").getAsString());
-                status.setText(messages.text("CANCELLED".equals(state) ? "orders.status.cancelled"
-                        : !"PENDING".equals(state) ? "takeaway.checkoutUnavailable"
-                        : snapshot.get("cashCaptured").getAsBoolean() ? "takeaway.cashRecovery"
-                        : snapshot.get("cancellationRequested").getAsBoolean() ? "takeaway.cancellationPending"
-                        : "takeaway.payInstruction"));
-                if ("PENDING".equals(state) && !snapshot.get("cashCaptured").getAsBoolean()) {
+                status.setText(messages.text(switch (state) {
+                    case "CANCELLED" -> "orders.status.cancelled";
+                    case "FAILED" -> method == Payment.Method.MPESA ? "pay.mpesaFailed" : "pay.failed";
+                    case "PENDING" -> snapshot.get("cashCaptured").getAsBoolean() ? "takeaway.cashRecovery"
+                            : snapshot.get("cancellationRequested").getAsBoolean() ? method == Payment.Method.MPESA ? "pay.mpesaCancelRequested" : "takeaway.cancellationPending"
+                            : method == Payment.Method.MPESA ? "pay.mpesaPending" : "takeaway.payInstruction";
+                    default -> "takeaway.checkoutUnavailable";
+                }));
+                if ("PENDING".equals(state) && !snapshot.get("cashCaptured").getAsBoolean()
+                        && !snapshot.get("cancellationRequested").getAsBoolean()) {
                     actions.getChildren().add(cancel);
-                } else if ("CANCELLED".equals(state)) {
+                } else if ("CANCELLED".equals(state) || "FAILED".equals(state)) {
                     actions.getChildren().add(next);
                 }
             }
@@ -162,12 +207,27 @@ public final class TakeawayPaymentDialog {
         java.util.function.Consumer<CompletionStage<JsonObject>> refresh = work -> {
             busy[0] = true;
             actions.setDisable(true);
+            choices.setDisable(true);
+            phone.setDisable(true);
             work.whenComplete((result, failure) -> Platform.runLater(() -> {
                 busy[0] = false;
                 if (showing != dialog || customer.terminalSession() != visit) return;
                 actions.setDisable(false);
                 if (failure != null) {
-                    status.setText(messages.text("takeaway.checkoutRetry"));
+                    var problem = PaymentCheckout.root(failure);
+                    String code = problem instanceof com.roseroots.customer.services.OrderService.Problem rejected
+                            ? rejected.code() : "";
+                    boolean rejected = data[0] == null && (code.equals("PAYMENT_METHOD_UNAVAILABLE")
+                            || code.equals("MPESA_WHOLE_SHILLINGS_REQUIRED") || code.equals("BAD_REQUEST")
+                            || code.equals("QUOTE_EXPIRED") || code.equals("PRICE_CHANGED"));
+                    if (rejected) awaitingCheckout[0] = false;
+                    choices.setDisable(awaitingCheckout[0]);
+                    phone.setDisable(awaitingCheckout[0]);
+                    status.setText(messages.text(switch (code) {
+                        case "PAYMENT_METHOD_UNAVAILABLE" -> "pay.mpesaUnavailable";
+                        case "MPESA_WHOLE_SHILLINGS_REQUIRED" -> "pay.mpesaWhole";
+                        default -> awaitingCheckout[0] ? "pay.uncertain" : "takeaway.checkoutRetry";
+                    }));
                     return;
                 }
                 if (result.has("released") && result.get("released").getAsBoolean()) {
@@ -176,6 +236,7 @@ public final class TakeawayPaymentDialog {
                     released.run();
                     return;
                 }
+                awaitingCheckout[0] = false;
                 data[0] = result;
                 render.run();
             }));
@@ -197,8 +258,7 @@ public final class TakeawayPaymentDialog {
             inactivity.stop();
             receiptButton.setDisable(true);
             finish.setDisable(true);
-            new com.roseroots.customer.services.api.RestPaymentClient(service)
-                    .receipt(session, Ordering.canonicalId(current.get("receiptId").getAsString()))
+            payments.receipt(session, Ordering.canonicalId(current.get("receiptId").getAsString()))
                     .whenComplete((verified, failure) -> Platform.runLater(() -> {
                         if (showing != dialog || customer.terminalSession() != visit) return;
                         try {
@@ -217,8 +277,15 @@ public final class TakeawayPaymentDialog {
                         }
                     }));
         });
-        start.setOnAction(event -> refresh.accept(service.stageTakeaway(draft, quote.id())
-                .exceptionallyCompose(failure -> service.takeawayCheckout(session))));
+        start.setOnAction(event -> {
+            if (busy[0]) return;
+            var method = mpesa.isSelected() ? Payment.Method.MPESA : Payment.Method.CASH;
+            var number = method == Payment.Method.MPESA ? Payment.kenyanPhone(phone.getText()) : null;
+            awaitingCheckout[0] = true;
+            refresh.accept(service.stageTakeaway(draft, quote.id(), method, number)
+                    .exceptionallyCompose(failure -> service.takeawayCheckout(session)
+                            .exceptionallyCompose(missing -> java.util.concurrent.CompletableFuture.failedFuture(failure))));
+        });
         cancel.setOnAction(event -> {
             var snapshot = data[0];
             refresh.accept(service.cancelTakeaway(session, Ordering.canonicalId(snapshot.get("paymentId").getAsString()),
@@ -226,8 +293,7 @@ public final class TakeawayPaymentDialog {
                     .thenCompose(result -> service.takeawayCheckout(session)));
         });
         next.setOnAction(event -> {
-            if ("CANCELLED".equals(data[0].get("status").getAsString())) {
-                var payments = new com.roseroots.customer.services.api.RestPaymentClient(service);
+            if (java.util.Set.of("CANCELLED", "FAILED").contains(data[0].get("status").getAsString())) {
                 refresh.accept(payments.startNewCustomer(session).thenApply(closed -> {
                     var result = new JsonObject();
                     result.addProperty("released", closed);
@@ -236,7 +302,15 @@ public final class TakeawayPaymentDialog {
             } else refresh.accept(service.releaseTakeaway(session));
         });
         var poll = new Timeline(new KeyFrame(Duration.seconds(3), event -> {
-            if (!busy[0] && !receiptButton.isDisabled() && data[0] != null) refresh.accept(service.takeawayCheckout(session));
+            if (busy[0] || receiptButton.isDisabled()) return;
+            var snapshot = data[0];
+            if (snapshot != null && checkoutMethod(snapshot) == Payment.Method.MPESA
+                    && "PENDING".equals(snapshot.get("status").getAsString())) {
+                refresh.accept(payments.reconcile(session, Ordering.canonicalId(snapshot.get("paymentId").getAsString()))
+                        .thenCompose(result -> service.takeawayCheckout(session)));
+            } else if (snapshot != null || awaitingCheckout[0]) {
+                refresh.accept(service.takeawayCheckout(session));
+            }
         }));
         poll.setCycleCount(Timeline.INDEFINITE);
         dialog.setOnHidden(event -> {

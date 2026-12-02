@@ -61,7 +61,9 @@ class PostgresOperationsSource implements OperationsSource {
         var summary = bind(FILTER + """
                 SELECT count(*),count(*) FILTER(WHERE order_status IN ('RECEIVED','PREPARING','READY')),
                     count(*) FILTER(WHERE order_status IN ('SERVED','COLLECTED')),
-                    coalesce(sum(payable_minor) FILTER(WHERE payment_status='SUCCESSFUL'),0),
+                    (SELECT coalesce(sum(coalesce((r.receipt->>'chargedMinor')::bigint,p.amount_minor)),0) FROM payment_attempt p
+                        JOIN payment_receipt r ON r.payment_id=p.id AND r.session_id=p.session_id
+                        WHERE p.status='SUCCEEDED' AND p.session_id IN (SELECT session_id FROM selected)),
                     coalesce(sum(payable_minor) FILTER(WHERE payment_status<>'SUCCESSFUL'),0),
                     (SELECT count(*) FROM payment_attempt WHERE status='PENDING' AND session_id IN (SELECT session_id FROM selected)),
                     (SELECT count(*) FROM payment_attempt WHERE status='FAILED' AND session_id IN (SELECT session_id FROM selected))
@@ -121,6 +123,8 @@ class PostgresOperationsSource implements OperationsSource {
                         OrderStatus.valueOf(result.getString(2)), result.getString(3))).optional().ifPresent(history::add);
         var attempts = jdbc.sql("""
                 SELECT p.id,p.method,p.amount_minor,p.status,p.updated_at,r.id AS receipt_id,r.verified_at,
+                    r.receipt->>'mpesaReceiptNumber' AS mpesa_receipt_number,
+                    (r.receipt->>'chargedMinor')::bigint AS charged_minor,
                     c.collector_name,c.collector_role,c.collected_at,c.received_minor,c.change_minor,
                     a.manager_username AS verifier, a.recorded_at AS verified_by_manager_at,
                     v.manager_username AS reviewer, v.reviewed_at
@@ -146,10 +150,12 @@ class PostgresOperationsSource implements OperationsSource {
                             result.getObject("change_minor", Long.class), result.getString("verifier"),
                             verified == null ? null : verified.toInstant(), result.getString("reviewer"),
                             reviewed == null ? null : reviewed.toInstant());
-                    return new Transaction(id, result.getString("method"), amount, id.toString(),
-                            result.getObject("updated_at", OffsetDateTime.class).toInstant(),
+                    String method = result.getString("method");
+                    return new Transaction(id, method, amount, "MPESA".equals(method)
+                            ? result.getString("mpesa_receipt_number") : id.toString(),
+                            receipt == null ? result.getObject("updated_at", OffsetDateTime.class).toInstant() : receipt.issuedAt(),
                             status.equals("SUCCEEDED") ? PaymentStatus.SUCCESSFUL : PaymentStatus.valueOf(status),
-                            TransactionKind.CHARGE, null, session, receipt, cash);
+                            TransactionKind.CHARGE, null, session, receipt, cash, result.getObject("charged_minor", Long.class));
                 }).list();
         long sessionTotal = jdbc.sql("SELECT coalesce(sum(payable_minor),0) FROM accepted_order WHERE session_id=:session")
                 .param("session", session).query(Long.class).single();

@@ -36,6 +36,34 @@ class PaymentCheckoutTest {
         assertEquals(1, backend.receiptReads);
     }
 
+    @Test void mpesaPreviewRoundsOnlyFractionalShillingsUp() {
+        assertEquals(35100, Payment.mpesaCharge(35050));
+        assertEquals(35000, Payment.mpesaCharge(35000));
+        assertEquals(100, Payment.mpesaCharge(1));
+    }
+
+    @Test void mpesaRecoversPendingAttemptWithoutResendingAndWaitsForVerifiedReceipt() {
+        backend.method = Payment.Method.MPESA;
+        backend.loseStart = true;
+        assertProblem("CONNECTION_INTERRUPTED", () -> get(checkout.start(backend.balanceValue(), Payment.Method.MPESA,
+                Payment.kenyanPhone("0712 345 678"))));
+        assertEquals(Payment.Method.MPESA, journal.load(backend.session).method());
+        assertNull(journal.load(backend.session).attemptId());
+        var reopened = new PaymentCheckout(backend, journal, backend.session);
+        var pending = get(reopened.refresh());
+        assertEquals(Payment.Method.MPESA, pending.attempt().method());
+        assertEquals(Payment.Status.PENDING, pending.attempt().status());
+        assertEquals(1, backend.reconciles);
+        assertEquals(1, backend.starts);
+        assertNull(pending.receipt());
+        backend.status = Payment.Status.SUCCEEDED;
+        backend.discoverSettlement = true;
+        var settled = get(reopened.refresh());
+        assertEquals(Payment.Method.MPESA, settled.receipt().method());
+        assertTrue(com.roseroots.customer.services.api.RestPaymentClient.readyForReviewInvitation(settled.balance()));
+        assertEquals(1, backend.starts);
+    }
+
     @Test void uncertainAlreadySettledAttemptReplaysOnlyItsOriginalKey() {
         backend.loseStart = true;
         assertProblem("CONNECTION_INTERRUPTED", () -> get(checkout.start(backend.balanceValue())));
@@ -130,6 +158,8 @@ class PaymentCheckoutTest {
         private boolean requested;
         private boolean wrongReceiptSession;
         private boolean discoverSettlement;
+        private Payment.Method method = Payment.Method.CASH;
+        private int reconciles;
 
         private Payment.Balance balanceValue() {
             boolean paid = status == Payment.Status.SUCCEEDED;
@@ -137,11 +167,12 @@ class PaymentCheckoutTest {
             return new Payment.Balance(session, version, 900, paid ? 900 : 0, paid ? 0 : 900,
                     paid && discoverSettlement ? Set.of("ALREADY_SETTLED", "SESSION_NOT_OPEN")
                             : paid ? Set.of("ALREADY_SETTLED") : pending ? Set.of("PAYMENT_PENDING") : Set.of(),
-                    pending ? id : null, paid && discoverSettlement ? id : null, true);
+                    pending ? id : null, paid && discoverSettlement ? id : null, true,
+                    paid && discoverSettlement, method == Payment.Method.MPESA);
         }
         private Payment.Attempt attemptValue() {
             return new Payment.Attempt(id, session, status, version, requested ? 2 : 1, 900, requested,
-                    status == Payment.Status.SUCCEEDED ? receiptId : null);
+                    status == Payment.Status.SUCCEEDED ? receiptId : null, false, method);
         }
 
         @Override public CompletableFuture<Payment.Balance> balance(UUID session) {
@@ -165,6 +196,16 @@ class PaymentCheckoutTest {
             }
             return CompletableFuture.completedFuture(attemptValue());
         }
+        @Override public CompletableFuture<Payment.Attempt> start(UUID session, long version, UUID key,
+                                                                    Payment.Method selected, String phone) {
+            assertEquals(method, selected);
+            if (method == Payment.Method.MPESA) assertEquals("254712345678", phone);
+            return start(session, version, key);
+        }
+        @Override public CompletableFuture<Payment.Attempt> reconcile(UUID session, UUID id) {
+            reconciles++;
+            return attempt(session, id);
+        }
         @Override public CompletableFuture<Payment.Attempt> attempt(UUID session, UUID id) {
             assertEquals(this.session, session);
             assertEquals(this.id, id);
@@ -180,7 +221,7 @@ class PaymentCheckoutTest {
             assertEquals(receiptId, id);
             receiptReads++;
             return CompletableFuture.completedFuture(new Payment.Receipt(id,
-                    wrongReceiptSession ? UUID.randomUUID() : session, this.id, 900, Instant.now(), List.of()));
+                    wrongReceiptSession ? UUID.randomUUID() : session, this.id, 900, Instant.now(), List.of(), null, method));
         }
     }
 }

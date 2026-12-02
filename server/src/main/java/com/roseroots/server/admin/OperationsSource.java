@@ -53,7 +53,13 @@ public interface OperationsSource {
 
     record Transaction(UUID id, String method, Long amountMinor, String reference, Instant timestamp,
                        PaymentStatus status, TransactionKind kind, UUID orderId, UUID sessionId, Receipt receipt,
-                       CashAccountability cash) {
+                       CashAccountability cash, Long chargedMinor) {
+        public Transaction(UUID id, String method, Long amountMinor, String reference, Instant timestamp,
+                           PaymentStatus status, TransactionKind kind, UUID orderId, UUID sessionId, Receipt receipt,
+                           CashAccountability cash) {
+            this(id, method, amountMinor, reference, timestamp, status, kind, orderId, sessionId, receipt, cash, null);
+        }
+
         public Transaction(UUID id, String method, Long amountMinor, String reference, Instant timestamp,
                            PaymentStatus status, TransactionKind kind, UUID orderId, UUID sessionId, Receipt receipt) {
             this(id, method, amountMinor, reference, timestamp, status, kind, orderId, sessionId, receipt, null);

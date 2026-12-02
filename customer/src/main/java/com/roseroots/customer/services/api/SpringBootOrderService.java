@@ -174,9 +174,18 @@ public final class SpringBootOrderService implements OrderService, WaitEstimateS
     }
 
     public CompletionStage<JsonObject> stageTakeaway(Ordering.Draft draft, UUID quote) {
+        return stageTakeaway(draft, quote, com.roseroots.customer.models.Payment.Method.CASH, null);
+    }
+
+    public CompletionStage<JsonObject> stageTakeaway(Ordering.Draft draft, UUID quote,
+                com.roseroots.customer.models.Payment.Method method, String phone) {
         var body = draftBody(draft);
         body.addProperty("quoteId", quote.toString());
         body.addProperty("allergyReviewed", true);
+        if (method == com.roseroots.customer.models.Payment.Method.MPESA) {
+            body.addProperty("method", method.name());
+            body.addProperty("phoneNumber", phone);
+        }
         return call("sessions/" + draft.sessionId() + "/takeaway-checkout", body, null, Function.identity());
     }
 
