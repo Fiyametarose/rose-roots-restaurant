@@ -110,9 +110,31 @@ final class OperationsDetails extends VBox {
     }
 
     private Node paymentDetails() {
-        var paymentSummary = panel("Payment oversight", content(
-                entry("Order payment status", state(text(order, "paymentStatus"))),
-                label("Review verified settlements and authorize receipt recovery.", "muted")));
+        var oversight = content(entry("Order payment status", state(text(order, "paymentStatus"))));
+        var recoverable = rows(detail, "payments").stream()
+                .filter(transaction -> "SUCCESSFUL".equals(text(transaction, "status")))
+                .filter(transaction -> "CASH".equals(text(transaction, "method")))
+                .filter(transaction -> {
+                    var receipt = object(transaction, "receipt");
+                    return receipt != null && !text(receipt, "number").isBlank()
+                            && !text(transaction, "sessionId").isBlank();
+                }).toList();
+        if (!recoverable.isEmpty()) {
+            var actions = new VBox(8, label("Verified cash receipts", "field-label"));
+            for (var transaction : recoverable) {
+                var receipt = object(transaction, "receipt");
+                String receiptNumber = text(receipt, "number");
+                String sessionId = text(transaction, "sessionId");
+                var action = button("Authorize receipt recovery", () -> recover.accept(receiptNumber, sessionId));
+                if (recoverable.size() > 1) {
+                    actions.getChildren().add(entry("Receipt " + receiptNumber,
+                            amount(receipt, "amountMinor", currency) + " | " + timestamp(receipt, "issuedAt")));
+                }
+                actions.getChildren().add(action);
+            }
+            oversight.getChildren().add(actions);
+        }
+        var paymentSummary = panel("Payment oversight", oversight);
         var linkedBill = object(detail, "sessionBill");
         var billContent = content(label("Combined session bill unavailable.", "muted"));
         if (linkedBill != null) {
@@ -167,10 +189,6 @@ final class OperationsDetails extends VBox {
             facts.getChildren().add(fields(entry("Receipt number", value(receipt, "number")),
                     entry("Receipt issued", timestamp(receipt, "issuedAt")),
                     entry("Receipt amount", amount(receipt, "amountMinor", currency))));
-            if ("SUCCESSFUL".equals(text(transaction, "status")) && "CASH".equals(text(transaction, "method"))) {
-                facts.getChildren().add(button("Authorize receipt recovery",
-                        () -> recover.accept(text(receipt, "number"), text(transaction, "sessionId"))));
-            }
         }
         facts.getStyleClass().add("operations-record");
         facts.setPrefWidth(315);
