@@ -26,17 +26,19 @@ final class StaffDutyControls extends FlowPane {
     private boolean busy;
 
     StaffDutyControls(SpringBootKitchenService service) {
-        super(6, 4);
+        super(4, 2);
+        setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         this.service = service;
         getStyleClass().add("staff-duty");
         change.getStyleClass().add("staff-navigation-button");
         status.setWrapText(true);
-        status.setMaxWidth(290);
+        status.setMaxWidth(270);
+        hours.setPrefWidth(63);
         hours.getItems().setAll(4, 8, 12);
         hours.setValue(8);
         hours.setAccessibleText("Shift duration in hours");
         change.setOnAction(event -> update());
-        var durationLabel = new Label("Shift length (hours)");
+        var durationLabel = new Label("Hours");
         durationLabel.setLabelFor(hours);
         durationLabel.visibleProperty().bind(hours.visibleProperty());
         durationLabel.managedProperty().bind(hours.managedProperty());
@@ -107,8 +109,8 @@ final class StaffDutyControls extends FlowPane {
                     : area.isEmpty() ? "No dine-in tables" : "Tables " + area;
             if (state.has("takeawayAllowed") && state.get("takeawayAllowed").getAsBoolean()) area += " | Takeaway";
         } else if (area.isEmpty()) area = "No station assigned";
-        status.setText((on ? "On Duty" : "Off Duty") + "\n" + area + time("shiftStartedAt", "Started")
-                + time("availableUntil", on ? "Scheduled end" : "Last end"));
+        status.setText((on ? "On Duty" : "Off Duty") + " | " + area + time("shiftStartedAt", "Start")
+                + time("availableUntil", on ? "Ends" : "Last end"));
         change.setText(on ? "End Shift" : "Start Shift");
         hours.setDisable(on);
         hours.setVisible(!on);
@@ -118,6 +120,6 @@ final class StaffDutyControls extends FlowPane {
     private String time(String field, String label) {
         if (!state.has(field) || state.get(field).isJsonNull()) return "";
         var time = OffsetDateTime.parse(state.get(field).getAsString()).atZoneSameInstant(ZoneId.systemDefault());
-        return "\n" + label + " " + DateTimeFormatter.ofPattern("MMM d HH:mm").format(time);
+        return " | " + label + " " + DateTimeFormatter.ofPattern("MMM d HH:mm").format(time);
     }
 }

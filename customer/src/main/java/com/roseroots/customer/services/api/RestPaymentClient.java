@@ -29,6 +29,13 @@ public final class RestPaymentClient implements PaymentService {
         });
     }
 
+    /** The server closes a settled visit automatically after handoff and any open Assistance. */
+    public static boolean readyForReviewInvitation(Payment.Balance balance) {
+        return balance.blocked().contains("SESSION_NOT_OPEN")
+                && balance.outstanding() == 0 && balance.openAttempt() == null
+                && balance.settledAttempt() != null;
+    }
+
     public CompletionStage<Boolean> finishVisit(UUID session) {
         return balance(session).thenCompose(bill -> {
             if (bill.outstanding() != 0 || bill.openAttempt() != null || bill.settledAttempt() == null) {

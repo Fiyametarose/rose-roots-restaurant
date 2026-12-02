@@ -14,8 +14,9 @@
 .admin-header {
     -fx-background-color: #fffaf1;
     -fx-border-color: transparent transparent #ded2bc transparent;
-    -fx-padding: 12 24;
+    -fx-padding: 5 12;
 }
+.admin-header .button { -fx-padding: 4 9; }
 .header-title, .field-label { -fx-font-weight: bold; }
 .header-title { -fx-font-size: 17px; }
 .admin-sidebar { -fx-padding: 20 12; }

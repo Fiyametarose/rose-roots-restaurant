@@ -22,9 +22,15 @@ import javafx.stage.Screen;
 import javafx.stage.Window;
 
 public final class ReviewDialog extends Dialog<Void> {
+    private final ReviewState.Visit visit;
+
     public ReviewDialog(Window owner, CustomerState customer) {
+        this(owner, customer, null);
+    }
+
+    ReviewDialog(Window owner, CustomerState customer, Runnable onAccepted) {
         initOwner(owner);
-        var visit = customer.reviews().visit(customer.terminalSession());
+        visit = customer.reviews().visit(customer.terminalSession());
         var text = new Messages(customer.locale());
         setTitle(text.text("review.title"));
         var pane = getDialogPane();
@@ -106,6 +112,7 @@ public final class ReviewDialog extends Dialog<Void> {
         VBox.setVgrow(scroll, Priority.ALWAYS);
         pane.setContent(new VBox(scroll, footer));
 
+        boolean[] reported = {false};
         Runnable render = () -> {
             boolean accepted = visit.phase() == ReviewState.Phase.ACCEPTED;
             close.setText(text.text(accepted ? "assistance.close" : "review.cancel"));
@@ -144,6 +151,13 @@ public final class ReviewDialog extends Dialog<Void> {
                         : visit.eligible() ? "review.ready" : "review.notEligible";
             };
             status.setText(text.text(key));
+            if (accepted && onAccepted != null && isShowing() && !reported[0]) {
+                reported[0] = true;
+                javafx.application.Platform.runLater(() -> {
+                    onAccepted.run();
+                    close();
+                });
+            }
         };
         setOnShown(event -> {
             visit.observe(render);
@@ -153,4 +167,6 @@ public final class ReviewDialog extends Dialog<Void> {
         setOnHidden(event -> visit.observe(() -> {}));
         render.run();
     }
+
+    boolean submitting() { return visit.phase() == ReviewState.Phase.SENDING; }
 }

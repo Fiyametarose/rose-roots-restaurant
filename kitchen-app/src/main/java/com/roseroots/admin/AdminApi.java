@@ -46,6 +46,11 @@ final class AdminApi {
         http = client.build();
     }
 
+    String notificationProfile() {
+        return java.util.UUID.nameUUIDFromBytes(base.resolve("/").toASCIIString()
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    }
+
     void login(String username, String password) throws IOException, InterruptedException {
         try {
             String token = csrf();

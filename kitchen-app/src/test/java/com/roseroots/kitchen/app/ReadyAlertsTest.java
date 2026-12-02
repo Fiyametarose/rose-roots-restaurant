@@ -68,6 +68,42 @@ class ReadyAlertsTest {
                 original.delayTarget(), original.rushHistory(), List.of(item), null, original.server());
     }
 
+    @Test
+    void actionableArrivalsSeedBacklogAndDoNotRepeatAfterReconnectOrStateChanges() {
+        var tracker = new ReadyAlerts.Arrivals();
+        var baseline = java.time.Instant.parse("2026-11-28T20:00:00Z");
+        var backlog = new ReadyAlerts.Arrival("already-assigned", baseline.minusSeconds(30), "Existing request");
+        var held = new ReadyAlerts.Arrival("held-line", null, null);
+        assertTrue(tracker.observe(List.of(backlog, held), baseline).isEmpty());
+        var newLineOnExistingOrder = new ReadyAlerts.Arrival("added-line", null, "New preparation");
+        var escalation = new ReadyAlerts.Arrival("request/3", baseline.plusSeconds(3), "Escalation");
+        var hiddenBacklog = new ReadyAlerts.Arrival("old-cash", baseline.minusSeconds(1), "Existing cash");
+        var cleared = new ReadyAlerts.Arrival("held-line", null, "Now cleared");
+        assertEquals(List.of(newLineOnExistingOrder, escalation), tracker.observe(
+                List.of(newLineOnExistingOrder, escalation, hiddenBacklog, cleared), baseline.plusSeconds(5)));
+        assertTrue(tracker.observe(List.of(), baseline.plusSeconds(6)).isEmpty());
+        assertTrue(tracker.observe(List.of(newLineOnExistingOrder, escalation, backlog), baseline.plusSeconds(8)).isEmpty());
+        tracker.reset();
+        assertTrue(tracker.observe(List.of(escalation), baseline.plusSeconds(9)).isEmpty());
+    }
+
+    @Test
+    void viewingInboxClearsUnreadWithoutRunningAnyWorkspaceOrTaskAction() {
+        var inbox = new ReadyAlerts.Inbox();
+        Runnable action = () -> fail("Opening the inbox must not take action");
+        inbox.add(new ReadyAlerts.Entry("New preparation", action));
+        inbox.add(new ReadyAlerts.Entry("Cash pending", action));
+        assertEquals(2, inbox.unread());
+        inbox.read();
+        assertEquals(0, inbox.unread());
+        assertEquals(2, inbox.entries().size());
+        inbox.add(new ReadyAlerts.Entry("Supervisor escalation", action));
+        assertEquals(1, inbox.unread());
+        inbox.reset();
+        assertTrue(inbox.entries().isEmpty());
+        assertEquals(0, inbox.unread());
+    }
+
     private static Ticket datedReady(java.time.Instant at) {
         var original = ticket(UUID.randomUUID(), Ticket.Status.READY, Ticket.Type.DINE_IN, "Table 01");
         var server = original.server();

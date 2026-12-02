@@ -24,7 +24,9 @@ import javafx.util.Duration;
 
 public final class ConnectedAssistanceView extends VBox {
     private final SpringBootKitchenService rest;
+    private final ScrollPane scroll;
     private final IntConsumer activeCount;
+    private final java.util.function.Consumer<List<ConnectedAssistanceRequest>> observed;
     private final PauseTransition next = new PauseTransition();
     private final Label status = label("Loading assistance requests…", "connection-state");
     private final VBox rows = new VBox(8);
@@ -86,17 +88,31 @@ public final class ConnectedAssistanceView extends VBox {
         }));
     }
 
-    public ConnectedAssistanceView(SpringBootKitchenService rest, IntConsumer activeCount) {
+    public ConnectedAssistanceView(SpringBootKitchenService rest, IntConsumer activeCount,
+                                   java.util.function.Consumer<List<ConnectedAssistanceRequest>> observed) {
         this.rest = rest;
         this.activeCount = activeCount;
+        this.observed = observed;
         setSpacing(8);
         rows.getStyleClass().add("ticket-list");
-        var scroll = new ScrollPane(rows);
+        scroll = new ScrollPane(rows);
         scroll.setFitToWidth(true);
         VBox.setVgrow(scroll, Priority.ALWAYS);
         getChildren().addAll(status, scroll);
         next.setOnFinished(event -> read());
         read();
+    }
+
+    public void focusRequest(UUID id) {
+        Platform.runLater(() -> {
+            var card = rows.getChildren().stream().filter(node -> id.equals(node.getUserData())).findFirst();
+            if (card.isEmpty() || getScene() == null) return;
+            applyCss();
+            layout();
+            double scrollable = rows.getBoundsInLocal().getHeight() - scroll.getViewportBounds().getHeight();
+            scroll.setVvalue(scrollable > 0 ? Math.clamp(card.get().getBoundsInParent().getMinY() / scrollable, 0, 1) : 0);
+            card.get().requestFocus();
+        });
     }
 
     public void clearWorkspace() {
@@ -148,6 +164,7 @@ public final class ConnectedAssistanceView extends VBox {
                     || shownStaff != rest.signedInStaff() || shownDuty != rest.waiterOnDuty();
             failures = 0;
             snapshot = requests;
+            observed.accept(requests);
             boolean recovered = false;
             for (var request : requests) recovered |= reconcileDrafts(request);
             if (recovered) status.setText("Response confirmed in the request history.");
@@ -308,6 +325,7 @@ public final class ConnectedAssistanceView extends VBox {
                             label(DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
                                     .format(request.submittedAt()), "metadata"));
                     card.getStyleClass().addAll("ticket", "assistance-card");
+                    card.setUserData(request.id());
                     if (!request.note().isBlank()) card.getChildren().add(label(request.note(), "customer-note"));
                     if (!request.concern()) card.getChildren().add(label(request.id().toString(), "metadata"));
                     if (request.concern()) concernCard(card, request);

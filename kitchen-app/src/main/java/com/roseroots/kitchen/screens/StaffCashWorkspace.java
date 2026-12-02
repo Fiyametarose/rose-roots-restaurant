@@ -20,11 +20,13 @@ public final class StaffCashWorkspace extends VBox {
     private final Label status = new Label();
     private JsonArray displayed;
     private boolean busy;
+    private final java.util.function.Consumer<JsonArray> observed;
     private boolean displayedOnDuty;
 
-    public StaffCashWorkspace(SpringBootKitchenService service) {
+    public StaffCashWorkspace(SpringBootKitchenService service, java.util.function.Consumer<JsonArray> observed) {
         super(8);
         this.service = service;
+        this.observed = observed;
         var refresh = new Button("Refresh payments");
         refresh.setOnAction(event -> load());
         status.setWrapText(true);
@@ -55,6 +57,7 @@ public final class StaffCashWorkspace extends VBox {
                 payments.getChildren().clear();
                 status.setText("Could not load cash requests. Retrying.");
             } else {
+                observed.accept(list);
                 if (!list.equals(displayed) || displayedOnDuty != service.waiterOnDuty()) {
                     displayedOnDuty = service.waiterOnDuty();
                     displayed = list;

@@ -24,6 +24,7 @@ import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 
 final class BrandingWorkspace extends VBox {
+    private static final String DEFAULT_LOGO = "/api/v1/settings/logo/default";
     private final AdminApi api;
     private final Runnable expired;
     private final Map<String, TextInputControl> inputs = new LinkedHashMap<>();
@@ -43,8 +44,8 @@ final class BrandingWorkspace extends VBox {
         if (!hasEdits() || ManagerRefresh.confirmReload(this)) load();
     });
     private final FlowPane logoActions = new FlowPane(8, 8, button("Choose or replace logo", this::chooseLogo),
-            secondary("Remove logo", () -> selectLogo("")),
-            secondary("Use default logo", () -> selectLogo("/api/v1/settings/logo/default")));
+            secondary("Remove logo", this::removeLogo),
+            secondary("Use default logo", () -> selectLogo(DEFAULT_LOGO)));
     private final FlowPane actions = new FlowPane(8, 8, button("Save Changes", this::save),
             secondary("Reset Unsaved Changes", this::reset));
     private JsonObject saved;
@@ -246,6 +247,34 @@ final class BrandingWorkspace extends VBox {
     private String value(String key) {
         var control = inputs.get(key);
         return control == null ? "" : control.getText().strip();
+    }
+
+    private void removeLogo() {
+        var update = defaultLogoUpdate(saved, inputs.keySet());
+        busy("Removing custom logo...");
+        AdminWorkspace.background(() -> api.saveSettings(update), (value, failure) -> {
+            if (failure != null) {
+                failed(failure);
+                return;
+            }
+            if (!DEFAULT_LOGO.equals(text(value.getAsJsonObject("brand"), "logoReference"))) {
+                message("Could not confirm logo removal. Reload the saved branding settings.", true);
+                return;
+            }
+            saved = value;
+            selectLogo(DEFAULT_LOGO);
+            message("Custom logo removed. The default logo is active.", false);
+        });
+    }
+
+    static JsonObject defaultLogoUpdate(JsonObject saved, java.util.Set<String> fields) {
+        var brand = saved.getAsJsonObject("brand");
+        var update = new JsonObject();
+        update.add("version", saved.get("version"));
+        fields.forEach(key -> update.addProperty(key, text(brand, key)));
+        update.addProperty("theme", text(brand.getAsJsonObject("theme"), "preset"));
+        update.addProperty("logoReference", DEFAULT_LOGO);
+        return update;
     }
 
     private void save() {

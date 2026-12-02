@@ -49,6 +49,8 @@ public final class AdminWorkspace {
     private final Button refresh = new Button("Refresh");
     private final Timeline polling = new Timeline(new KeyFrame(Duration.seconds(5), event -> poll()));
     private AdminApi session;
+    private com.roseroots.kitchen.app.ReadyAlerts staffNotifications;
+    private boolean readingCashNotifications;
     private AdminSection section;
     private boolean loading;
     private JsonObject overview;
@@ -154,18 +156,24 @@ public final class AdminWorkspace {
                 }
                 session = authenticated;
                 recordInteraction();
-                openWorkspace();
+                openWorkspace(name);
             });
         });
         root.setCenter(new StackPane(box));
         Platform.runLater(username::requestFocus);
     }
 
-    private void openWorkspace() {
+    private void openWorkspace(String username) {
         Button signOut = new Button("Sign out");
         signOut.setOnAction(event -> signOut());
-        HBox header = new HBox(14, label("Admin Panel", "header-title"), spacer(),
-                label("Manager access", "muted"), signOut);
+        staffNotifications = new com.roseroots.kitchen.app.ReadyAlerts(session.notificationProfile());
+        var notificationSettings = new Button("Notification settings");
+        notificationSettings.setOnAction(event -> staffNotifications.settings(window));
+        var controls = new javafx.scene.layout.FlowPane(6, 3, label(username + " | Manager", "muted"),
+                staffNotifications.bell(), notificationSettings, signOut);
+        controls.setAlignment(Pos.CENTER_RIGHT);
+        controls.setMinWidth(0);
+        HBox header = new HBox(8, label("Admin Panel", "header-title"), spacer(), controls);
         header.setAlignment(Pos.CENTER_LEFT);
         header.getStyleClass().add("admin-header");
         root.setTop(header);
@@ -200,6 +208,7 @@ public final class AdminWorkspace {
         root.setCenter(workspaceScroll);
         refresh.setOnAction(event -> load(true));
         navigate(AdminSection.DASHBOARD);
+        pollCashNotifications();
         polling.play();
     }
 
@@ -328,7 +337,26 @@ public final class AdminWorkspace {
             signOut();
         } else {
             load(false);
+            pollCashNotifications();
         }
+    }
+
+    private void pollCashNotifications() {
+        var active = session;
+        if (active == null || readingCashNotifications) return;
+        readingCashNotifications = true;
+        background(active::cashRequests, (requests, failure) -> {
+            if (active != session) return;
+            readingCashNotifications = false;
+            if (failure == null) {
+                staffNotifications.cash(requests, true, true, () -> {
+                    navigate(AdminSection.ORDERS);
+                    if (page.getChildren().getFirst() instanceof javafx.scene.control.TabPane tabs) {
+                        tabs.getSelectionModel().select(1);
+                    }
+                });
+            }
+        });
     }
 
     private void render(JsonObject data, String message, boolean initialLoad) {
@@ -495,6 +523,9 @@ public final class AdminWorkspace {
 
     private AdminApi clearSession() {
         polling.stop();
+        if (staffNotifications != null) staffNotifications.close();
+        staffNotifications = null;
+        readingCashNotifications = false;
         AdminApi active = session;
         session = null;
         section = null;

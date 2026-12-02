@@ -236,7 +236,7 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         connect();
     }
 
-    private Runnable finishAfterReceipt = () -> {};
+    private Runnable afterReceipt = () -> {};
 
     public OrdersScreen withPayments(com.roseroots.customer.services.PaymentService service,
                                      com.roseroots.customer.state.PaymentCheckout.Journal journal) {
@@ -248,7 +248,7 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
             var hidden = dialog.getOnHidden();
             dialog.setOnHidden(event -> {
                 if (hidden != null) hidden.handle(event);
-                if (dialog.hasVerifiedReceipt()) finishAfterReceipt.run();
+                if (dialog.hasVerifiedReceipt()) afterReceipt.run();
             });
             dialog.show();
         });
@@ -276,18 +276,23 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         notice.setWrapText(true);
         notice.visibleProperty().bind(backToOrders.visibleProperty().and(notice.textProperty().isNotEmpty()));
         notice.managedProperty().bind(notice.visibleProperty());
-        var retry = CustomerShell.action(messages.text("session.retry"), false, () -> finishAfterReceipt.run());
+        var retry = CustomerShell.action(messages.text("session.retry"), false, () -> {});
         retry.setVisible(false);
         retry.managedProperty().bind(retry.visibleProperty());
-        finishAfterReceipt = () -> {
+        var completion = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(5));
+        var visitId = Ordering.canonicalId(session.sessionId());
+        java.util.function.BooleanSupplier current = () -> getScene() != null && customer.terminalSession() == session;
+        Runnable finish = () -> {
+            if (!current.getAsBoolean()) return;
             if (localWork.getAsBoolean()) {
                 notice.setText(messages.text("orders.finishLocalWork"));
+                retry.setVisible(true);
                 return;
             }
             retry.setVisible(false);
-            service.finishVisit(Ordering.canonicalId(session.sessionId())).whenComplete((done, failure) ->
+            service.finishVisit(visitId).whenComplete((done, failure) ->
                 javafx.application.Platform.runLater(() -> {
-                    if (customer.terminalSession() != session) return;
+                    if (!current.getAsBoolean()) return;
                     if (failure == null && Boolean.TRUE.equals(done)) {
                         finished.run();
                         return;
@@ -302,6 +307,48 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
                         default -> "orders.finishRetry";
                     }));
                 }));
+        };
+        boolean[] checking = {false};
+        boolean[] invited = {false};
+        Runnable check = () -> {
+            if (!current.getAsBoolean() || checking[0] || invited[0]) return;
+            checking[0] = true;
+            completion.stop();
+            retry.setVisible(false);
+            service.balance(visitId).whenComplete((balance, failure) -> javafx.application.Platform.runLater(() -> {
+                checking[0] = false;
+                if (!current.getAsBoolean()) return;
+                if (failure == null && !localWork.getAsBoolean()
+                        && com.roseroots.customer.services.api.RestPaymentClient.readyForReviewInvitation(balance)) {
+                    var owner = getScene().getWindow();
+                    if (javafx.stage.Window.getWindows().stream().anyMatch(window -> window instanceof javafx.stage.Stage stage
+                            && stage.getOwner() == owner && stage.isShowing())) {
+                        completion.playFromStart();
+                        return;
+                    }
+                    invited[0] = true;
+                    notice.setText("");
+                    new com.roseroots.customer.components.VisitReviewInvitation(getScene().getWindow(), customer, current, finish).show();
+                } else {
+                    notice.setText(messages.text(failure != null ? "orders.finishRetry"
+                            : localWork.getAsBoolean() ? "orders.finishLocalWork"
+                            : "orders.finishBlocked"));
+                    retry.setVisible(true);
+                    completion.playFromStart();
+                }
+            }));
+        };
+        retry.setOnAction(event -> {
+            if (invited[0]) finish.run();
+            else check.run();
+        });
+        completion.setOnFinished(event -> check.run());
+        sceneProperty().addListener((property, old, scene) -> {
+            if (scene == null) completion.stop();
+        });
+        afterReceipt = () -> {
+            if (invited[0]) finish.run();
+            else check.run();
         };
         billPanel.getChildren().addAll(notice, retry);
         return this;
