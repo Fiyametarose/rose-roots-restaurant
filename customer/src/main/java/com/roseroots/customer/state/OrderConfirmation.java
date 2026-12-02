@@ -21,6 +21,7 @@ public final class OrderConfirmation {
     private final OrderService service;
     private final Clock clock;
     private final Executor ui;
+    private Snapshot quotingDraft;
     private Snapshot quotedDraft;
     private Ordering.Quote quote;
     private final java.util.Map<String, Attempt> unresolvedAttempts = new java.util.HashMap<>();
@@ -48,6 +49,7 @@ public final class OrderConfirmation {
     }
 
     public void clearVisit() {
+        quotingDraft = null;
         quotedDraft = null;
         quote = null;
         accepted = null;
@@ -120,13 +122,21 @@ public final class OrderConfirmation {
         problem = "";
         diagnostics = List.of();
         phase = Phase.QUOTING;
+        quotingDraft = snapshot;
         changed.run();
         complete(() -> service.quote(snapshot.draft()), (value, error) -> {
-            if (error != null) fail(error, snapshot);
-            else if (!matches(snapshot) || value == null || !value.sessionId().equals(snapshot.draft().sessionId())
-                    || !value.expiresAt().isAfter(clock.instant())
-                    || !validPricing(snapshot.draft(), value.lines(), value.totals(), true)) fail("INVALID_RESPONSE");
-            else {
+            if (quotingDraft != snapshot) return;
+            quotingDraft = null;
+            if (!matches(snapshot)) {
+                phase = Phase.IDLE;
+            } else if (error != null) {
+                fail(error, snapshot);
+            } else if (value == null || !value.sessionId().equals(snapshot.draft().sessionId())
+                    || !validPricing(snapshot.draft(), value.lines(), value.totals(), true)) {
+                fail("INVALID_RESPONSE");
+            } else if (!value.expiresAt().isAfter(clock.instant())) {
+                fail("QUOTE_EXPIRED");
+            } else {
                 quotedDraft = snapshot;
                 quote = value;
                 phase = Phase.QUOTED;

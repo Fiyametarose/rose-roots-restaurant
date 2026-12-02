@@ -119,6 +119,60 @@ class OrderConfirmationTest {
         assertEquals(1, customer.cart().count());
     }
 
+    @Test void delayedExpiredQuoteRequestsRecheckWithoutSubmittingOrChangingTheCart() {
+        orders.quoteReply = new CompletableFuture<>();
+        var original = customer.cart().lines().getFirst();
+        flow.requestQuote(changed);
+        orders.quoteReply.complete(new Ordering.Quote(orders.quote.id(), sessionId, now,
+                orders.quote.lines(), orders.quote.totals()));
+        assertEquals("QUOTE_EXPIRED", flow.problem());
+        assertNull(flow.quote());
+        flow.submit(true, changed);
+        assertTrue(orders.calls.isEmpty());
+        assertSame(original, customer.cart().lines().getFirst());
+        assertEquals(disclosed, customer.sessionAllergy());
+    }
+
+    @Test void quoteFromAnEarlierCartCannotShowAnErrorAgainstTheCurrentCart() {
+        orders.quoteReply = new CompletableFuture<>();
+        flow.requestQuote(changed);
+        var line = customer.cart().lines().getFirst();
+        customer.changeQuantity(line.id(), 2);
+        orders.quoteReply.completeExceptionally(new OrderService.Problem("INVALID_SELECTION", false));
+        assertEquals("", flow.problem());
+        assertNull(flow.quote());
+        assertTrue(flow.canQuote());
+        assertEquals(2, customer.cart().count());
+        assertEquals(disclosed, customer.cart().lines().getFirst().dish().allergy());
+        assertTrue(orders.calls.isEmpty());
+    }
+
+    @Test void finishingVisitClearsPrivateDraftsAndDiscardsLateQuote() {
+        var visit = customer.terminalSession();
+        var reviews = customer.reviews().visit(visit);
+        reviews.edit(new com.roseroots.customer.state.ReviewState.Draft(4, Set.of(), "Private draft"));
+        var context = AssistanceService.Context.from(visit);
+        assertNotNull(context);
+        var assistance = customer.assistance().visit(context);
+        orders.quoteReply = new CompletableFuture<>();
+        flow.requestQuote(changed);
+        customer.finishVisit();
+        flow.clearVisit();
+
+        assertNull(customer.terminalSession());
+        assertEquals(0, customer.cart().count());
+        assertNotSame(assistance, customer.assistance().visit(context));
+        assertFalse(customer.reviews().visit(visit).draft().hasFeedback());
+        assertTrue(customer.activateSession(session(UUID.randomUUID(), false), false));
+        assertEquals(visit.device().deviceId(), customer.terminalSession().device().deviceId());
+        assertFalse(customer.sessionAllergy().disclosed());
+        orders.quoteReply.complete(orders.quote);
+        assertEquals(OrderConfirmation.Phase.IDLE, flow.phase());
+        assertNull(flow.quote());
+        assertEquals("", flow.problem());
+        assertTrue(orders.calls.isEmpty());
+    }
+
     @Test void quotedOrderRequiresReviewAndRemovesOnlyUnchangedSubmittedLines() {
         flow.requestQuote(changed);
         assertNotNull(flow.quote());
@@ -307,6 +361,7 @@ class OrderConfirmationTest {
         CompletableFuture<Ordering.Accepted> response = new CompletableFuture<>();
         Ordering.Draft draft;
         Ordering.Quote quote;
+        CompletableFuture<Ordering.Quote> quoteReply;
         int quoteCalls;
 
         @Override public CompletableFuture<Ordering.Quote> quote(Ordering.Draft input) {
@@ -317,7 +372,7 @@ class OrderConfirmationTest {
                     line.quantity(), 145000, List.of(), 145000L * line.quantity());
             quote = new Ordering.Quote(UUID.randomUUID(), draft.sessionId(), now.plusSeconds(60),
                     List.of(price), totals(price.extendedMinor()));
-            return CompletableFuture.completedFuture(quote);
+            return quoteReply == null ? CompletableFuture.completedFuture(quote) : quoteReply;
         }
 
         @Override public CompletableFuture<Ordering.Accepted> submit(Ordering.Draft draft, UUID quote, UUID key) {

@@ -1458,6 +1458,9 @@ class OrderingPostgresTest {
             var takeawayDraft = draft(takeawayVisit, menu);
             ((ObjectNode) takeawayDraft.at("/lines/0")).put("quantity", 5);
             var takeawayQuote = json(send(takeawayCustomer, "POST", "/order-quotes", takeawayDraft, null), 200);
+            assertEquals(takeawayVisit, takeawayQuote.path("sessionId").asText());
+            assertEquals(0, db.sql("SELECT count(*) FROM accepted_order WHERE session_id=CAST(:id AS uuid)")
+                    .param("id", takeawayVisit).query(Integer.class).single());
             var takeawayOrder = json(send(takeawayCustomer, "POST", "/orders",
                     submitBody(takeawayDraft, takeawayQuote), UUID.randomUUID()), 201);
             String takeawayId = takeawayOrder.path("id").asText();
@@ -1492,6 +1495,35 @@ class OrderingPostgresTest {
             assertEquals(5, collected.at("/order/lines/0/quantityProgress/handedOff").asInt());
             assertEquals("COLLECTED", db.sql("SELECT status FROM order_handoff WHERE order_id=CAST(:id AS uuid)")
                     .param("id", takeawayId).query(String.class).single());
+
+            String prefix = "/sessions/" + takeawayVisit;
+            String pickup = get(takeawayCustomer, prefix, 200).path("pickupReference").asText();
+            long beforePayment = get(takeawayCustomer, prefix + "/payable-balance", 200).path("billVersion").asLong();
+            problem(send(takeawayCustomer, "POST", prefix + "/close",
+                    object().put("expectedBillVersion", beforePayment), null), 409, "OUTSTANDING_BALANCE");
+            var payment = json(send(takeawayCustomer, "POST", prefix + "/payments",
+                    object().put("method", "CASH").put("expectedBillVersion", beforePayment), UUID.randomUUID()), 201);
+            String paymentId = payment.path("id").asText();
+            managerLogin(manager);
+            String settlementCsrf = manager.send(request("/admin/csrf", null).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()).body();
+            collectManagerCash(manager, settlementCsrf, paymentId);
+            var settled = get(takeawayCustomer, prefix + "/payments/" + paymentId, 200);
+            String receipt = settled.path("receiptId").asText();
+            assertEquals("SUCCEEDED", settled.path("status").asText());
+            assertEquals(pickup, get(takeawayCustomer, prefix + "/receipts/" + receipt, 200)
+                    .at("/service/pickupReference").asText());
+            var closed = json(send(takeawayCustomer, "POST", prefix + "/close",
+                    object().put("expectedBillVersion", beforePayment + 1), null), 200);
+            assertEquals("CLOSED", closed.path("status").asText());
+
+            String next = session(takeawayCustomer, "TAKEAWAY", 201);
+            assertNotEquals(takeawayVisit, next);
+            assertNotEquals(pickup, get(takeawayCustomer, "/sessions/" + next, 200).path("pickupReference").asText());
+            problem(send(takeawayCustomer, "GET", "/orders/" + takeawayId, null, null), 404, "NOT_FOUND");
+            problem(send(takeawayCustomer, "GET", prefix + "/receipts/" + receipt, null, null), 404, "NOT_FOUND");
+            assertEquals(1, db.sql("SELECT count(*) FROM payment_receipt WHERE payment_id=CAST(:id AS uuid)")
+                    .param("id", paymentId).query(Integer.class).single());
         } finally {
             db.sql("UPDATE staff_account SET available_until=NULL WHERE username IN "
                     + "('regression-prep-chef','regression-allergy-chef','partial-concurrent-waiter')").update();
@@ -3170,6 +3202,8 @@ class OrderingPostgresTest {
             assertEquals(closed, json(send(terminal, "POST", ownedClose, closeInput, null), 200));
             assertTrue(get(terminal, prefix + "/review", 200).path("eligible").asBoolean());
             String fresh = session(terminal, "DINE_IN", 201);
+            assertNotEquals(session, fresh);
+            assertEquals("07", get(terminal, "/sessions/" + fresh, 200).at("/table/displayNumber").asText());
             // Model a V27 settlement left open before a subsequent visit was started.
             db.sql("DELETE FROM dining_session_closure WHERE session_id=CAST(:id AS uuid)")
                     .param("id", session).update();
