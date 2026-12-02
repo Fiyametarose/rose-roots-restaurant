@@ -272,20 +272,21 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         notice.visibleProperty().bind(backToOrders.visibleProperty().and(notice.textProperty().isNotEmpty()));
         notice.managedProperty().bind(notice.visibleProperty());
         var retry = CustomerShell.action(messages.text("session.retry"), false, () -> {});
-        retry.setVisible(false);
+        var retryAvailable = new javafx.beans.property.SimpleBooleanProperty(false);
+        retry.visibleProperty().bind(backToOrders.visibleProperty().and(retryAvailable));
         retry.managedProperty().bind(retry.visibleProperty());
         var completion = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(5));
         var visitId = Ordering.canonicalId(session.sessionId());
         java.util.function.BooleanSupplier current = () -> getScene() != null && customer.terminalSession() == session;
         boolean[] closing = {false};
+        boolean[] invited = {false};
         Runnable finish = () -> {
             if (!current.getAsBoolean() || closing[0]) return;
             if (localWork.getAsBoolean()) {
                 notice.setText(messages.text("orders.finishLocalWork"));
-                retry.setVisible(true);
                 return;
             }
-            retry.setVisible(false);
+            retryAvailable.set(false);
             closing[0] = true;
             setDisable(true);
             service.finishVisit(visitId).whenComplete((done, failure) ->
@@ -300,7 +301,15 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
                     Throwable reason = failure;
                     while (reason instanceof java.util.concurrent.CompletionException && reason.getCause() != null) reason = reason.getCause();
                     String code = reason instanceof com.roseroots.customer.services.OrderService.Problem problem ? problem.code() : "";
-                    retry.setVisible(true);
+                    retryAvailable.set(switch (code) {
+                        case "HANDOFF_REQUIRED", "VISIT_NOT_COMPLETE", "PAYMENT_PENDING",
+                                "OUTSTANDING_BALANCE", "CHEF_DECISION_PENDING" -> false;
+                        default -> true;
+                    });
+                    if (!retryAvailable.get()) {
+                        invited[0] = false;
+                        completion.playFromStart();
+                    }
                     notice.setText(messages.text(switch (code) {
                         case "HANDOFF_REQUIRED" -> "orders.finishHandoff";
                         case "VISIT_NOT_COMPLETE", "PAYMENT_PENDING", "OUTSTANDING_BALANCE", "CHEF_DECISION_PENDING" -> "orders.finishBlocked";
@@ -309,12 +318,11 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
                 }));
         };
         boolean[] checking = {false};
-        boolean[] invited = {false};
         Runnable check = () -> {
             if (!current.getAsBoolean() || checking[0] || invited[0]) return;
             checking[0] = true;
             completion.stop();
-            retry.setVisible(false);
+            retryAvailable.set(false);
             service.balance(visitId).whenComplete((balance, failure) -> javafx.application.Platform.runLater(() -> {
                 if (!current.getAsBoolean()) return;
                 try {
@@ -331,10 +339,8 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
                         notice.setText("");
                         new com.roseroots.customer.components.VisitReviewInvitation(getScene().getWindow(), customer, current, finish).show();
                     } else {
-                        notice.setText(messages.text(failure != null ? "orders.finishRetry"
-                                : localWork.getAsBoolean() ? "orders.finishLocalWork"
-                                : "orders.finishBlocked"));
-                        retry.setVisible(true);
+                        notice.setText(failure != null ? messages.text("orders.finishRetry") : "");
+                        retryAvailable.set(failure != null);
                         completion.playFromStart();
                     }
                 } finally {

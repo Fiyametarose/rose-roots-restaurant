@@ -12,6 +12,7 @@ import java.util.Currency;
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
 import javafx.animation.KeyFrame;
+import javafx.animation.PauseTransition;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.scene.control.Button;
@@ -52,6 +53,12 @@ public final class TakeawayPaymentDialog {
                 && checkout.get("pickupReference").getAsString().equals(receipt.pickupReference());
     }
 
+    private static boolean paidConfirmation(JsonObject checkout) {
+        return checkout != null && "SUCCEEDED".equals(checkout.get("status").getAsString())
+                && present(checkout, "pin") && present(checkout, "receiptProof")
+                && present(checkout, "orderId") && present(checkout, "receiptId");
+    }
+
     public void resume() {
         var visit = customer.terminalSession();
         if (showing != null || visit == null || !visit.takeawayPaymentFirst()) return;
@@ -79,13 +86,15 @@ public final class TakeawayPaymentDialog {
         if ("am".equals(messages.language())) pane.getStyleClass().add("ethiopic");
         pane.setPrefWidth(Math.min(460, owner.getWidth() - 24));
         pane.getButtonTypes().add(ButtonType.CLOSE);
-        ((Button) pane.lookupButton(ButtonType.CLOSE)).setText(messages.text("assistance.close"));
+        var close = (Button) pane.lookupButton(ButtonType.CLOSE);
+        close.setText(messages.text("assistance.close"));
         UUID session = Ordering.canonicalId(visit.sessionId());
         var amount = FoodCard.label("", "dish-panel-title");
         var status = FoodCard.label("", "dish-description");
         var details = FoodCard.label("", "dish-description");
         var start = CustomerShell.action(messages.text("takeaway.requestCash"), true, () -> {});
         var cancel = CustomerShell.action(messages.text("takeaway.cancelCash"), false, () -> {});
+        var finish = CustomerShell.action(messages.text("takeaway.finish"), true, () -> {});
         var next = CustomerShell.action(messages.text("session.newCustomer"), true, () -> {});
         var pickup = FoodCard.label("", "dish-name");
         pickup.visibleProperty().bind(pickup.textProperty().isNotEmpty());
@@ -101,6 +110,15 @@ public final class TakeawayPaymentDialog {
         pane.setContent(scroll);
         JsonObject[] data = {initial};
         boolean[] busy = {false};
+        boolean[] releasedByServer = {false};
+        var inactivity = new PauseTransition(Duration.seconds(60));
+        close.managedProperty().bind(close.visibleProperty());
+        dialog.setOnCloseRequest(event -> {
+            if (paidConfirmation(data[0]) && !releasedByServer[0]) event.consume();
+        });
+        pane.addEventFilter(javafx.scene.input.InputEvent.ANY, event -> {
+            if (paidConfirmation(data[0]) && !receiptButton.isDisabled()) inactivity.playFromStart();
+        });
         Runnable render = () -> {
             var snapshot = data[0];
             long minor = snapshot == null ? quote.totals().totalMinor() : snapshot.get("amountMinor").getAsLong();
@@ -112,8 +130,9 @@ public final class TakeawayPaymentDialog {
                 return;
             }
             String state = snapshot.get("status").getAsString();
-            if ("SUCCEEDED".equals(state) && present(snapshot, "pin") && present(snapshot, "receiptProof")
-                    && present(snapshot, "orderId") && present(snapshot, "receiptId")) {
+            if (paidConfirmation(snapshot)) {
+                close.setVisible(false);
+                if (inactivity.getStatus() != javafx.animation.Animation.Status.RUNNING) inactivity.playFromStart();
                 long refundDue = snapshot.get("refundDueMinor").getAsLong();
                 status.setText(refundDue == 0 ? messages.text("takeaway.paid")
                         : messages.text("takeaway.refundDue") + " " + MenuText.price(
@@ -122,8 +141,10 @@ public final class TakeawayPaymentDialog {
                 details.setText(messages.text("takeaway.pin") + " " + snapshot.get("pin").getAsString() + "\n"
                         + messages.text("takeaway.keepProof") + "\n"
                         + messages.text("takeaway.receiptProof") + " " + snapshot.get("receiptProof").getAsString());
-                actions.getChildren().addAll(receiptButton, next);
+                actions.getChildren().addAll(receiptButton, finish);
             } else {
+                close.setVisible(true);
+                inactivity.stop();
                 pickup.setText("");
                 details.setText(messages.text("takeaway.pickup") + " " + snapshot.get("pickupReference").getAsString());
                 status.setText(messages.text("CANCELLED".equals(state) ? "orders.status.cancelled"
@@ -150,6 +171,7 @@ public final class TakeawayPaymentDialog {
                     return;
                 }
                 if (result.has("released") && result.get("released").getAsBoolean()) {
+                    releasedByServer[0] = true;
                     dialog.close();
                     released.run();
                     return;
@@ -158,23 +180,41 @@ public final class TakeawayPaymentDialog {
                 render.run();
             }));
         };
+        Runnable finishPaid = () -> {
+            if (!paidConfirmation(data[0]) || showing != dialog || customer.terminalSession() != visit) return;
+            if (busy[0] || receiptButton.isDisabled()) {
+                inactivity.playFromStart();
+                return;
+            }
+            inactivity.playFromStart();
+            refresh.accept(service.releaseTakeaway(session));
+        };
+        finish.setOnAction(event -> finishPaid.run());
+        inactivity.setOnFinished(event -> finishPaid.run());
         receiptButton.setOnAction(event -> {
             var current = data[0];
             if (current == null || !present(current, "receiptId")) return;
+            inactivity.stop();
             receiptButton.setDisable(true);
+            finish.setDisable(true);
             new com.roseroots.customer.services.api.RestPaymentClient(service)
                     .receipt(session, Ordering.canonicalId(current.get("receiptId").getAsString()))
                     .whenComplete((verified, failure) -> Platform.runLater(() -> {
-                        receiptButton.setDisable(false);
                         if (showing != dialog || customer.terminalSession() != visit) return;
-                        if (failure != null || !receiptMatches(current, verified)) {
-                            exportStatus.setText(messages.text("pay.receiptUnavailable"));
-                            return;
+                        try {
+                            if (failure != null || !receiptMatches(current, verified)) {
+                                exportStatus.setText(messages.text("pay.receiptUnavailable"));
+                                return;
+                            }
+                            exportStatus.setText("");
+                            var result = TakeawayReceiptPrint.save(verified, settings.brand().name(), messages,
+                                    customer.locale(), current.get("receiptProof").getAsString());
+                            if (!result) exportStatus.setText(messages.text("takeaway.pdfUnavailable"));
+                        } finally {
+                            receiptButton.setDisable(false);
+                            finish.setDisable(false);
+                            inactivity.playFromStart();
                         }
-                        exportStatus.setText("");
-                        var result = TakeawayReceiptPrint.save(verified, settings.brand().name(), messages,
-                                customer.locale(), current.get("receiptProof").getAsString());
-                        if (!result) exportStatus.setText(messages.text("takeaway.pdfUnavailable"));
                     }));
         });
         start.setOnAction(event -> refresh.accept(service.stageTakeaway(draft, quote.id())
@@ -196,11 +236,12 @@ public final class TakeawayPaymentDialog {
             } else refresh.accept(service.releaseTakeaway(session));
         });
         var poll = new Timeline(new KeyFrame(Duration.seconds(3), event -> {
-            if (!busy[0] && data[0] != null) refresh.accept(service.takeawayCheckout(session));
+            if (!busy[0] && !receiptButton.isDisabled() && data[0] != null) refresh.accept(service.takeawayCheckout(session));
         }));
         poll.setCycleCount(Timeline.INDEFINITE);
         dialog.setOnHidden(event -> {
             poll.stop();
+            inactivity.stop();
             showing = null;
         });
         render.run();

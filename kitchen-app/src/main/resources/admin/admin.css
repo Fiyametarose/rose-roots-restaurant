@@ -4,7 +4,7 @@
 
 .root {
     -fx-font-family: "Segoe UI";
-    -fx-font-size: 14px;
+    -fx-font-size: 16px;
     -fx-background-color: #f7f2e8;
     -fx-accent: #0f3d29;
     -fx-focus-color: #a77936;
@@ -31,12 +31,12 @@
     -fx-padding: 4 7;
 }
 .header-title, .field-label { -fx-font-weight: bold; }
-.header-title { -fx-font-size: 17px; }
+.header-title { -fx-font-size: 18px; }
 .admin-sidebar { -fx-padding: 20 12; }
 .brand, .login-brand { -fx-font-family: "Georgia"; -fx-font-size: 28px; }
 .brand { -fx-text-fill: #fffaf1; -fx-padding: 0 8; }
 .brand-caption { -fx-text-fill: #e6ca92; -fx-font-size: 11px; -fx-padding: 0 9 18 9; }
-.heading { -fx-font-family: "Georgia"; -fx-font-size: 34px; -fx-font-weight: bold; -fx-text-fill: #0f3d29; }
+.heading { -fx-font-family: "Georgia"; -fx-font-size: 28px; -fx-font-weight: bold; -fx-text-fill: #0f3d29; }
 .admin-page { -fx-padding: 24; -fx-background-color: #f7f2e8; }
 .scroll-pane { -fx-padding: 0; -fx-background-insets: 0; }
 .admin-workspace-scroll > .viewport { -fx-background-color: #f7f2e8; }
