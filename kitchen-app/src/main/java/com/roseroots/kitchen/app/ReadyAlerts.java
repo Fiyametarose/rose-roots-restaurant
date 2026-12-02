@@ -48,12 +48,30 @@ final class ReadyAlerts implements AutoCloseable {
     }
 
     void observe(List<Ticket> tickets, java.time.Instant asOf, boolean eligible, boolean waiter, Label notice) {
-        var changed = transitions.observe(tickets, asOf);
+        var changed = transitions.observe(tickets, asOf).stream()
+                .filter(change -> waiter || change.ticket().status() == Ticket.Status.READY).toList();
         if (!eligible || !enabled || changed.isEmpty()) return;
-        notice.setText(changed.size() == 1 ? changed.getFirst().displayReference() + " is ready."
-                : changed.size() + " orders are ready.");
-        if (sound || waiter && voice) changed.forEach(ticket ->
-                enqueue(null, waiter ? announcement(ticket) : null));
+        notice.setText(changed.stream().map(ReadyChange::message)
+                .collect(java.util.stream.Collectors.joining("\n")));
+        if (sound || waiter && voice) changed.forEach(change ->
+                enqueue(null, waiter ? change.speech() : null));
+    }
+
+    record ReadyChange(Ticket ticket, int portions) {
+        String message() {
+            if (ticket.status() == Ticket.Status.READY) return ticket.displayReference() + " is ready.";
+            return "Order " + ticket.displayReference() + " \u2014 " + portionText();
+        }
+
+        String speech() {
+            if (ticket.status() == Ticket.Status.READY) return announcement(ticket);
+            return portionText() + " Check the service queue.";
+        }
+
+        private String portionText() {
+            return portions + (portions == 1 ? " portion ready " : " portions ready ")
+                    + (ticket.type() == Ticket.Type.TAKEAWAY ? "for collection." : "to serve.");
+        }
     }
 
     void settings(Window owner) {
@@ -220,22 +238,33 @@ final class ReadyAlerts implements AutoCloseable {
 
     static final class ReadyTransitions {
         private static final int MAX_TRACKED = 4096;
-        private final LinkedHashMap<UUID, Ticket.Status> seen = new LinkedHashMap<>(16, 0.75f, true);
+        private record Progress(int prepared, boolean fullyReady) {}
+        private final LinkedHashMap<UUID, Progress> seen = new LinkedHashMap<>(16, 0.75f, true);
 
         private java.time.Instant previousSnapshot;
 
         void reset() { seen.clear(); previousSnapshot = null; }
 
-        List<Ticket> observe(List<Ticket> snapshot, java.time.Instant asOf) {
-            var changed = new java.util.ArrayList<Ticket>();
+        List<ReadyChange> observe(List<Ticket> snapshot, java.time.Instant asOf) {
+            var changed = new java.util.ArrayList<ReadyChange>();
             for (var ticket : snapshot) {
                 if (ticket.server() == null) continue;
                 var previous = seen.get(ticket.server().id());
-                if (previous != Ticket.Status.READY) {
-                    seen.put(ticket.server().id(), ticket.status());
-                    var occurred = ticket.server().readyAt();
-                    if (ticket.status() == Ticket.Status.READY && (previous != null
-                            || previousSnapshot != null && occurred != null && occurred.isAfter(previousSnapshot))) changed.add(ticket);
+                int ready = ticket.readyQuantity();
+                // Handoff moves ready units out of the queue without undoing preparation.
+                int prepared = ready + ticket.items().stream().mapToInt(Ticket.Item::handedOffQuantity).sum();
+                boolean fullyReady = ticket.status() == Ticket.Status.READY;
+                seen.put(ticket.server().id(), new Progress(previous == null ? prepared : Math.max(previous.prepared(), prepared),
+                        fullyReady || previous != null && previous.fullyReady()));
+                if (ready == 0) continue;
+                if (previous != null) {
+                    int newlyReady = Math.min(ready, prepared - previous.prepared());
+                    if (newlyReady > 0 || fullyReady && !previous.fullyReady()) {
+                        changed.add(new ReadyChange(ticket, Math.max(0, newlyReady)));
+                    }
+                } else if (previousSnapshot != null) {
+                    var occurred = fullyReady ? ticket.server().readyAt() : ticket.orderedAt().toInstant();
+                    if (occurred != null && occurred.isAfter(previousSnapshot)) changed.add(new ReadyChange(ticket, ready));
                 }
             }
             while (seen.size() > MAX_TRACKED) seen.pollFirstEntry();

@@ -49,12 +49,14 @@ public final class TicketCard extends VBox {
                 label(type + "  ·  Ordered " + ORDERED.format(ticket.orderedAt()), "metadata"));
         var activeItems = entry.items().stream().filter(item -> item.status() != Status.CANCELLED).toList();
         for (Item item : activeItems) {
-            VBox row = itemRow(item, advance == null || ticket.items().size() > 1 ? advanceItem : null);
+            VBox row = itemRow(item, entry.quantity(item), entry.lane() == null ? item.status() : entry.lane(),
+                    advance == null || ticket.items().size() > 1 ? advanceItem : null);
             itemRows.put(item.id(), row);
             getChildren().add(row);
         }
-        if (activeItems.stream().allMatch(item -> item.status() == Status.READY)) {
-            String ready = ticket.status() != Status.READY ? "Station work ready"
+        if (entry.lane() == Status.READY || entry.lane() == null
+                && activeItems.stream().allMatch(item -> item.status() == Status.READY)) {
+            String ready = ticket.status() != Status.READY ? "Portions ready for handoff"
                     : ticket.type() == Type.DINE_IN ? "Ready for table service" : "Ready for collection";
             getChildren().add(label(ready, "ready-note"));
         } else if (advance != null) {
@@ -79,7 +81,8 @@ public final class TicketCard extends VBox {
         updateElapsed(now);
     }
 
-    public void showPreparationActions(Card entry, com.roseroots.kitchen.service.http.SpringBootKitchenService service) {
+    public void showPreparationActions(Card entry, com.roseroots.kitchen.service.http.SpringBootKitchenService service,
+            java.util.Map<Long, java.util.concurrent.CompletableFuture<com.google.gson.JsonObject>> allocationReads) {
         var chef = service.signedInStaff();
         if (chef == null || !"CHEF".equals(chef.role())) return;
         getStyleClass().add("chef-ticket");
@@ -111,12 +114,12 @@ public final class TicketCard extends VBox {
                         + available + " unclaimed | " + ready + " ready | " + handedOff + " handed off", "metadata"));
                 var actions = new FlowPane(6, 4);
                 row.getChildren().add(actions);
-                if (item.actionable() && available > 0 && service.canPrepare(item)) {
+                if (entry.lane() == Status.RECEIVED && item.actionable() && available > 0 && service.canPrepare(item)) {
                     actions.getChildren().add(chefAction("Claim units", item, () ->
                             claim(row, service, item, allocated, available)));
                 }
-                if (progress != null && item.actionable()) {
-                    service.allocations(item).whenComplete((result, failure) -> javafx.application.Platform.runLater(() -> {
+                if (progress != null && (item.actionable() || entry.lane() == Status.READY)) {
+                    allocationReads.computeIfAbsent(item.id(), ignored -> service.allocations(item)).whenComplete((result, failure) -> javafx.application.Platform.runLater(() -> {
                         if (row.getScene() == null || chef != service.signedInStaff()) return;
                         if (failure != null) {
                             row.getChildren().add(label("Could not load your allocations. Open Details to retry.", "metadata"));
@@ -126,7 +129,13 @@ public final class TicketCard extends VBox {
                             var allocation = element.getAsJsonObject();
                             if (!chef.id().toString().equals(allocation.get("chefId").getAsString())) continue;
                             String status = allocation.get("status").getAsString();
-                            if ("RELEASED".equals(status)) continue;
+                            String laneStatus = switch (entry.lane()) {
+                                case RECEIVED -> "CLAIMED";
+                                case PREPARING -> "PREPARING";
+                                case READY -> "READY";
+                                default -> "";
+                            };
+                            if (!laneStatus.equals(status)) continue;
                             int units = allocation.get("quantity").getAsInt();
                             var own = new FlowPane(6, 4, label("You | " + units + " " + status.toLowerCase(Locale.ROOT), "metadata"));
                             if ("CLAIMED".equals(status)) {
@@ -221,13 +230,17 @@ public final class TicketCard extends VBox {
     }
 
     public static VBox itemRow(Item item, Consumer<Item> advance) {
-        Label name = label(item.quantity() + " × " + item.name(), "item-name");
+        return itemRow(item, item.quantity(), item.status(), advance);
+    }
+
+    private static VBox itemRow(Item item, int quantity, Status lane, Consumer<Item> advance) {
+        Label name = label(quantity + " × " + item.name(), "item-name");
         name.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(name, Priority.ALWAYS);
         HBox row = new HBox(5, name);
         row.setAlignment(Pos.CENTER_LEFT);
-        String preparation = item.status().label;
-        if (item.status() == Status.RECEIVED && item.server() != null) {
+        String preparation = lane.label;
+        if (lane == Status.RECEIVED && item.server() != null) {
             if (!item.server().cleared()) preparation = "Allergy hold";
             else if (item.server().chefName() != null) preparation = "Claimed by " + item.server().chefName();
         }

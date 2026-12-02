@@ -171,8 +171,9 @@ public final class LiveBoard extends VBox {
                 summaryCounts.get(status).setText(Long.toString(count)));
         active.setText(Integer.toString(tickets.size()));
         delayedTotal.setText(Long.toString(tickets.stream().filter(ticket -> ticket.delayedAt(now)).count()));
-        readyCaption.setText(station == null ? "All order items ready" : "Station items ready");
+        readyCaption.setText(service.local() && station == null ? "All order items ready" : "Portions ready for handoff");
         cards.clear();
+        var allocationReads = new java.util.HashMap<Long, java.util.concurrent.CompletableFuture<com.google.gson.JsonObject>>();
         for (Status status : Status.LANES) {
             var entries = columns.get(status);
             VBox list = lists.get(status);
@@ -200,7 +201,7 @@ public final class LiveBoard extends VBox {
                     }
                 } : null, sharedOverview ? null : () -> openDetails.accept(entry.ticket().id()));
                 if (service instanceof com.roseroots.kitchen.service.http.SpringBootKitchenService remote)
-                    card.showPreparationActions(entry, remote);
+                    card.showPreparationActions(entry, remote, allocationReads);
                 cards.add(card);
                 list.getChildren().add(card);
             }

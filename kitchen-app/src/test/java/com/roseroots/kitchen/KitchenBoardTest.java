@@ -336,6 +336,38 @@ class KitchenBoardTest {
         return service.activeTickets().stream().filter(ticket -> ticket.id() == id).findFirst().orElseThrow();
     }
 
+    @Test
+    void connectedBoardShowsOnlyTheUnitsInEachLaneWithTheOriginalLineIdentity() {
+        var id = java.util.UUID.randomUUID();
+        var progress = new Ticket.QuantityProgress(3, 0, 3, 0, 4, 4);
+        var pilau = new Ticket.Item(10, "Pilau", 7, Station.HOT, "", "", "", "", Status.PREPARING,
+                new Ticket.ServerItem(id, 4, "NOT_REQUIRED", false, null, null, null, progress));
+        var tilapia = new Ticket.Item(20, "Tilapia", 2, Station.COLD, "", "", "", "", Status.PREPARING);
+        var held = new Ticket.Item(30, "Tilapia", 1, Station.COLD, "", "", "Fish", "", Status.RECEIVED,
+                new Ticket.ServerItem(java.util.UUID.randomUUID(), 1, "PENDING_ALLERGY_REVIEW", true));
+        var order = new Ticket(6, Ticket.Type.DINE_IN, "Table 01", NOW, null, List.of(),
+                List.of(pilau, tilapia, held), null,
+                new Ticket.ServerOrder(id, id, 5, Status.PREPARING, false, false, "", null, "#6"));
+
+        var columns = KitchenBoard.columns(List.of(order), null, NOW);
+        var waiting = columns.get(Status.RECEIVED).getFirst();
+        var preparing = columns.get(Status.PREPARING).getFirst();
+        var ready = columns.get(Status.READY).getFirst();
+        assertEquals(List.of(pilau, held), waiting.items());
+        assertEquals(List.of(tilapia), preparing.items());
+        assertEquals(List.of(pilau), ready.items());
+        assertEquals(4, waiting.quantity(pilau));
+        assertEquals(3, ready.quantity(pilau));
+        assertEquals(1, waiting.quantity(held));
+        assertFalse(held.actionable());
+        assertSame(order, waiting.ticket());
+        assertSame(order, ready.ticket());
+        assertSame(pilau, ready.items().getFirst());
+        var cold = KitchenBoard.columns(List.of(order), Station.COLD, NOW);
+        assertTrue(cold.get(Status.READY).isEmpty());
+        assertEquals(List.of(held), cold.get(Status.RECEIVED).getFirst().items());
+    }
+
     private static List<Long> ids(List<KitchenBoard.Card> cards) {
         return cards.stream().map(card -> card.ticket().id()).toList();
     }

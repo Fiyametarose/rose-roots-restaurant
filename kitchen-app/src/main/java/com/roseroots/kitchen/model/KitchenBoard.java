@@ -17,7 +17,25 @@ public final class KitchenBoard {
 
     private KitchenBoard() {}
 
-    public record Card(Ticket ticket, List<Item> items, Station station) {}
+    public record Card(Ticket ticket, List<Item> items, Station station, Status lane) {
+        public int quantity(Item item) {
+            return lane == null ? item.quantity() : laneQuantity(item, lane);
+        }
+    }
+
+    private static int laneQuantity(Item item, Status lane) {
+        if (!Status.LANES.contains(item.status())) return 0;
+        if (item.server() == null || !item.server().cleared() || item.server().quantityProgress() == null) {
+            return item.status() == lane ? item.quantity() : 0;
+        }
+        var progress = item.server().quantityProgress();
+        return switch (lane) {
+            case RECEIVED -> progress.outstanding() - progress.preparing();
+            case PREPARING -> progress.preparing();
+            case READY -> progress.ready();
+            default -> 0;
+        };
+    }
 
     public static Map<Status, List<Card>> columns(List<Ticket> tickets, Station station,
                                                   OffsetDateTime now) {
@@ -26,6 +44,11 @@ public final class KitchenBoard {
 
     public static Map<Status, List<Card>> columns(List<Ticket> tickets, Station station, OffsetDateTime now,
                                                   java.util.function.Predicate<Item> visible) {
+        return columns(tickets, station, now, visible, true);
+    }
+
+    private static Map<Status, List<Card>> columns(List<Ticket> tickets, Station station, OffsetDateTime now,
+            java.util.function.Predicate<Item> visible, boolean splitConnected) {
         var columns = new EnumMap<Status, List<Card>>(Status.class);
         for (Status status : Status.LANES) {
             columns.put(status, new ArrayList<>());
@@ -35,12 +58,17 @@ public final class KitchenBoard {
                     .filter(visible)
                     .filter(item -> station == null || item.station() == station)
                     .toList();
-            if (!items.isEmpty()) {
+            if (splitConnected && ticket.server() != null) {
+                for (Status lane : Status.LANES) {
+                    var matching = items.stream().filter(item -> laneQuantity(item, lane) > 0).toList();
+                    if (!matching.isEmpty()) columns.get(lane).add(new Card(ticket, matching, station, lane));
+                }
+            } else if (!items.isEmpty()) {
                 Status status = station == null ? ticket.status() : Ticket.statusOf(items);
                 if (!Status.LANES.contains(status)) {
                     continue;
                 }
-                columns.get(status).add(new Card(ticket, items, station));
+                columns.get(status).add(new Card(ticket, items, station, null));
             }
         }
         Comparator<Card> oldest = Comparator.comparing(Card::ticket, OLDEST);
@@ -54,7 +82,7 @@ public final class KitchenBoard {
     public record StationQueue(List<Card> cards, Map<Status, Long> counts) {}
 
     public static StationQueue stationQueue(List<Ticket> tickets, Station station, OffsetDateTime now) {
-        var columns = columns(tickets, java.util.Objects.requireNonNull(station), now);
+        var columns = columns(tickets, java.util.Objects.requireNonNull(station), now, item -> true, false);
         var cards = new ArrayList<Card>();
         var counts = new EnumMap<Status, Long>(Status.class);
         for (Status status : Status.LANES) {
