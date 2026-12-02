@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.security.KeyStore;
 import java.time.*;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -66,6 +67,13 @@ class ConnectedRestTest {
             assertEquals(fixture.dish, dish.id());
             assertEquals(fixture.option, dish.customizationGroups().getFirst().choices().getFirst().id());
             assertFalse(dish.safety().allergenDataComplete());
+            var arabic = Locale.forLanguageTag("ar");
+            assertEquals("الأطباق الرئيسية", catalog.category(fixture.category).name().in(arabic));
+            assertEquals("دورو وات", dish.name().in(arabic));
+            assertEquals("يخنة الدجاج", dish.description().in(arabic));
+            assertEquals("دجاج", dish.ingredients().getFirst().in(arabic));
+            assertEquals("إضافات", dish.customizationGroups().getFirst().name().in(arabic));
+            assertEquals("زبادي", dish.customizationGroups().getFirst().choices().getFirst().name().in(arabic));
 
             var input = new Ordering.Line(UUID.fromString(fixture.line), dish.id(), 2, Map.of(fixture.group, Set.of(fixture.option)),
                     new AllergyDeclaration(true, Set.of(), ""), "Less oil");
@@ -224,6 +232,7 @@ class ConnectedRestTest {
         final String session;
         final String line;
         final String dish;
+        final String category = "00000000-0000-4000-8000-000000000099";
         final String group;
         final String option;
         final Map<String, JsonObject> committed = new ConcurrentHashMap<>();
@@ -367,6 +376,7 @@ class ConnectedRestTest {
                         send(http, opens.getAndIncrement() == 0 ? 201 : 200, sessionBody.toString(), "application/json");
                     }
                     case "menu" -> send(http, 200, catalog(), "application/json");
+                    case "menu-translations" -> send(http, 200, translations().toString(), "application/json");
                     case "assistance" -> {
                         var payload = body(http);
                         if (!session.equals(payload.get("sessionId").getAsString())
@@ -508,12 +518,40 @@ class ConnectedRestTest {
 
         private String catalog() {
             return """
-                    {"currency":"KES","categories":[{"id":"00000000-0000-4000-8000-000000000099","parentId":null,"name":"Mains"}],
-                     "items":[{"id":"%s","categoryId":"00000000-0000-4000-8000-000000000099","name":"Doro Wat",
+                    {"currency":"KES","categories":[{"id":"%s","parentId":null,"name":"Mains"}],
+                     "items":[{"id":"%s","categoryId":"%s","name":"Doro Wat",
                      "description":"Chicken stew","price":1450.00,"cuisine":"ETHIOPIAN","allergens":["EGGS"],"dietaryTags":[],
                      "ingredients":["Chicken"],"availability":"AVAILABLE","customizationGroups":[{"id":"%s","name":"Extras",
                      "selection":"EXTRA","minimum":0,"maximum":1,"choices":[{"id":"%s","name":"Yogurt","priceAdjustment":120}]}]}]}
-                    """.formatted(dish, group, option);
+                    """.formatted(category, dish, category, group, option);
+        }
+
+        private JsonObject translations() {
+            var rows = new com.google.gson.JsonArray();
+            var category = new JsonObject();
+            category.addProperty("targetType", "CATEGORY");
+            category.addProperty("targetId", this.category);
+            category.addProperty("locale", "ar");
+            category.addProperty("name", "الأطباق الرئيسية");
+            category.addProperty("description", "");
+            category.addProperty("version", 1);
+            rows.add(category);
+            var content = new JsonObject();
+            content.addProperty("ingredient/Chicken", "دجاج");
+            content.addProperty("customization/" + group, "إضافات");
+            content.addProperty("choice/" + group + "/" + option, "زبادي");
+            var item = new JsonObject();
+            item.addProperty("targetType", "DISH");
+            item.addProperty("targetId", dish);
+            item.addProperty("locale", "ar");
+            item.addProperty("name", "دورو وات");
+            item.addProperty("description", "يخنة الدجاج");
+            item.add("content", content);
+            item.addProperty("version", 1);
+            rows.add(item);
+            var response = new JsonObject();
+            response.add("translations", rows);
+            return response;
         }
 
         private static JsonObject body(HttpExchange http) throws IOException {

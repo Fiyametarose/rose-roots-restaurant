@@ -23,13 +23,13 @@ import java.util.concurrent.CompletionStage;
 /** Sample metadata and prices for exercising the customer UI locally. */
 public final class MockMenuService implements MenuService {
     private static final MenuCatalog CATALOG = new MenuCatalog(List.of(
-            category("starters", null, "Starters", "مقبلات", "መክሰስ"),
-            category("main-courses", null, "Main Courses", "الأطباق الرئيسية", "ዋና ምግቦች"),
-            category("desserts", null, "Desserts", "حلويات", "ጣፋጭ ምግቦች"),
-            category("drinks", null, "Drinks", "مشروبات", "መጠጦች"),
-            category("hot-drinks", "drinks", "Hot Drinks", "مشروبات ساخنة", "ትኩስ መጠጦች"),
-            category("cold-drinks", "drinks", "Cold Drinks", "مشروبات باردة", "ቀዝቃዛ መጠጦች"),
-            category("shakes", "drinks", "Shakes", "ميلك شيك", "ሚልክሼክ")),
+            category("starters", null, "Starters", "مقبلات", "መክሰስ", "Vitafunwa"),
+            category("main-courses", null, "Main Dishes", "الأطباق الرئيسية", "ዋና ምግቦች", "Vyakula Vikuu"),
+            category("desserts", null, "Desserts", "حلويات", "ጣፋጭ ምግቦች", "Vitindamlo"),
+            category("drinks", null, "Beverages", "المشروبات", "መጠጦች", "Vinywaji"),
+            category("hot-drinks", "drinks", "Hot Drinks", "مشروبات ساخنة", "ትኩስ መጠጦች", "Vinywaji vya Moto"),
+            category("cold-drinks", "drinks", "Cold Drinks", "مشروبات باردة", "ቀዝቃዛ መጠጦች", "Vinywaji Baridi"),
+            category("shakes", "drinks", "Shakes", "ميلك شيك", "ሚልክሼክ", "Shakes")),
             List.of(
                     item("doro-wat", "main-courses", Cuisine.ETHIOPIAN, "Doro Wat",
                             "Slow-cooked chicken and egg in a rich berbere sauce.",
@@ -186,8 +186,9 @@ public final class MockMenuService implements MenuService {
         return CompletableFuture.completedFuture(visibleCatalog);
     }
 
-    private static MenuCategory category(String id, String parent, String name, String arabic, String amharic) {
-        return new MenuCategory(id, parent, new LocalizedText(name, Map.of("ar", arabic, "am", amharic)));
+    private static MenuCategory category(String id, String parent, String name, String arabic, String amharic, String kiswahili) {
+        return new MenuCategory(id, parent, new LocalizedText(name,
+                Map.of("ar", arabic, "am", amharic, "sw", kiswahili)));
     }
 
     private static MenuItem item(String id, String category, Cuisine cuisine, String name,

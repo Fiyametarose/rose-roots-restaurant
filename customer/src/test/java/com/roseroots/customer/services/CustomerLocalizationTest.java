@@ -26,8 +26,11 @@ class CustomerLocalizationTest {
             }
             var messages = new Messages(Locale.forLanguageTag(language));
             for (var key : new String[]{"confirm.allergyBlocked", "assistance.connection.error",
-                    "orders.status.collected", "review.kitchenPrivacy"}) {
-                assertNotEquals(english.getProperty(key), messages.text(key));
+                    "orders.status.collected", "review.kitchenPrivacy", "welcome.heading",
+                    "service.dineIn", "service.dineIn.description", "service.takeaway",
+                    "service.takeaway.description", "menu.heading", "catalog.search",
+                    "custom.title", "orders.title", "review.title"}) {
+                assertNotEquals(english.getProperty(key), messages.text(key), language + " " + key);
             }
         }
     }
@@ -41,6 +44,13 @@ class CustomerLocalizationTest {
         var locale = Locale.forLanguageTag("sw-KE");
         assertEquals("Chai", name.in(locale));
         assertEquals("Served hot", description.in(locale));
+        assertEquals("Fallback", new com.roseroots.customer.models.LocalizedText("Fallback",
+                java.util.Map.of("sw", "  ")).in(locale));
+        var catalog = new com.roseroots.customer.services.mock.MockMenuService().loadCatalog().toCompletableFuture().join();
+        assertEquals("Main Dishes", catalog.category("main-courses").name().in(Locale.ENGLISH));
+        assertEquals("الأطباق الرئيسية", catalog.category("main-courses").name().in(Locale.forLanguageTag("ar")));
+        assertEquals("Vinywaji vya Moto", catalog.category("hot-drinks").name().in(locale));
+        assertEquals("Vinywaji Baridi", catalog.category("cold-drinks").name().in(locale));
     }
 
     @Test void ArabicDirectionDoesNotLeakWhenSwitchingLanguage() {

@@ -13,7 +13,10 @@ public record LocalizedText(String english, Map<String, String> translations) {
     }
 
     public String in(Locale locale) {
-        return translations.getOrDefault(locale.toLanguageTag(),
-                translations.getOrDefault(locale.getLanguage(), english));
+        String exact = translations.get(locale.toLanguageTag());
+        if (exact != null && !exact.isBlank()) return exact;
+        String language = translations.get(locale.getLanguage());
+        if (language != null && !language.isBlank()) return language;
+        return english == null || english.isBlank() ? "" : english;
     }
 }

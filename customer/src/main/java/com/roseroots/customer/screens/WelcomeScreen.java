@@ -43,8 +43,10 @@ public final class WelcomeScreen extends BorderPane {
                          Consumer<ServiceMode> onServiceSelected) {
         this.settings = settings;
         getStyleClass().add("welcome-screen");
-        widthProperty().addListener((property, previous, current) ->
-                pseudoClassStateChanged(COMPACT, current.doubleValue() < 670));
+        Runnable updateCompact = () ->
+                pseudoClassStateChanged(COMPACT, widthProperty().get() < 670 || heightProperty().get() < 590);
+        widthProperty().addListener((property, previous, current) -> updateCompact.run());
+        heightProperty().addListener((property, previous, current) -> updateCompact.run());
         var hero = image("welcome-hero");
         hero.fitWidthProperty().bind(widthProperty().multiply(.295));
         hero.fitHeightProperty().bind(heightProperty());

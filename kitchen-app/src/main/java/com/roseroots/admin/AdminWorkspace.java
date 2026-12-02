@@ -67,6 +67,8 @@ public final class AdminWorkspace {
         window.initModality(Modality.WINDOW_MODAL);
         window.getProperties().put(AdminWorkspace.class, true);
         window.setTitle("Rose & Roots | Admin Panel");
+        window.getIcons().setAll(new javafx.scene.image.Image(java.util.Objects.requireNonNull(
+                getClass().getResource("/admin/rose-mark.png")).toExternalForm()));
         window.setMinWidth(760);
         window.setMinHeight(420);
         Scene scene = new Scene(root, 1260, 780);

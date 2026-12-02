@@ -76,7 +76,9 @@ public final class MenuSearch {
     private static boolean excludesAllergens(MenuItem item, Set<Allergen> exclusions) {
         var safety = item.safety();
         // Connected verification describes recorded data. The menu filter cannot assess a selected configuration.
-        return exclusions.isEmpty() || (safety.status() == null && safety.allergenDataComplete()
+        boolean verifiedData = safety.allergenDataComplete()
+                && (safety.status() == null || safety.status() == MenuItem.SafetyStatus.VERIFIED);
+        return exclusions.isEmpty() || (verifiedData
                 && Collections.disjoint(exclusions, safety.contains())
                 && Collections.disjoint(exclusions, safety.possibleCrossContact()));
     }
