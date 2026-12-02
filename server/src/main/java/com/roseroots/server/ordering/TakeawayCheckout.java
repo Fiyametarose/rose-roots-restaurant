@@ -142,11 +142,11 @@ class TakeawayCheckout {
         boolean waiter = actor != null && "WAITER".equals(actor.staffRole());
         var query = jdbc.sql("""
                 SELECT r.item_id, r.amount_minor, i.pricing->>'name', s.pickup_reference,
-                    r.returned_at,r.returned_name,r.returned_role
+                    r.returned_at,r.returned_name,r.returned_role,p.method,r.return_reason
                 FROM takeaway_refund r JOIN accepted_order_item i ON i.id=r.item_id
                 JOIN accepted_order o ON o.id=i.order_id JOIN dining_session s ON s.id=o.session_id
                 JOIN payment_attempt p ON p.id=r.payment_id
-                WHERE p.method='CASH'
+                WHERE p.method IN ('CASH','MPESA') AND p.status='SUCCEEDED'
                 """ + (actor == null ? "" : " AND r.returned_at IS NULL AND s.restaurant_id=:restaurant")
                 + (waiter ? " AND EXISTS (SELECT 1 FROM staff_account a WHERE a.id=:staff AND "
                         + StaffDuty.VISIT_COVERAGE + ")" : "") + " ORDER BY (r.returned_at IS NOT NULL),r.created_at,r.item_id LIMIT 200");
@@ -157,29 +157,52 @@ class TakeawayCheckout {
                 .put("dish", row.getString(3)).put("pickupReference", row.getString(4))
                 .put("returnedAt", row.getObject(5, java.time.OffsetDateTime.class) == null ? null
                         : row.getObject(5, java.time.OffsetDateTime.class).toInstant().toString())
-                .put("returnedBy", row.getString(6)).put("returnedRole", row.getString(7))).list().forEach(result::add);
+                .put("returnedBy", row.getString(6)).put("returnedRole", row.getString(7))
+                .put("originalMethod", row.getString(8)).put("reason", row.getString(9))).list().forEach(result::add);
         return result;
     }
 
+    private record RefundScope(UUID session, String method, long amount, long bill, UUID payment) {}
+
     @Transactional
-    public ObjectNode returnCash(Actor actor, String manager, UUID item) {
-        UUID session = jdbc.sql("""
-                SELECT s.id FROM takeaway_refund r JOIN accepted_order_item i ON i.id=r.item_id
+    public ObjectNode returnCash(Actor actor, String manager, UUID item, String reason, boolean confirmed) {
+        var refund = jdbc.sql("""
+                SELECT s.id,p.method,r.amount_minor,p.amount_minor,p.id FROM takeaway_refund r JOIN accepted_order_item i ON i.id=r.item_id
                 JOIN accepted_order o ON o.id=i.order_id JOIN dining_session s ON s.id=o.session_id
                 JOIN payment_attempt p ON p.id=r.payment_id
-                WHERE r.item_id=:item AND p.method='CASH'
+                JOIN takeaway_checkout t ON t.payment_id=p.id AND t.accepted_order_id=o.id AND t.session_id=s.id
+                JOIN payment_receipt pr ON pr.payment_id=p.id AND pr.session_id=s.id
+                WHERE r.item_id=:item AND p.method IN ('CASH','MPESA') AND p.status='SUCCEEDED'
+                  AND i.preparation_status='CANCELLED'
                 """ + (actor == null ? "" : " AND s.restaurant_id=:restaurant") + " FOR UPDATE OF s")
                 .param("item", item).params(actor == null ? java.util.Map.of() : java.util.Map.of("restaurant", actor.restaurantId()))
-                .query(UUID.class).optional().orElseThrow(OrderingProblem::missing);
+                .query((row,n) -> new RefundScope(row.getObject(1, UUID.class), row.getString(2), row.getLong(3),
+                        row.getLong(4), row.getObject(5, UUID.class))).optional().orElseThrow(OrderingProblem::missing);
+        UUID session = refund.session();
         String role = actor == null ? "MANAGER" : actor.staffRole();
         if ("WAITER".equals(role)) StaffDuty.requireWaiter(jdbc, actor.staffId(), actor.restaurantId(), session);
         String name = actor == null ? manager : jdbc.sql("SELECT username FROM staff_account WHERE id=:staff")
                 .param("staff", actor.staffId()).query(String.class).single();
+        if ("MPESA".equals(refund.method()) && (!confirmed || reason == null || reason.isBlank())) {
+            throw bad("Confirm that cash was handed over and record a reason.");
+        }
+        if (jdbc.sql("SELECT returned_at IS NOT NULL FROM takeaway_refund WHERE item_id=:id")
+                .param("id", item).query(Boolean.class).single()) {
+            throw conflict("REFUND_ALREADY_RETURNED", "This cash refund was already recorded.");
+        }
+        long alreadyReturned = jdbc.sql("""
+                SELECT coalesce(sum(amount_minor),0) FROM takeaway_refund WHERE payment_id=:payment AND returned_at IS NOT NULL
+                """).param("payment", refund.payment()).query(Long.class).single();
+        // Refund only the original item amounts. M-Pesa rounding stays on the immutable charge.
+        if (alreadyReturned > refund.bill() || refund.amount() > refund.bill() - alreadyReturned) {
+            throw conflict("REFUND_LIMIT_EXCEEDED", "The payout would exceed the original bill.");
+        }
         int updated = jdbc.sql("""
-                UPDATE takeaway_refund SET returned_at=now(),returned_by=:staff,returned_name=:name,returned_role=:role
+                UPDATE takeaway_refund SET returned_at=now(),returned_by=:staff,returned_name=:name,returned_role=:role,
+                    return_reason=:reason
                 WHERE item_id=:item AND returned_at IS NULL
                 """).param("item", item).param("staff", actor == null ? null : actor.staffId())
-                .param("name", name).param("role", role).update();
+                .param("name", name).param("role", role).param("reason", reason).update();
         if (updated == 0) throw conflict("REFUND_ALREADY_RETURNED", "This cash refund was already recorded.");
         Payments.autoClose(jdbc, session);
         return jdbc.sql("SELECT amount_minor,returned_at FROM takeaway_refund WHERE item_id=:item")

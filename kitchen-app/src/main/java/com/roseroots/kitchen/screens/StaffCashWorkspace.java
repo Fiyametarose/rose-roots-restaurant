@@ -78,21 +78,18 @@ public final class StaffCashWorkspace extends VBox {
     }
 
     private VBox refundCard(JsonObject refund) {
-        String summary = "Refund due | " + refund.get("pickupReference").getAsString() + " | "
+        boolean mpesa = refund.has("originalMethod") && "MPESA".equals(refund.get("originalMethod").getAsString());
+        String summary = (mpesa ? "M-Pesa cash payout due | " : "Refund due | ") + refund.get("pickupReference").getAsString() + " | "
                 + refund.get("dish").getAsString() + " | " + CashCollectionDialog.money(refund.get("amountMinor").getAsLong());
         var label = new Label(summary);
         label.setWrapText(true);
-        var action = new Button("Confirm cash returned");
+        var action = new Button(mpesa ? "Refund in Cash" : "Confirm cash returned");
         action.setDisable("WAITER".equals(service.signedInStaff().role()) && !service.waiterOnDuty());
         action.setOnAction(event -> {
-            var confirm = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
-                    summary + "\nConfirm only after physically returning the exact amount.",
-                    javafx.scene.control.ButtonType.CANCEL, javafx.scene.control.ButtonType.OK);
-            confirm.initOwner(getScene().getWindow());
-            com.roseroots.kitchen.components.StaffDialogs.theme(confirm);
-            if (confirm.showAndWait().orElse(javafx.scene.control.ButtonType.CANCEL) != javafx.scene.control.ButtonType.OK) return;
+            var confirmation = com.roseroots.kitchen.components.CashRefundDialog.confirm(getScene().getWindow(), summary, mpesa);
+            if (confirmation.isEmpty()) return;
             action.setDisable(true);
-            service.returnTakeawayCash(refund.get("itemId").getAsString()).whenComplete((result, failure) -> Platform.runLater(() -> {
+            service.returnTakeawayCash(refund.get("itemId").getAsString(), confirmation.get()).whenComplete((result, failure) -> Platform.runLater(() -> {
                 if (failure != null) status.setText("Refund could not be confirmed. Check the latest record.");
                 load();
             }));

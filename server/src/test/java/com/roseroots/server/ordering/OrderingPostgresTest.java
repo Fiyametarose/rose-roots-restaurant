@@ -2644,10 +2644,40 @@ class OrderingPostgresTest {
             String order = confirmed.path("orderId").asText();
             var item = get(terminal, "/orders/" + order, 200).at("/lines/1/id").asText();
             json(review(CHEF_TOKEN, item, "DECLINE", 1), 200);
-            problem(send(HANDOFF_TOKEN, "POST", "/kitchen/takeaway-refunds/" + item, object(), null), 404, "NOT_FOUND");
+            var refundPath = "/kitchen/takeaway-refunds/" + item;
+            var payout = object().put("reason", "Allergy rejection: cash handed to guest").put("cashHandedOver", true);
             assertEquals(21025, get(terminal, path, 200).path("refundDueMinor").asLong());
-            assertEquals(0, db.sql("SELECT count(*) FROM takeaway_refund WHERE item_id=CAST(:id AS uuid) AND returned_at IS NOT NULL")
-                    .param("id", item).query(Integer.class).single());
+            assertEquals(403, send(CHEF_TOKEN, "POST", refundPath, payout, null).statusCode());
+            problem(send(HANDOFF_TOKEN, "POST", refundPath, object(), null), 400, "BAD_REQUEST");
+            problem(send(HANDOFF_TOKEN, "POST", refundPath, payout.deepCopy().put("cashHandedOver", false), null),
+                    400, "BAD_REQUEST");
+            db.sql("UPDATE takeaway_refund SET amount_minor=42051 WHERE item_id=CAST(:id AS uuid)").param("id", item).update();
+            problem(send(HANDOFF_TOKEN, "POST", refundPath, payout, null), 409, "REFUND_LIMIT_EXCEEDED");
+            db.sql("UPDATE takeaway_refund SET amount_minor=21025 WHERE item_id=CAST(:id AS uuid)").param("id", item).update();
+            var payoutOne = client.sendAsync(http(HANDOFF_TOKEN, "POST", refundPath, payout, null), HttpResponse.BodyHandlers.ofString());
+            var payoutTwo = client.sendAsync(http(HANDOFF_TOKEN, "POST", refundPath, payout, null), HttpResponse.BodyHandlers.ofString());
+            assertEquals(java.util.List.of(200, 409), java.util.stream.Stream.of(payoutOne.join(), payoutTwo.join())
+                    .map(HttpResponse::statusCode).sorted().toList());
+            problem(send(HANDOFF_TOKEN, "POST", refundPath, payout, null), 409, "REFUND_ALREADY_RETURNED");
+            assertEquals(0, get(terminal, path, 200).path("refundDueMinor").asLong());
+            assertEquals(receipt, get(terminal, "/sessions/" + session + "/receipts/" + confirmed.path("receiptId").asText(), 200));
+            try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
+                managerLogin(manager);
+                var detail = json(manager.send(request("/admin/orders/" + order, null).GET().build(),
+                        HttpResponse.BodyHandlers.ofString()), 200);
+                var refund = detail.path("payments").valueStream().filter(entry -> "REFUND".equals(entry.path("kind").asText()))
+                        .findFirst().orElseThrow();
+                assertEquals(item, refund.path("id").asText());
+                assertEquals(payment, refund.path("reference").asText());
+                assertEquals("CASH", refund.path("method").asText());
+                assertEquals("WAITER", refund.at("/cash/role").asText());
+                assertEquals(payout.path("reason").asText(), refund.path("refundReason").asText());
+                var report = json(manager.send(request("/admin/orders?q=" + order + "&paymentMethod=MPESA", null)
+                        .GET().build(), HttpResponse.BodyHandlers.ofString()), 200).path("summary");
+                assertEquals(42100, report.path("confirmedSalesMinor").asLong());
+                assertEquals(21025, report.path("cashRefundsMinor").asLong());
+                assertEquals(21075, report.path("netRevenueMinor").asLong());
+            }
             assertEquals(1, db.sql("SELECT count(*) FROM accepted_order WHERE session_id=CAST(:id AS uuid)")
                     .param("id", session).query(Integer.class).single());
             assertEquals(1, db.sql("SELECT count(*) FROM payment_receipt WHERE payment_id=CAST(:id AS uuid)")

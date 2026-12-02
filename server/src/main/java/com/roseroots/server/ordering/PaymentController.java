@@ -111,8 +111,8 @@ class PaymentController {
     }
 
     @PostMapping("/kitchen/takeaway-refunds/{item}")
-    ResponseEntity<String> returnCash(@AuthenticationPrincipal Actor actor, @PathVariable("item") String item) {
-        return response(200, takeaway.returnCash(actor, null, id(item)));
+    ResponseEntity<String> returnCash(@AuthenticationPrincipal Actor actor, @PathVariable("item") String item, HttpServletRequest request) {
+        return confirmCashRefund(actor, null, item, request);
     }
 
     @GetMapping("/admin/takeaway-refunds")
@@ -121,8 +121,26 @@ class PaymentController {
     }
 
     @PostMapping("/admin/takeaway-refunds/{item}")
-    ResponseEntity<String> managerReturnCash(Principal manager, @PathVariable("item") String item) {
-        return response(200, takeaway.returnCash(null, manager.getName(), id(item)));
+    ResponseEntity<String> managerReturnCash(Principal manager, @PathVariable("item") String item,
+                                             HttpServletRequest request) {
+        return confirmCashRefund(null, manager.getName(), item, request);
+    }
+
+    private ResponseEntity<String> confirmCashRefund(Actor actor, String manager, String item, HttpServletRequest request) {
+        String reason = null;
+        boolean confirmed = false;
+        if (request.getContentLengthLong() != 0) {
+            var input = body(request);
+            if (input != null && !(input.isObject() && input.isEmpty())) {
+                fields(input, "reason", "cashHandedOver");
+                reason = text(input, "reason", 240).strip();
+                if (reason.isBlank() || !input.path("cashHandedOver").isBoolean()) {
+                    throw OrderingProblem.bad("A payout reason and cash confirmation are required.");
+                }
+                confirmed = input.path("cashHandedOver").booleanValue();
+            }
+        }
+        return response(200, takeaway.returnCash(actor, manager, id(item), reason, confirmed));
     }
 
     @GetMapping("/sessions/{id}/payable-balance")

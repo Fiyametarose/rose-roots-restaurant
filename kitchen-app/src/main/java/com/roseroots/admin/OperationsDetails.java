@@ -126,12 +126,13 @@ final class OperationsDetails extends VBox {
     }
 
     private Node payment(JsonObject transaction) {
-        var facts = new VBox(8, label("MPESA".equals(text(transaction, "method")) ? "M-Pesa (sandbox)"
+        boolean refund = "REFUND".equals(text(transaction, "kind"));
+        var facts = new VBox(8, label(refund ? "Cash refund" : "MPESA".equals(text(transaction, "method")) ? "M-Pesa (sandbox)"
                         : state(text(transaction, "method")), "catalog-emphasis"),
                 fields(entry("State", state(text(transaction, "status"))),
                 entry("Transaction type", state(text(transaction, "kind"))),
                 entry("Amount", amount(transaction, "amountMinor", currency)),
-                entry("Internal payment ID", value(transaction, "id")),
+                entry(refund ? "Cash payout ID" : "Internal payment ID", value(transaction, "id")),
                 entry("Table / pickup", value(order, "serviceReference")),
                 entry("Timestamp", timestamp(transaction, "timestamp")),
                 entry("Associated order", value(transaction, "orderId")),
@@ -147,7 +148,11 @@ final class OperationsDetails extends VBox {
             }
         }
         var cash = object(transaction, "cash");
-        if (cash != null) {
+        if (refund && cash != null) {
+            facts.getChildren().add(fields(entry("Original payment ID", value(transaction, "reference")),
+                    entry("Paid out by", value(cash, "collector")), entry("Staff role", value(cash, "role")),
+                    entry("Payout reason", value(transaction, "refundReason"))));
+        } else if (cash != null) {
             facts.getChildren().add(fields(entry("Collected by", value(cash, "collector")),
                     entry("Collector role", value(cash, "role")), entry("Collected at", timestamp(cash, "collectedAt")),
                     entry("Cash received", amount(cash, "receivedMinor", currency)),
@@ -157,7 +162,7 @@ final class OperationsDetails extends VBox {
         }
         var receipt = object(transaction, "receipt");
         if (receipt == null) {
-            facts.getChildren().add(label("No issued receipt supplied.", "muted"));
+            if (!refund) facts.getChildren().add(label("No issued receipt supplied.", "muted"));
         } else {
             facts.getChildren().add(fields(entry("Receipt number", value(receipt, "number")),
                     entry("Receipt issued", timestamp(receipt, "issuedAt")),

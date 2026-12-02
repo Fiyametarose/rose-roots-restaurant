@@ -306,6 +306,8 @@ final class OperationsWorkspace extends VBox {
                 metric("Active orders", value(summary, "activeOrders")),
                 metric("Completed orders", value(summary, "completedOrders")),
                 metric("Confirmed payments (includes sandbox)", amount(summary, "confirmedSalesMinor", currency)),
+                metric("Cash payouts", amount(summary, "cashRefundsMinor", currency)),
+                metric("Net after cash payouts (includes sandbox)", amount(summary, "netRevenueMinor", currency)),
                 metric("Outstanding balance", amount(summary, "outstandingMinor", currency)),
                 metric("Pending / failed payments", paymentCounts(summary)));
     }

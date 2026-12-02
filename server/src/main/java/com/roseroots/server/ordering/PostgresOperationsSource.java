@@ -66,10 +66,15 @@ class PostgresOperationsSource implements OperationsSource {
                         WHERE p.status='SUCCEEDED' AND p.session_id IN (SELECT session_id FROM selected)),
                     coalesce(sum(payable_minor) FILTER(WHERE payment_status<>'SUCCESSFUL'),0),
                     (SELECT count(*) FROM payment_attempt WHERE status='PENDING' AND session_id IN (SELECT session_id FROM selected)),
-                    (SELECT count(*) FROM payment_attempt WHERE status='FAILED' AND session_id IN (SELECT session_id FROM selected))
+                    (SELECT count(*) FROM payment_attempt WHERE status='FAILED' AND session_id IN (SELECT session_id FROM selected)),
+                    (SELECT coalesce(sum(f.amount_minor),0) FROM takeaway_refund f JOIN payment_attempt p ON p.id=f.payment_id
+                        JOIN payment_receipt r ON r.payment_id=p.id AND r.session_id=p.session_id
+                        WHERE f.returned_at IS NOT NULL AND p.status='SUCCEEDED'
+                          AND p.session_id IN (SELECT session_id FROM selected))
                 FROM selected
                 """, query).query((result, index) -> new Summary(result.getLong(1), result.getLong(2), result.getLong(3),
-                        result.getLong(4), result.getLong(5), result.getLong(6), result.getLong(7))).single();
+                        result.getLong(4), result.getLong(5), result.getLong(6), result.getLong(7),
+                        result.getLong(8), result.getLong(4) - result.getLong(8))).single();
         var methods = jdbc.sql("SELECT DISTINCT method FROM payment_attempt ORDER BY method").query(String.class).list();
         return new Page("KES", summary, methods, rows.stream().limit(query.limit()).toList(),
                 rows.size() > query.limit() ? encode(offset + query.limit()) : null);
@@ -159,8 +164,24 @@ class PostgresOperationsSource implements OperationsSource {
                 }).list();
         long sessionTotal = jdbc.sql("SELECT coalesce(sum(payable_minor),0) FROM accepted_order WHERE session_id=:session")
                 .param("session", session).query(Long.class).single();
-        return new Detail("KES", row, session, lines, List.copyOf(history), totals(row.totalMinor()), attempts,
-                new SessionBill(session, totals(sessionTotal), sessionTotal - OperationsSource.confirmedSalesMinor(attempts)));
+        var transactions = new ArrayList<>(attempts);
+        transactions.addAll(jdbc.sql("""
+                SELECT f.item_id,f.payment_id,f.amount_minor,f.returned_at,f.returned_name,f.returned_role,
+                    f.return_reason,i.order_id
+                FROM takeaway_refund f JOIN accepted_order_item i ON i.id=f.item_id
+                JOIN payment_attempt p ON p.id=f.payment_id
+                WHERE p.session_id=:session AND f.returned_at IS NOT NULL ORDER BY f.returned_at, f.item_id
+                """).param("session", session).query((result, index) -> {
+                    var time = result.getObject("returned_at", OffsetDateTime.class).toInstant();
+                    long amount = result.getLong("amount_minor");
+                    var actor = new CashAccountability(result.getString("returned_name"), result.getString("returned_role"),
+                            time, amount, null, null, null, null, null);
+                    return new Transaction(result.getObject("item_id", UUID.class), "CASH", amount,
+                            result.getString("payment_id"), time, PaymentStatus.SUCCESSFUL, TransactionKind.REFUND,
+                            result.getObject("order_id", UUID.class), session, null, actor, null, result.getString("return_reason"));
+                }).list());
+        return new Detail("KES", row, session, lines, List.copyOf(history), totals(row.totalMinor()), List.copyOf(transactions),
+                new SessionBill(session, totals(sessionTotal), Math.max(0, sessionTotal - OperationsSource.confirmedSalesMinor(attempts))));
     }
 
     private JdbcClient.StatementSpec bind(String sql, Query query) {

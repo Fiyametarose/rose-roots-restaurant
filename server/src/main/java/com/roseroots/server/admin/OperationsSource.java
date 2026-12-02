@@ -24,7 +24,14 @@ public interface OperationsSource {
 
     /** A missing metric is unavailable. Zero denotes a measured zero for this query. */
     record Summary(Long totalOrders, Long activeOrders, Long completedOrders, Long confirmedSalesMinor,
-                   Long outstandingMinor, Long pendingPayments, Long failedPayments) {}
+                   Long outstandingMinor, Long pendingPayments, Long failedPayments,
+                   Long cashRefundsMinor, Long netRevenueMinor) {
+        public Summary(Long totalOrders, Long activeOrders, Long completedOrders, Long confirmedSalesMinor,
+                       Long outstandingMinor, Long pendingPayments, Long failedPayments) {
+            this(totalOrders, activeOrders, completedOrders, confirmedSalesMinor, outstandingMinor, pendingPayments,
+                    failedPayments, null, null);
+        }
+    }
 
     record Page(String currency, Summary summary, List<String> paymentMethods,
                 List<Row> items, String nextCursor) {}
@@ -53,7 +60,12 @@ public interface OperationsSource {
 
     record Transaction(UUID id, String method, Long amountMinor, String reference, Instant timestamp,
                        PaymentStatus status, TransactionKind kind, UUID orderId, UUID sessionId, Receipt receipt,
-                       CashAccountability cash, Long chargedMinor) {
+                       CashAccountability cash, Long chargedMinor, String refundReason) {
+        public Transaction(UUID id, String method, Long amountMinor, String reference, Instant timestamp,
+                           PaymentStatus status, TransactionKind kind, UUID orderId, UUID sessionId, Receipt receipt,
+                           CashAccountability cash, Long chargedMinor) {
+            this(id, method, amountMinor, reference, timestamp, status, kind, orderId, sessionId, receipt, cash, chargedMinor, null);
+        }
         public Transaction(UUID id, String method, Long amountMinor, String reference, Instant timestamp,
                            PaymentStatus status, TransactionKind kind, UUID orderId, UUID sessionId, Receipt receipt,
                            CashAccountability cash) {

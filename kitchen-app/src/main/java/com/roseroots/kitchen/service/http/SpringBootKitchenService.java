@@ -926,8 +926,8 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
                 .thenApply(body -> com.google.gson.JsonParser.parseString(body).getAsJsonArray());
     }
 
-    public CompletableFuture<String> returnTakeawayCash(String item) {
-        return send("/api/v1/kitchen/takeaway-refunds/" + java.util.UUID.fromString(item), new JsonObject(), "POST");
+    public CompletableFuture<String> returnTakeawayCash(String item, JsonObject confirmation) {
+        return send("/api/v1/kitchen/takeaway-refunds/" + java.util.UUID.fromString(item), confirmation, "POST");
     }
 
     private CompletableFuture<String> send(String path, JsonObject body) {

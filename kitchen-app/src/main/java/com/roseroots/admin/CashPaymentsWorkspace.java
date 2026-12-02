@@ -68,7 +68,8 @@ final class CashPaymentsWorkspace extends VBox {
     }
 
     private VBox refund(JsonObject row) {
-        String summary = "Takeaway refund | " + row.get("pickupReference").getAsString() + " | "
+        boolean mpesa = row.has("originalMethod") && "MPESA".equals(row.get("originalMethod").getAsString());
+        String summary = (mpesa ? "M-Pesa cash payout | " : "Takeaway refund | ") + row.get("pickupReference").getAsString() + " | "
                 + row.get("dish").getAsString() + " | "
                 + com.roseroots.kitchen.components.CashCollectionDialog.money(row.get("amountMinor").getAsLong());
         var label = new Label(summary);
@@ -77,20 +78,18 @@ final class CashPaymentsWorkspace extends VBox {
             var returned = new Label("Returned by " + row.get("returnedBy").getAsString() + " ("
                     + row.get("returnedRole").getAsString() + ") | " + localTime(row.get("returnedAt").getAsString()));
             returned.setWrapText(true);
+            if (row.has("reason") && !row.get("reason").isJsonNull()) {
+                var reason = new Label(row.get("reason").getAsString());
+                reason.setWrapText(true);
+                return new VBox(4, label, returned, reason);
+            }
             return new VBox(4, label, returned);
         }
-        var button = new Button("Confirm cash returned");
-        button.setOnAction(event -> {
-            var dialog = new Alert(Alert.AlertType.CONFIRMATION, summary
-                    + "\nConfirm only after physically returning the exact amount.", ButtonType.CANCEL, ButtonType.OK);
-            dialog.initOwner(getScene().getWindow());
-            StaffDialogs.theme(dialog);
-            StaffDialogs.destructive(dialog, ButtonType.OK);
-            if (dialog.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
+        var button = new Button(mpesa ? "Refund in Cash" : "Confirm cash returned");
+        button.setOnAction(event -> com.roseroots.kitchen.components.CashRefundDialog.confirm(getScene().getWindow(),
+                summary, mpesa).ifPresent(confirmation ->
                 run(() -> api.adminWrite("takeaway-refunds/" + java.util.UUID.fromString(row.get("itemId").getAsString()),
-                        "POST", new JsonObject(), 200), saved -> refreshRefunds());
-            }
-        });
+                        "POST", confirmation, 200), saved -> refreshRefunds())));
         return new VBox(4, label, button);
     }
 
