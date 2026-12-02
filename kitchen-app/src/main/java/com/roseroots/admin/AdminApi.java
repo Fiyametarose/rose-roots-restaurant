@@ -46,11 +46,6 @@ final class AdminApi {
         http = client.build();
     }
 
-    String notificationProfile() {
-        return java.util.UUID.nameUUIDFromBytes(base.resolve("/").toASCIIString()
-                .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
-    }
-
     void login(String username, String password) throws IOException, InterruptedException {
         try {
             String token = csrf();
@@ -71,6 +66,15 @@ final class AdminApi {
 
     JsonObject catalog() throws IOException, InterruptedException {
         return JsonParser.parseString(send(endpoint("catalog").GET(), 200)).getAsJsonObject();
+    }
+
+    java.util.concurrent.CompletableFuture<JsonObject> publicBranding() {
+        var request = HttpRequest.newBuilder(base.resolve("/api/v1/settings/public")).timeout(Duration.ofSeconds(8))
+                .header("Accept", "application/json").GET().build();
+        return http.sendAsync(request, HttpResponse.BodyHandlers.ofString()).thenApply(response -> {
+            if (response.statusCode() != 200) throw new IllegalStateException("Branding unavailable");
+            return JsonParser.parseString(response.body()).getAsJsonObject();
+        });
     }
 
     JsonObject settings() throws IOException, InterruptedException {

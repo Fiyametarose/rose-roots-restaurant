@@ -41,9 +41,10 @@ class Payments {
         if (visit.status().equals("CLOSED")) blocked.add("SESSION_NOT_OPEN");
         if (facts.paid() > 0) blocked.add("ALREADY_SETTLED");
         else if (facts.payable() == 0) blocked.add("NOTHING_DUE");
+        long applied = visit.paymentFirst() ? Math.min(facts.payable(), facts.paid()) : facts.paid();
         var result = object().put("sessionId", sessionId.toString()).put("billVersion", facts.version()).put("currency", "KES")
-                .put("payableMinor", facts.payable()).put("settledMinor", facts.paid())
-                .put("outstandingMinor", facts.payable() - facts.paid())
+                .put("payableMinor", facts.payable()).put("settledMinor", applied)
+                .put("outstandingMinor", facts.payable() - applied)
                 .put("openAttemptId", facts.pending() == null ? null : facts.pending().toString());
         var settled = jdbc.sql("""
                 SELECT p.id FROM payment_attempt p JOIN payment_receipt r
@@ -51,6 +52,12 @@ class Payments {
                 WHERE p.session_id=:session AND p.status='SUCCEEDED' AND p.method='CASH'
                 """).param("session", sessionId).query(UUID.class).optional();
         result.put("settledAttemptId", settled.map(UUID::toString).orElse(null));
+        if (visit.paymentFirst() && settled.isPresent()) {
+            long refundDue = jdbc.sql("""
+                    SELECT coalesce(sum(amount_minor),0) FROM takeaway_refund WHERE payment_id=:id AND returned_at IS NULL
+                    """).param("id", settled.get()).query(Long.class).single();
+            result.put("refundDueMinor", refundDue);
+        }
         result.set("orders", orders(sessionId));
         result.set("blockedReasons", blocked);
         result.putArray("availableMethods").add("CASH");
@@ -61,6 +68,9 @@ class Payments {
     public OrderingService.Result start(Actor actor, UUID session, UUID key, String method, long expected) {
         var visit = ordering.ownedSession(actor, session, true);
         requireCurrentPaymentVisit(visit);
+        if (TakeawayCheckout.required(jdbc, session)) {
+            throw conflict("TAKEAWAY_PAYMENT_REQUIRED", "Use the Takeaway checkout.");
+        }
         var replay = jdbc.sql(ATTEMPTS + " WHERE p.session_id=:session AND p.idempotency_key=:key")
                 .param("session", session).param("key", key).query(Payments::attemptRow).optional();
         if (replay.isPresent()) {
@@ -159,6 +169,7 @@ class Payments {
                     'pickupReference',pickup_reference)::text FROM dining_session WHERE id=:session
                 """).param("session", session).query(String.class).single();
         result.set("service", parse(location));
+        if (isTakeawayCheckout(UUID.fromString(payment.id()))) result.put("takeawayCheckout", true);
         result.set("orders", orders(session));
         collection(UUID.fromString(payment.id())).ifPresent(saved -> {
             result.put("cashCollected", true);
@@ -201,6 +212,7 @@ class Payments {
                     .param("staff", actor.staffId()).query(String.class).single();
         }
         var payment = attempt(session, id);
+        boolean takeaway = isTakeawayCheckout(id);
         var saved = collection(id);
         if (saved.isPresent()) {
             var record = saved.get();
@@ -209,13 +221,19 @@ class Payments {
             boolean sameCollector = record.path("collector").asText().equals(name)
                     && record.path("role").asText().equals(role);
             if (sameTender && (sameCollector || actor == null) && payment.status().equals("SUCCEEDED")) return staffPayment(payment);
-            if (sameTender && payment.status().equals("PENDING") && (sameCollector || actor == null)) {
+            if (sameTender && payment.status().equals("PENDING") && (sameCollector || actor == null
+                    || takeaway && "SUPERVISOR".equals(role))) {
+                if (takeaway) return staffPayment(payment);
                 validateCashSettlement(payment, expected, session);
                 return settleCollectedCash(payment, session, id);
             }
             throw conflict("CASH_ALREADY_COLLECTED", "Cash collection has already been recorded.");
         }
-        validateCashSettlement(payment, expected, session);
+        if (takeaway) {
+            validateTakeawayCapture(payment, expected, session);
+        } else {
+            validateCashSettlement(payment, expected, session);
+        }
         if (received < payment.amount()) {
             throw new OrderingProblem(422, "INSUFFICIENT_CASH", "Cash received must cover the exact amount due.");
         }
@@ -225,7 +243,54 @@ class Payments {
                 """).param("id", id).param("staff", actor == null ? null : actor.staffId())
                 .param("name", name).param("role", role).param("due", payment.amount())
                 .param("received", received).param("version", expected).update();
-        return settleCollectedCash(payment, session, id);
+        return takeaway ? staffPayment(payment) : settleCollectedCash(payment, session, id);
+    }
+
+    boolean isTakeawayCheckout(UUID payment) {
+        return jdbc.sql("SELECT EXISTS(SELECT 1 FROM takeaway_checkout WHERE payment_id=:id)")
+                .param("id", payment).query(Boolean.class).single();
+    }
+
+    private void validateTakeawayCapture(Attempt payment, long expected, UUID session) {
+        pending(payment, expected);
+        if (payment.cancellationRequested()) throw conflict("INVALID_TRANSITION", "The checkout cancellation is pending.");
+        checkBill(facts(session), payment.billVersion());
+    }
+
+    private record TakeawayCapture(Actor terminal, JsonNode submission) {}
+
+    @Transactional
+    public ObjectNode finishTakeawayCapture(UUID id) {
+        UUID session = lockPaymentSession(id);
+        var payment = attempt(session, id);
+        if (!isTakeawayCheckout(id) || collection(id).isEmpty()) throw OrderingProblem.missing();
+        if (payment.status().equals("SUCCEEDED")) return staffPayment(payment);
+        pending(payment, payment.version());
+        TakeawayCapture capture = jdbc.sql("""
+                SELECT c.terminal_credential_id,s.restaurant_id,s.terminal_id,c.submission::text
+                FROM takeaway_checkout c JOIN dining_session s ON s.id=c.session_id WHERE c.payment_id=:id
+                """).param("id", id).query((row, index) -> new TakeawayCapture(
+                new Actor(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
+                        row.getObject(3, UUID.class), "TERMINAL", false, false),
+                parse(row.getString(4)))).single();
+        checkBill(facts(session), payment.billVersion());
+        var result = ordering.acceptCapturedTakeaway(capture.terminal(), id, capture.submission());
+        UUID order = id(result.body(), "id");
+        if (facts(session).payable() != payment.amount()) throw conflict("BILL_VERSION_CONFLICT", "The accepted total changed.");
+        jdbc.sql("""
+                UPDATE payment_attempt SET snapshot=CAST(:snapshot AS jsonb),bill_version=:version WHERE id=:id
+                """).param("id", id).param("version", facts(session).version())
+                .param("snapshot", takeawayReceiptSnapshot(session).toString()).update();
+        jdbc.sql("UPDATE takeaway_checkout SET accepted_order_id=:order WHERE payment_id=:id")
+                .param("order", order).param("id", id).update();
+        return settleCollectedCash(attempt(session, id), session, id);
+    }
+
+    private ObjectNode takeawayReceiptSnapshot(UUID session) {
+        var snapshot = object();
+        snapshot.set("orders", orders(session));
+        snapshot.set("lines", lines(session));
+        return snapshot;
     }
 
     private void validateCashSettlement(Attempt payment, long expected, UUID session) {
@@ -307,7 +372,38 @@ class Payments {
         return close(session, expected, null, actor.credentialId());
     }
 
+    @Transactional
+    public ObjectNode resetOwned(Actor actor, UUID session, long expected) {
+        ordering.ownedSession(actor, session, true);
+        var facts = facts(session);
+        checkBill(facts, expected);
+        if (facts.pending() != null) throw conflict("PAYMENT_PENDING", "Resolve the pending payment first.");
+        if (facts.paid() != 0) throw conflict("USE_FINISH_VISIT", "Use Finish Visit for a paid visit.");
+        var itemStates = jdbc.sql("""
+                SELECT DISTINCT i.preparation_status FROM accepted_order_item i
+                JOIN accepted_order o ON o.id=i.order_id
+                WHERE o.session_id=:id AND i.preparation_status <> 'CANCELLED'
+                """).param("id", session).query(String.class).list();
+        if (itemStates.contains("PREPARING")) throw conflict("RESET_PREPARING", "Preparation has started.");
+        if (facts.awaitingHandoff() && itemStates.contains("READY")) {
+            throw conflict("HANDOFF_REQUIRED", "Food must be served or collected.");
+        }
+        if (itemStates.contains("RECEIVED")) throw conflict("RESET_CANCEL_ITEMS", "Cancel unstarted items in My Orders first.");
+        if (!itemStates.isEmpty()) throw conflict("USE_FINISH_VISIT", "Finish service and settlement in My Orders.");
+        if (facts.payable() != 0 || jdbc.sql("""
+                SELECT EXISTS(SELECT 1 FROM assistance_request WHERE session_id=:id AND status <> 'COMPLETED')
+                    OR EXISTS(SELECT 1 FROM accepted_order WHERE session_id=:id AND status <> 'CANCELLED')
+                """).param("id", session).query(Boolean.class).single()) {
+            throw conflict("VISIT_NOT_COMPLETE", "The visit still has outstanding obligations.");
+        }
+        return close(session, expected, null, actor.credentialId(), true);
+    }
+
     private ObjectNode close(UUID session, long expected, String manager, UUID credential) {
+        return close(session, expected, manager, credential, false);
+    }
+
+    private ObjectNode close(UUID session, long expected, String manager, UUID credential, boolean reset) {
         String status = jdbc.sql("SELECT status FROM dining_session WHERE id=:id FOR UPDATE")
                 .param("id", session).query(String.class).optional().orElseThrow(OrderingProblem::missing);
         var facts = facts(session);
@@ -317,7 +413,7 @@ class Payments {
         if (facts.payable() != facts.paid()) throw conflict("OUTSTANDING_BALANCE", "Settle the outstanding balance before closing.");
         if (facts.awaitingHandoff()) throw conflict("HANDOFF_REQUIRED", "Payable food must be served or collected before closing.");
         if (!status.equals("CLOSED")) {
-            if (credential != null && (facts.paid() <= 0 || jdbc.sql("""
+            if (credential != null && !reset && (facts.paid() <= 0 || jdbc.sql("""
                     SELECT EXISTS(SELECT 1 FROM assistance_request WHERE session_id=:id AND status <> 'COMPLETED')
                     """).param("id",session).query(Boolean.class).single())) {
                 throw conflict("VISIT_NOT_COMPLETE", "A verified settlement and completed assistance are required.");
@@ -361,7 +457,9 @@ class Payments {
                     JOIN payment_attempt p ON p.session_id=s.id AND p.status='SUCCEEDED'
                     JOIN payment_receipt r ON r.payment_id=p.id AND r.session_id=s.id
                     WHERE s.id=:id AND s.status<>'CLOSED'
-                      AND p.amount_minor=(SELECT coalesce(sum(payable_minor),0) FROM accepted_order WHERE session_id=s.id)
+                      AND p.amount_minor - COALESCE((SELECT sum(amount_minor) FROM takeaway_refund f
+                          WHERE f.payment_id=p.id AND f.returned_at IS NOT NULL),0)
+                          =(SELECT coalesce(sum(payable_minor),0) FROM accepted_order WHERE session_id=s.id)
                       AND NOT EXISTS(SELECT 1 FROM assistance_request a WHERE a.session_id=s.id AND a.status<>'COMPLETED')
                       AND NOT EXISTS(SELECT 1 FROM payment_attempt q WHERE q.session_id=s.id AND q.status='PENDING')
                       AND NOT EXISTS(SELECT 1 FROM accepted_order o JOIN accepted_order_item i ON i.order_id=o.id

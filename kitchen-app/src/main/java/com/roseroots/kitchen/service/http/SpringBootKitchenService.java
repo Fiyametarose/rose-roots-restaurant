@@ -441,6 +441,28 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         saveReview(ticketId, item, approve, reason);
     }
 
+    public synchronized void rejectUnavailableTakeaway(Ticket ticket, Item item, String reason) {
+        if (!writesAvailable() || quietRead || staff == null || !ticket.server().pickupProofRequired()) {
+            message = "Wait for the current order refresh before retrying.";
+            notifyListeners();
+            return;
+        }
+        var body = new JsonObject();
+        body.addProperty("reason", reason);
+        body.addProperty("expectedVersion", item.server().version());
+        cancelPoll();
+        begin(Status.CONNECTED, "Recording Takeaway item rejection...");
+        send("/api/v1/kitchen/items/" + item.server().id() + "/takeaway-unavailable", body, "POST")
+                .thenApply(raw -> {
+                    var result = json.ticket(KitchenTicketJson.object(raw));
+                    if (!ticket.server().id().equals(result.server().id()) || result.server().version() <= ticket.server().version()) {
+                        throw unreadable();
+                    }
+                    return result;
+                }).whenComplete((result, failure) -> completeAction(ticket.id(), result, failure, false,
+                        "Item declined. Staff Cash Payments shows any refund owed."));
+    }
+
     private static boolean held(Item item) {
         return item.status() == Ticket.Status.RECEIVED
                 && item.server().allergyReviewStatus().equals("PENDING_ALLERGY_REVIEW");
@@ -474,6 +496,10 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
 
     @Override
     public synchronized void handoff(Ticket displayed) {
+        handoff(displayed, null);
+    }
+
+    public synchronized void handoff(Ticket displayed, String proof) {
         if (!canConfirmHandoff()) {
             message = !waiterOnDuty() ? "An on-duty Waiter must confirm handoff."
                     : "Handoff is unavailable while disconnected or another action is in progress.";
@@ -481,6 +507,11 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
             return;
         }
         if (quietRead) {
+            if (proof != null) {
+                message = "The order is refreshing. Enter the pickup proof again once it is current.";
+                notifyListeners();
+                return;
+            }
             pendingHandoff = displayed;
             message = "Checking the latest order before confirming handoff...";
             notifyListeners();
@@ -497,6 +528,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         var body = new JsonObject();
         body.addProperty("status", target.name());
         body.addProperty("expectedVersion", displayed.server().version());
+        if (proof != null) body.addProperty("pickupProof", proof);
         cancelPoll();
         begin(Status.CONNECTED, "Confirming handoff…");
         var scope = staff;
@@ -889,6 +921,15 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
         });
     }
 
+    public CompletableFuture<com.google.gson.JsonArray> takeawayRefunds() {
+        return send("/api/v1/kitchen/takeaway-refunds", null)
+                .thenApply(body -> com.google.gson.JsonParser.parseString(body).getAsJsonArray());
+    }
+
+    public CompletableFuture<String> returnTakeawayCash(String item) {
+        return send("/api/v1/kitchen/takeaway-refunds/" + java.util.UUID.fromString(item), new JsonObject(), "POST");
+    }
+
     private CompletableFuture<String> send(String path, JsonObject body) {
         return send(path, body, "PATCH");
     }
@@ -896,7 +937,7 @@ public final class SpringBootKitchenService implements KitchenService, KitchenSy
     private CompletableFuture<String> send(String path, JsonObject body, String method) {
         boolean personalRead = path.startsWith("/api/v1/kitchen/history?") || path.startsWith("/api/v1/kitchen/reviews?")
                 || path.startsWith("/api/v1/kitchen/food-feedback?");
-        boolean dutyRead = path.startsWith("/api/v1/kitchen/cash-payments") || path.equals("/api/v1/kitchen/staff-duty") || path.endsWith("/eligible-waiters");
+        boolean dutyRead = path.startsWith("/api/v1/kitchen/takeaway-refunds") || path.startsWith("/api/v1/kitchen/cash-payments") || path.equals("/api/v1/kitchen/staff-duty") || path.endsWith("/eligible-waiters");
         boolean waiterQueue = path.startsWith("/api/v1/kitchen/assistance?") && staff != null
                 && ("WAITER".equals(staff.role()) || "SUPERVISOR".equals(staff.role()));
         var session = personalRead || dutyRead || waiterQueue || path.startsWith(ORDERS) || body != null ? staff : null;

@@ -17,6 +17,19 @@
     -fx-padding: 5 12;
 }
 .admin-header .button { -fx-padding: 4 9; }
+.dish-editor-actions {
+    -fx-background-color: #fffaf1;
+    -fx-border-color: #ded2bc transparent transparent transparent;
+    -fx-padding: 7 10;
+}
+.dish-editor-actions .button { -fx-padding: 6 12; }
+.packaging-plan {
+    -fx-background-color: #faebcd;
+    -fx-background-radius: 5;
+    -fx-text-fill: #173b26;
+    -fx-font-weight: bold;
+    -fx-padding: 4 7;
+}
 .header-title, .field-label { -fx-font-weight: bold; }
 .header-title { -fx-font-size: 17px; }
 .admin-sidebar { -fx-padding: 20 12; }
@@ -102,6 +115,26 @@
 .photo-dialog .slider .thumb { -fx-background-color: #0f3d29; }
 .operations-tab { -fx-background-radius: 8; -fx-padding: 9 15; -fx-background-color: #eee2cc; -fx-text-fill: #0f3d29; }
 .operations-tab:selected { -fx-background-color: #0f3d29; -fx-text-fill: #fffaf1; -fx-font-weight: bold; }
+.operations-tab:focused {
+    -fx-border-color: #bd9553;
+    -fx-border-radius: 8;
+}
+.operations-tabs > .tab-header-area > .headers-region > .tab {
+    -fx-background-color: #eee2cc;
+}
+.operations-tabs > .tab-header-area > .headers-region > .tab .tab-label {
+    -fx-text-fill: #0f3d29;
+}
+.operations-tabs > .tab-header-area > .headers-region > .tab:selected {
+    -fx-background-color: #0f3d29;
+}
+.operations-tabs > .tab-header-area > .headers-region > .tab:selected .tab-label {
+    -fx-text-fill: #fffaf1;
+    -fx-font-weight: bold;
+}
+.operations-tabs:focused > .tab-header-area > .headers-region > .tab:selected .focus-indicator {
+    -fx-border-color: #bd9553;
+}
 .operations-record { -fx-background-color: #f7f2e8; -fx-background-radius: 8; -fx-padding: 12 14; }
 
 .staff-panel {

@@ -78,6 +78,7 @@ public final class MenuScreen extends StackPane {
             filterOverlay.getStyleClass().add("ethiopic");
         }
         filterOverlay.setVisible(false);
+        filterOverlay.managedProperty().bind(filterOverlay.visibleProperty());
         shell.disableProperty().bind(filterOverlay.visibleProperty());
         getChildren().addAll(shell, filterOverlay);
 
@@ -106,6 +107,8 @@ public final class MenuScreen extends StackPane {
         scroll = new ScrollPane(content);
         scroll.getStyleClass().add("catalog-scroll");
         scroll.setFitToWidth(true);
+        // Let the shell reserve the sticky footer's full height before sizing the viewport.
+        scroll.setMinHeight(0);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         scroll.viewportBoundsProperty().addListener((property, previous, next) -> {
             layoutCards(false);

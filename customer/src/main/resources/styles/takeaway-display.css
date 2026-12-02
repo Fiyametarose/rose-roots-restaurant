@@ -1,0 +1,39 @@
+.pickup-header {
+    -fx-background-color: -rr-forest-green;
+    -fx-padding: 20 16;
+}
+.pickup-title {
+    -fx-font-family: Georgia;
+    -fx-font-size: 38px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -rr-cream;
+}
+.pickup-connection { -fx-font-size: 17px; -fx-text-fill: -rr-cream; }
+.pickup-section {
+    -fx-background-color: #fffaf1;
+    -fx-background-radius: 12;
+    -fx-padding: 14;
+}
+.pickup-section-title {
+    -fx-background-radius: 7;
+    -fx-padding: 10;
+    -fx-font-size: 22px;
+    -fx-font-weight: bold;
+}
+.pickup-preparing .pickup-section-title {
+    -fx-background-color: -rr-forest-green;
+    -fx-text-fill: -rr-cream;
+}
+.pickup-ready .pickup-section-title {
+    -fx-background-color: #ecd193;
+    -fx-text-fill: -rr-forest-green;
+}
+.pickup-number {
+    -fx-background-color: #f5e8c9;
+    -fx-background-radius: 8;
+    -fx-text-fill: -rr-forest-green;
+    -fx-font-size: 36px;
+    -fx-font-weight: bold;
+    -fx-padding: 8 14;
+}
+.pickup-empty { -fx-font-size: 17px; -fx-text-fill: -rr-forest-green; }

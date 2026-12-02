@@ -122,6 +122,7 @@ public final class SpringBootOrderService implements OrderService, WaitEstimateS
     CompletionStage<JsonObject> startSession(ServiceMode mode) {
         var body = new JsonObject();
         body.addProperty("mode", mode.name());
+        body.addProperty("intent", "RESUME_COMPLETION");
         var request = request("sessions").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
         return exchange(request, true, false, Function.identity());
@@ -170,6 +171,27 @@ public final class SpringBootOrderService implements OrderService, WaitEstimateS
         body.addProperty("quoteId", quoteId.toString());
         body.addProperty("allergyReviewed", true);
         return call("orders", body, key, SpringBootOrderService::readAccepted);
+    }
+
+    public CompletionStage<JsonObject> stageTakeaway(Ordering.Draft draft, UUID quote) {
+        var body = draftBody(draft);
+        body.addProperty("quoteId", quote.toString());
+        body.addProperty("allergyReviewed", true);
+        return call("sessions/" + draft.sessionId() + "/takeaway-checkout", body, null, Function.identity());
+    }
+
+    public CompletionStage<JsonObject> takeawayCheckout(UUID session) {
+        return get("sessions/" + session + "/takeaway-checkout");
+    }
+
+    public CompletionStage<JsonObject> releaseTakeaway(UUID session) {
+        return call("sessions/" + session + "/takeaway-checkout/release", new JsonObject(), null, Function.identity());
+    }
+
+    public CompletionStage<JsonObject> cancelTakeaway(UUID session, UUID payment, long version) {
+        var body = new JsonObject();
+        body.addProperty("expectedVersion", version);
+        return call("sessions/" + session + "/payments/" + payment + "/cancel", body, null, Function.identity());
     }
 
     <T> CompletionStage<T> call(String path, JsonObject body, UUID key, Function<JsonObject, T> read) {
@@ -252,6 +274,7 @@ public final class SpringBootOrderService implements OrderService, WaitEstimateS
             item.addProperty("clientLineId", line.clientLineId().toString());
             item.addProperty("menuItemId", canonicalId(line.menuItemId()).toString());
             item.addProperty("quantity", line.quantity());
+            if (line.packagedQuantity() > 0) item.addProperty("packagedQuantity", line.packagedQuantity());
             var groups = new JsonArray();
             line.selections().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey()).forEach(group -> {
                 if (group.getValue().isEmpty()) return;
@@ -355,7 +378,8 @@ public final class SpringBootOrderService implements OrderService, WaitEstimateS
                 Math.toIntExact(integer(value, "quantity")), integer(value, "baseUnitMinor"),
                 list(value, "options", option -> new Ordering.Option(id(option, "groupId"), id(option, "optionId"),
                         string(option, "name"), integer(option, "unitAdjustmentMinor"))),
-                integer(value, "extendedMinor"));
+                integer(value, "extendedMinor"),
+                value.has("packagedQuantity") ? Math.toIntExact(integer(value, "packagedQuantity")) : 0);
     }
 
     private static Ordering.Totals totals(JsonObject value) {

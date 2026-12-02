@@ -44,7 +44,7 @@ class WaitEstimates {
         var sessionId = id(body, "sessionId");
         var session = ordering.ownedSession(actor, sessionId, false);
         session.requireOpen(now);
-        var lines = pricing.priceFromSnapshot(body).lines();
+        var lines = pricing.priceFromSnapshot(body, session.mode()).lines();
         if (lines.stream().anyMatch(line -> line.risk().path("unresolved").asBoolean())) return unavailable(now, "ALLERGY_REVIEW");
         var profiles = PreparationProfiles.load(jdbc, lines);
         var requested = new ArrayList<Job>();

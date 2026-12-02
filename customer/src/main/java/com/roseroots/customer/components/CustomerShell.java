@@ -54,7 +54,7 @@ public final class CustomerShell extends BorderPane {
         }
 
         var brand = new BrandHeader(settings);
-        var home = new Button(messages.text("catalog.backToWelcome"));
+        var home = new Button(messages.text("session.newCustomer"));
         home.setId("back-to-welcome");
         home.setWrapText(true);
         home.setGraphic(new InterfaceIcon(InterfaceIcon.Kind.HOME));
@@ -196,6 +196,10 @@ public final class CustomerShell extends BorderPane {
         if (showCartSummary) footer.getChildren().add(cartSummary);
         if (!footer.getChildren().isEmpty()) area.setBottom(footer);
         setCenter(area);
+    }
+
+    public void showContinueOrdering(Runnable goMenu) {
+        cartSummary.showContinueOrdering(goMenu);
     }
 
     public void refreshCart() {

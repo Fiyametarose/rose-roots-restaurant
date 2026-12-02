@@ -369,7 +369,7 @@ class ConnectedRestTest {
                 switch (path) {
                     case "device" -> send(http, 200, device.toString(), "application/json");
                     case "sessions" -> {
-                        if (!"{\"mode\":\"DINE_IN\"}".equals(body(http).toString())) {
+                        if (!"{\"mode\":\"DINE_IN\",\"intent\":\"RESUME_COMPLETION\"}".equals(body(http).toString())) {
                             problem(http, 422, "INVALID_SELECTION");
                             return;
                         }

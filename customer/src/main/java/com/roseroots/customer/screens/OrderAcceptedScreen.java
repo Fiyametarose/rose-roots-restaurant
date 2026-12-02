@@ -35,6 +35,11 @@ public final class OrderAcceptedScreen extends StackPane {
             for (var line : order.lines()) {
                 var details = new VBox(4, FoodCard.label(line.pricing().name() + " ×" + line.pricing().quantity(),
                         "dish-section-heading"));
+                if (order.mode() == com.roseroots.customer.models.ServiceMode.DINE_IN
+                        && order.lines().stream().anyMatch(item -> item.pricing().packagedQuantity() > 0)) {
+                    details.getChildren().add(FoodCard.label(MenuText.packaging(text, state.locale(), line.pricing().quantity(),
+                            line.pricing().packagedQuantity()), "dish-description"));
+                }
                 if (line.billable()) details.getChildren().add(FoodCard.label(
                         price(line.pricing().extendedMinor(), order, state.locale()), "dish-description"));
                 if (line.allergy().disclosed() || line.allergy().none()) {

@@ -109,7 +109,7 @@ class PostgresOperationsSource implements OperationsSource {
                                     result.getObject("resulting_version", Long.class)) : null;
                     return new Line(price.path("name").asText(), price.path("quantity").asInt(), price.path("baseUnitMinor").longValue(),
                             List.copyOf(choices), result.getString("instructions"), OrderStatus.valueOf(result.getString("preparation_status")),
-                            price.path("extendedMinor").longValue(), decline);
+                            price.path("extendedMinor").longValue(), decline, price.path("packagedQuantity").asInt());
                 }).list();
         var history = new ArrayList<StatusChange>();
         history.add(new StatusChange(row.submittedAt(), OrderStatus.RECEIVED));

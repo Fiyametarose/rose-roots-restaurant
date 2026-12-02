@@ -18,8 +18,13 @@ public final class Ordering {
 
     public record Line(UUID clientLineId, String menuItemId, int quantity,
                        Map<String, Set<String>> selections, AllergyDeclaration allergy,
-                       String instructions) {
+                       String instructions, int packagedQuantity) {
+        public Line(UUID clientLineId, String menuItemId, int quantity, Map<String, Set<String>> selections,
+                    AllergyDeclaration allergy, String instructions) {
+            this(clientLineId, menuItemId, quantity, selections, allergy, instructions, 0);
+        }
         public Line {
+            if (packagedQuantity < 0 || packagedQuantity > quantity) throw new IllegalArgumentException("Invalid packaging quantity");
             selections = selections.entrySet().stream().collect(Collectors.toUnmodifiableMap(
                     Map.Entry::getKey, entry -> Set.copyOf(entry.getValue())));
         }
@@ -32,8 +37,15 @@ public final class Ordering {
     public record Option(UUID groupId, UUID optionId, String name, long unitAdjustmentMinor) {}
 
     public record Price(UUID clientLineId, UUID menuItemId, String name, int quantity,
-                        long baseUnitMinor, List<Option> options, long extendedMinor) {
-        public Price { options = List.copyOf(options); }
+                        long baseUnitMinor, List<Option> options, long extendedMinor, int packagedQuantity) {
+        public Price(UUID clientLineId, UUID menuItemId, String name, int quantity, long baseUnitMinor,
+                     List<Option> options, long extendedMinor) {
+            this(clientLineId, menuItemId, name, quantity, baseUnitMinor, options, extendedMinor, 0);
+        }
+        public Price {
+            if (packagedQuantity < 0 || packagedQuantity > quantity) throw new IllegalArgumentException("Invalid packaging quantity");
+            options = List.copyOf(options);
+        }
     }
 
     public record Totals(long subtotalMinor, long serviceMinor, long taxMinor, long totalMinor, String currency) {}

@@ -4,22 +4,25 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.util.Arrays;
 import java.util.List;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.VBox;
 import static com.roseroots.admin.CatalogControls.*;
 import static com.roseroots.admin.CatalogWorkspace.*;
 
-final class DishEditor extends VBox {
+final class DishEditor extends BorderPane {
     private record Station(String id, String name, boolean active) {
         @Override public String toString() { return name + (active ? "" : " (inactive)"); }
     }
 
     DishEditor(CatalogWorkspace workspace, JsonObject dish, List<JsonObject> stations) {
-        super(14);
         var name = input(dish, "name");
         var description = new TextArea(text(dish, "description"));
         description.setWrapText(true);
@@ -75,8 +78,19 @@ final class DishEditor extends VBox {
         var dietary = checkboxes(strings(dish, "dietaryTags"), "VEGETARIAN", "VEGAN", "GLUTEN_FREE", "DAIRY_FREE", "FASTING_FRIENDLY");
         var customizations = new CustomizationEditor(rows(dish, "customizationGroups"),
                 text(dish, "id"), rows(profile, "options"));
+        var identity = new BorderPane(field("Item name", name));
+        if (!text(dish, "imageReference").isBlank()) {
+            var preview = workspace.photoPreview(dish, 56);
+            preview.getStyleClass().add("photo-preview");
+            preview.setPrefSize(88, 56);
+            preview.setMaxSize(88, 56);
+            preview.setAccessibleText("Saved dish photo");
+            BorderPane.setAlignment(preview, Pos.CENTER);
+            BorderPane.setMargin(preview, new Insets(0, 0, 0, 12));
+            identity.setRight(preview);
+        }
         var details = panel("Dish Details", content(
-                field("Item name", name),
+                identity,
                 field("Category / subcategory", category),
                 field("Description", description),
                 field("Cuisine", cuisine),
@@ -151,7 +165,15 @@ final class DishEditor extends VBox {
         save.disableProperty().bind(photo.busy);
         var cancel = button("Cancel", workspace::returnToMenu);
         cancel.getStyleClass().add("secondary");
-        getChildren().addAll(new FlowPane(10, 8, save, cancel), paired(details, metadata));
+        var form = new ScrollPane(paired(details, metadata));
+        form.setFitToWidth(true);
+        form.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        form.getStyleClass().add("admin-workspace-scroll");
+        setCenter(form);
+
+        var actions = new FlowPane(8, 5, save, cancel);
+        actions.getStyleClass().add("dish-editor-actions");
+        setBottom(actions);
     }
 
     private static TextField input(JsonObject row, String key) {

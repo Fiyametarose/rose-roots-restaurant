@@ -89,6 +89,8 @@ public final class CustomerState {
         terminalSession = null;
         serviceMode = ServiceMode.DINE_IN;
         menu.resetFilters();
+        menu.selectCategory("main-courses");
+        if (menu.catalog() != null) menu.setCatalog(menu.catalog());
         menu.selectItem(null);
         menu.rememberScroll(0);
     }

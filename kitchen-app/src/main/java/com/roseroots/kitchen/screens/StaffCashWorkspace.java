@@ -17,6 +17,7 @@ import javafx.util.Duration;
 public final class StaffCashWorkspace extends VBox {
     private final SpringBootKitchenService service;
     private final VBox payments = new VBox(10);
+    private final VBox refunds = new VBox(6);
     private final Label status = new Label();
     private JsonArray displayed;
     private boolean busy;
@@ -30,7 +31,7 @@ public final class StaffCashWorkspace extends VBox {
         var refresh = new Button("Refresh payments");
         refresh.setOnAction(event -> load());
         status.setWrapText(true);
-        var scroll = new ScrollPane(payments);
+        var scroll = new ScrollPane(new VBox(10, refunds, payments));
         scroll.setFitToWidth(true);
         VBox.setVgrow(scroll, Priority.ALWAYS);
         getChildren().addAll(refresh, status, scroll);
@@ -49,6 +50,11 @@ public final class StaffCashWorkspace extends VBox {
         var actor = service.signedInStaff();
         if (busy || actor == null || getScene() == null) return;
         busy = true;
+        service.takeawayRefunds().whenComplete((list, failure) -> Platform.runLater(() -> {
+            if (getScene() == null || actor != service.signedInStaff()) return;
+            if (failure == null) refunds.getChildren().setAll(list.asList().stream()
+                    .map(value -> refundCard(value.getAsJsonObject())).toList());
+        }));
         service.cashRequests().whenComplete((list, error) -> Platform.runLater(() -> {
             busy = false;
             if (getScene() == null || actor != service.signedInStaff()) return;
@@ -63,9 +69,37 @@ public final class StaffCashWorkspace extends VBox {
                     displayed = list;
                     payments.getChildren().setAll(list.asList().stream().map(e -> card(e.getAsJsonObject())).toList());
                 }
-                status.setText(list.isEmpty() ? "No pending cash requests." : "Only a Manager can verify recorded cash.");
+                boolean takeaway = list.asList().stream().anyMatch(entry -> entry.getAsJsonObject().has("takeawayCheckout"));
+                status.setText(list.isEmpty() ? "No pending cash requests." : takeaway
+                        ? "Takeaway cash is recorded before the order reaches Kitchen."
+                        : "Only a Manager can verify recorded cash.");
             }
         }));
+    }
+
+    private VBox refundCard(JsonObject refund) {
+        String summary = "Refund due | " + refund.get("pickupReference").getAsString() + " | "
+                + refund.get("dish").getAsString() + " | " + CashCollectionDialog.money(refund.get("amountMinor").getAsLong());
+        var label = new Label(summary);
+        label.setWrapText(true);
+        var action = new Button("Confirm cash returned");
+        action.setDisable("WAITER".equals(service.signedInStaff().role()) && !service.waiterOnDuty());
+        action.setOnAction(event -> {
+            var confirm = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
+                    summary + "\nConfirm only after physically returning the exact amount.",
+                    javafx.scene.control.ButtonType.CANCEL, javafx.scene.control.ButtonType.OK);
+            confirm.initOwner(getScene().getWindow());
+            com.roseroots.kitchen.components.StaffDialogs.theme(confirm);
+            if (confirm.showAndWait().orElse(javafx.scene.control.ButtonType.CANCEL) != javafx.scene.control.ButtonType.OK) return;
+            action.setDisable(true);
+            service.returnTakeawayCash(refund.get("itemId").getAsString()).whenComplete((result, failure) -> Platform.runLater(() -> {
+                if (failure != null) status.setText("Refund could not be confirmed. Check the latest record.");
+                load();
+            }));
+        });
+        var box = new VBox(5, label, action);
+        box.getStyleClass().add("ticket");
+        return box;
     }
 
     private VBox card(JsonObject request) {
@@ -76,7 +110,9 @@ public final class StaffCashWorkspace extends VBox {
         String orders = request.getAsJsonArray("orders").asList().stream().map(row ->
                 row.getAsJsonObject().get("orderNumber").getAsString()).collect(java.util.stream.Collectors.joining(", "));
         long due = request.get("amountMinor").getAsLong();
-        var heading = new Label(destination + " | Orders " + orders + " | " + CashCollectionDialog.money(due));
+        boolean takeaway = request.has("takeawayCheckout");
+        var heading = new Label(destination + (orders.isBlank() && takeaway ? " | Takeaway checkout"
+                : " | Orders " + orders) + " | " + CashCollectionDialog.money(due));
         heading.setWrapText(true);
         var box = new VBox(5, heading);
         box.getStyleClass().add("ticket");
@@ -87,6 +123,19 @@ public final class StaffCashWorkspace extends VBox {
                     + " | Change " + CashCollectionDialog.money(saved.get("changeMinor").getAsLong()));
             details.setWrapText(true);
             box.getChildren().add(details);
+            if (takeaway) {
+                var recover = new Button("Retry paid checkout release");
+                recover.setOnAction(event -> {
+                    recover.setDisable(true);
+                    service.collectCash(request.get("id").getAsString(), saved.get("paymentVersion").getAsLong(),
+                            saved.get("receivedMinor").getAsLong()).whenComplete((result, failure) -> Platform.runLater(() -> {
+                                recover.setDisable(false);
+                                if (failure != null) status.setText("Could not release this recorded payment. Ask a Manager for help.");
+                                load();
+                            }));
+                });
+                box.getChildren().add(recover);
+            }
         } else if (request.get("cancellationRequested").getAsBoolean()) {
             box.getChildren().add(new Label("Cancellation requested. Ask a Manager to review."));
         } else {

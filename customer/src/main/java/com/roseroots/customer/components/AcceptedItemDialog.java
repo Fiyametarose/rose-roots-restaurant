@@ -108,7 +108,9 @@ public final class AcceptedItemDialog extends Dialog<Void> {
                     preview = value;
                     key = UUID.randomUUID();
                     status.setText(messages.text("orders.itemPrice") + " " + MenuText.price(
-                            BigDecimal.valueOf(value.pricing().extendedMinor(),2), Currency.getInstance("KES"), locale));
+                            BigDecimal.valueOf(value.pricing().extendedMinor(),2), Currency.getInstance("KES"), locale)
+                            + (item.pricing().packagedQuantity() == 0 ? "" : "\n" + MenuText.packaging(messages, locale,
+                            value.pricing().quantity(), value.pricing().packagedQuantity())));
                     submit.setText(messages.text("orders.itemConfirmEdit"));
                     submit.setId("confirm-item-edit");
                 });

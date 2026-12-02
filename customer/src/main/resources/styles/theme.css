@@ -536,7 +536,11 @@
     -fx-font-weight: bold;
 }
 
-.food-title { -fx-font-size: 22px; }
+.food-title {
+    -fx-font-size: 22px;
+    -fx-min-height: 2.4em;
+    -fx-alignment: top-left;
+}
 .dish-name { -fx-font-size: 36px; }
 
 .food-price, .dish-price {
@@ -710,6 +714,11 @@
     -fx-text-fill: #71291f;
     -fx-font-weight: bold;
 }
+.button.packaging-step {
+    -fx-min-width: 44;
+    -fx-min-height: 44;
+    -fx-font-size: 16px;
+}
 .cart-line {
     -fx-padding: 10;
 }
@@ -819,6 +828,14 @@
     -fx-background-color: #fff9ef;
     -fx-border-color: #e6d8bc;
     -fx-padding: 12 14;
+}
+.orders-card-completed {
+    -fx-padding: 8 12;
+    -fx-spacing: 5;
+}
+.button.dish-feedback-action {
+    -fx-padding: 4 10;
+    -fx-font-size: 12px;
 }
 .orders-stage {
     -fx-background-radius: 15;

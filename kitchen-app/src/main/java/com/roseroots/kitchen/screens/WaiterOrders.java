@@ -119,6 +119,7 @@ final class WaiterOrders extends VBox {
         private final Label elapsed = label("", "metadata");
         private final Label summary = label("", "metadata");
         private final Label dishes = label("", "item-name");
+        private final Label packaging = com.roseroots.kitchen.components.PackagingLabel.label("");
         private final VBox lines = new VBox(4);
         private final TitledPane details = new TitledPane("Item details", lines);
         private final Button confirm = new Button();
@@ -132,7 +133,7 @@ final class WaiterOrders extends VBox {
             details.setExpanded(false);
             confirm.setOnAction(event -> confirm(shown));
             getChildren().addAll(reference, new FlowPane(8, 4, status, elapsed),
-                    dishes, summary, details, confirm);
+                    dishes, packaging, summary, details, confirm);
         }
 
         void show(Ticket ticket) {
@@ -145,13 +146,17 @@ final class WaiterOrders extends VBox {
             status.setText(ready > 0 && ticket.status() != Status.READY ? "Partially ready"
                     : handedOff > 0 && ticket.outstandingQuantity() > 0
                             ? ticket.type() == Ticket.Type.DINE_IN ? "Partially served" : "Partially collected"
-                            : state(ticket.status()));
+                            : ticket.server().pickupProofRequired() && ticket.status() == Status.READY
+                                    ? "TAKEAWAY | READY FOR COLLECTION" : state(ticket.status()));
             if (ticket.status() == Status.READY && !status.getStyleClass().contains("detail-stage-current")) {
                 status.getStyleClass().add("detail-stage-current");
             } else if (ticket.status() != Status.READY) status.getStyleClass().remove("detail-stage-current");
             dishes.setText(ticket.items().stream().limit(3).map(WaiterOrders::shortItem)
                     .collect(Collectors.joining(" · "))
                     + (ticket.items().size() > 3 ? " · +" + (ticket.items().size() - 3) + " more" : ""));
+            packaging.setVisible(ticket.hasPackagingPreference());
+            packaging.setManaged(packaging.isVisible());
+            packaging.setText(packaging.isVisible() ? com.roseroots.kitchen.components.PackagingLabel.plan(ticket) : "");
             int excluded = ticket.items().stream().filter(item -> item.status() == Status.CANCELLED)
                     .mapToInt(Ticket.Item::quantity).sum();
             summary.setText(ready + " ready · " + handedOff + (ticket.type() == Ticket.Type.DINE_IN
@@ -160,7 +165,8 @@ final class WaiterOrders extends VBox {
             details.setText("Item details for " + ticket.displayReference());
             lines.getChildren().setAll(ticket.items().stream().map(item -> label(line(ticket, item), "item-name")).toList());
             confirm.setText(ticket.type() == Ticket.Type.DINE_IN ? "Confirm served" : "Confirm collected");
-            confirm.setVisible(ticket.readyQuantity() > 0);
+            confirm.setVisible(ticket.readyQuantity() > 0 && (!ticket.server().pickupProofRequired()
+                    || ticket.status() == Ticket.Status.READY));
             confirm.setManaged(confirm.isVisible());
             updateElapsed();
         }
@@ -185,7 +191,7 @@ final class WaiterOrders extends VBox {
                     : "Check the connection and wait for the current action to finish.");
             return;
         }
-        HandoffConfirmation.show(getScene().getWindow(), ticket, () -> service.handoff(ticket));
+        HandoffConfirmation.show(getScene().getWindow(), ticket, proof -> service.handoff(ticket, proof));
     }
 
     private static int prepared(Ticket.Item item) {

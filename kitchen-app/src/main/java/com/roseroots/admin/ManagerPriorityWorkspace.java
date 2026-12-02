@@ -123,7 +123,10 @@ final class ManagerPriorityWorkspace extends VBox {
                 wrap(OperationsPresentation.state(order.get("status").getAsString())),
                 wrap(rush ? "RUSH" : "Normal priority"), wrap(delayed ? "DELAYED" : "No delayed alert"), elapsed));
         row.getStyleClass().add("operations-record");
-        for (var item : order.getAsJsonArray("lines")) {
+        var lines = order.getAsJsonArray("lines");
+        boolean packaging = lines.asList().stream().map(entry -> entry.getAsJsonObject().getAsJsonObject("pricing"))
+                .anyMatch(price -> price.has("packagedQuantity") && price.get("packagedQuantity").getAsInt() > 0);
+        for (var item : lines) {
             var line = item.getAsJsonObject();
             var price = line.getAsJsonObject("pricing");
             String key = line.get("id").getAsString();
@@ -146,6 +149,11 @@ final class ManagerPriorityWorkspace extends VBox {
             row.getChildren().add(wrap(ordered + " x " + price.get("name").getAsString() + " | " + station
                     + " | " + OperationsPresentation.state(state) + " | " + ready + " ready | "
                     + handedOff + " " + handoff + " | " + outstanding + " remaining"));
+            if (packaging) {
+                row.getChildren().add(com.roseroots.kitchen.components.PackagingLabel.label(
+                        com.roseroots.kitchen.components.PackagingLabel.split(ordered,
+                        price.has("packagedQuantity") ? price.get("packagedQuantity").getAsInt() : 0)));
+            }
             var chefs = ticket.getAsJsonArray("chefProgress");
             if (chefs != null) for (var value : chefs) {
                 var work = value.getAsJsonObject();

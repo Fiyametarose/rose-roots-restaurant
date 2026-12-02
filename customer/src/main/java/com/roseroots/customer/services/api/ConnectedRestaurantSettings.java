@@ -13,7 +13,7 @@ import javafx.beans.Observable;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 
 public final class ConnectedRestaurantSettings implements RestaurantSettings {
-    private record Snapshot(RestaurantBrand brand, String tagline, String themeCss) {}
+    record Snapshot(RestaurantBrand brand, String tagline, String themeCss) {}
     private final RestaurantSettings fallback;
     private final SpringBootOrderService rest;
     private final BackendAddress address;
@@ -44,7 +44,7 @@ public final class ConnectedRestaurantSettings implements RestaurantSettings {
         if (closed || busy) return;
         busy = true;
         try {
-            rest.get("settings/public").thenApply(this::parsed).whenComplete((settings, failure) -> Platform.runLater(() -> {
+            rest.get("settings/public").thenApply(data -> parsed(data, address)).whenComplete((settings, failure) -> Platform.runLater(() -> {
                 busy = false;
                 if (!closed && failure == null && !same(settings, current.get())) current.set(settings);
             }));
@@ -55,20 +55,20 @@ public final class ConnectedRestaurantSettings implements RestaurantSettings {
 
     public void close() { closed = true; }
 
-    private Snapshot parsed(JsonObject object) {
+    static Snapshot parsed(JsonObject object, BackendAddress address) {
         String name = object.get("name").getAsString();
         String descriptor = object.get("descriptor").getAsString();
         if (name.isBlank() || descriptor.isBlank()) throw new IllegalArgumentException("Invalid restaurant identity");
-        String reference = object.get("logoReference").getAsString();
+        var reference = object.get("logoReference");
         var theme = object.getAsJsonObject("theme");
         String style = "-rr-forest-green: " + color(theme, "primary") + "; -rr-cream: " + color(theme, "background")
                 + "; -rr-gold: " + color(theme, "accent") + ";";
         var tagline = object.get("tagline");
-        return new Snapshot(new RestaurantBrand(name, descriptor, logo(reference)), tagline == null || tagline.isJsonNull()
+        return new Snapshot(new RestaurantBrand(name, descriptor, reference == null || reference.isJsonNull() ? null : logo(reference.getAsString(), address)), tagline == null || tagline.isJsonNull()
                 ? "" : tagline.getAsString(), style);
     }
 
-    private URL logo(String reference) {
+    private static URL logo(String reference, BackendAddress address) {
         URI relative = URI.create(reference);
         if (relative.isAbsolute() || relative.getRawAuthority() != null || relative.getRawQuery() != null
                 || relative.getRawFragment() != null || relative.getPath() == null
@@ -88,10 +88,14 @@ public final class ConnectedRestaurantSettings implements RestaurantSettings {
         return value;
     }
 
-    private static boolean same(Snapshot first, Snapshot second) {
+    private static String logoAddress(RestaurantBrand brand) {
+        return brand.logo() == null ? null : brand.logo().toExternalForm();
+    }
+
+    static boolean same(Snapshot first, Snapshot second) {
         return second != null && first.brand().name().equals(second.brand().name())
                 && first.brand().descriptor().equals(second.brand().descriptor())
-                && first.brand().logo().toExternalForm().equals(second.brand().logo().toExternalForm())
+                && java.util.Objects.equals(logoAddress(first.brand()), logoAddress(second.brand()))
                 && first.tagline().equals(second.tagline()) && first.themeCss().equals(second.themeCss());
     }
 }

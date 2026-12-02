@@ -46,6 +46,10 @@ final class KitchenTicketJson {
         for (JsonElement line : order.getAsJsonArray("lines")) {
             items.add(item(line.getAsJsonObject(), stationCodes, itemChefs));
         }
+        Type type = Type.valueOf(text(order, "mode"));
+        if (type != Type.DINE_IN && items.stream().anyMatch(line -> line.packagedQuantity() > 0)) {
+            throw new IllegalArgumentException("Unexpected dine-in packaging preference");
+        }
         if (items.stream().map(line -> line.server().id()).distinct().count() != items.size()) {
             throw new IllegalArgumentException("Duplicate item");
         }
@@ -65,11 +69,14 @@ final class KitchenTicketJson {
         var server = new ServerOrder(id, id(order, "sessionId"), version(order), status,
                 rush, bool(wrapper, "delayed"), declaration(order.getAsJsonObject("visitAllergy")), audit,
                 order.has("orderNumber") ? text(order, "orderNumber") : null,
-                wrapper.has("readyAt") ? java.time.Instant.parse(text(wrapper, "readyAt")) : null);
+                wrapper.has("readyAt") ? java.time.Instant.parse(text(wrapper, "readyAt")) : null,
+                order.has("pickupProofRequired") && bool(order, "pickupProofRequired"));
         var completed = wrapper.get("completedAt");
-        var completion = completed == null ? null : new OrderCompletion(OrderCompletion.Status.valueOf(status.name()),
+        boolean unfinished = status == Status.RECEIVED || status == Status.PREPARING;
+        var completion = completed == null || (completed.isJsonNull() && unfinished)
+                ? null : new OrderCompletion(OrderCompletion.Status.valueOf(status.name()),
                 completed.isJsonNull() ? null : OffsetDateTime.parse(completed.getAsString()));
-        return new Ticket(handle.applyAsLong(id), Type.valueOf(text(order, "mode")),
+        return new Ticket(handle.applyAsLong(id), type,
                 text(wrapper, "serviceDestination"), OffsetDateTime.parse(text(order, "acceptedAt")),
                 null, List.of(), items, completion, server);
     }
@@ -97,6 +104,8 @@ final class KitchenTicketJson {
         if (quantity < 1 || quantity > 99) {
             throw new IllegalArgumentException("Invalid quantity");
         }
+        int packaged = pricing.has("packagedQuantity") ? Math.toIntExact(integer(pricing, "packagedQuantity")) : 0;
+        if (packaged < 0 || packaged > quantity) throw new IllegalArgumentException("Invalid packaging quantity");
         var value = line.get("quantityProgress");
         var progress = value != null && value.isJsonObject() ? value.getAsJsonObject() : null;
         var quantities = progress == null ? null : new com.roseroots.kitchen.model.Ticket.QuantityProgress(
@@ -110,7 +119,7 @@ final class KitchenTicketJson {
                 Status.valueOf(text(line, "preparationStatus")),
                 new ServerItem(id, version(line), reviewStatus, bool(risk, "unresolved"),
                         chef == null ? null : id(chef, "id"), chef == null ? null : text(chef, "username"),
-                        chef != null && chef.has("onDuty") ? bool(chef, "onDuty") : null, quantities));
+                        chef != null && chef.has("onDuty") ? bool(chef, "onDuty") : null, quantities, packaged));
     }
 
     private static String declaration(JsonObject declaration) {

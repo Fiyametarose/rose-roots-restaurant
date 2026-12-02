@@ -16,15 +16,18 @@ public final class CartDraft {
         if (id != null && !lines.containsKey(id)) {
             throw new IllegalArgumentException("Cart item no longer exists");
         }
+        var prior = lines.get(key);
+        int packaged = prior == null ? 0 : Math.min(prior.packagedQuantity(), dish.quantity());
         var match = lines.values().stream().filter(line -> !line.id().equals(key)
                 && identical(line.dish(), dish)
                 && line.quantity() + dish.quantity() <= ConfiguredDish.MAX_QUANTITY).findFirst();
         if (match.isPresent()) {
             var existing = match.get();
             lines.remove(key);
-            lines.put(existing.id(), new Line(existing.id(), dish.withQuantity(existing.quantity() + dish.quantity())));
+            lines.put(existing.id(), new Line(existing.id(), dish.withQuantity(existing.quantity() + dish.quantity()),
+                    existing.packagedQuantity() + packaged));
         } else {
-            lines.put(key, new Line(key, dish));
+            lines.put(key, new Line(key, dish, packaged));
         }
     }
 
@@ -48,7 +51,15 @@ public final class CartDraft {
     void clear() { lines.clear(); }
     void remove(UUID id) { lines.remove(id); }
 
-    public record Line(UUID id, ConfiguredDish dish) {
+    public void setPackagedQuantity(UUID id, int quantity) {
+        var line = lines.get(id);
+        if (line == null || quantity < 0 || quantity > line.quantity()) {
+            throw new IllegalArgumentException("Invalid packaging quantity");
+        }
+        if (quantity != line.packagedQuantity()) lines.put(id, new Line(id, line.dish(), quantity));
+    }
+
+    public record Line(UUID id, ConfiguredDish dish, int packagedQuantity) {
         public MenuItem item() { return dish.item(); }
         public int quantity() { return dish.quantity(); }
     }

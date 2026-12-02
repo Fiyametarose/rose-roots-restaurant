@@ -15,3 +15,15 @@ Use Java 21, disposable PostgreSQL 17 and both packaged Windows clients from the
 2. In Manager **Kitchen Configuration**, assign the Chef to a station, set that station's parallel slots, and start the Chef's shift. Confirm the server reports one assigned and available Chef. Use Add Dish or Edit Dish to save the preparation station and durations for a catalog item and submit another round containing that item. Verify the line appears in the selected Kitchen station. Existing orders retain their original routing.
 3. Mark and remove both Rush and Delayed from the connected Supervisor Priority Queue and from the Manager's Order priority tab. Enter a reason for each change. Verify an ordinary Chef cannot make these changes and a Rush order still cannot start a held item.
 4. Open **History & Sync** after explicit service or pickup. Find the same order UUID, final state, and recorded handoff time. Check that disabled managed staff credentials and Manager sessions lose access on their next server request.
+
+## Normal Takeaway cash checkout (V40)
+
+Only newly opened server-confirmed Takeaway visits use the payment-first flow. Existing visits retain their original workflow.
+
+- Use Order Review to start or resume the same cash checkout. The terminal calls POST or GET on /api/v1/sessions/{id}/takeaway-checkout over HTTPS. Staff use the existing cash queue and see the pickup reference and original amount. Kitchen sees the order only after acceptance and settlement both commit.
+- If a checkout shows recorded cash without acceptance, retry admission from the staff cash queue using the saved tender. The retry does not take cash again. Catalog or allergy conflicts still block admission and leave the recorded payment visible for reconciliation.
+- The owning terminal displays the private PIN and receipt proof only for the accepted and paid order. Use Start New Customer in that payment dialog to release the terminal through POST /api/v1/sessions/{id}/takeaway-checkout/release. Releasing the tablet does not record pickup.
+- From the READY Waiter card, enter the PIN, or select Forgot PIN and enter the private receipt proof. The COLLECTED request includes the proof and expected order version. A public pickup number is insufficient. Staff should hand over the order after the server confirms collection.
+- An allergy decline or an authorized unavailable-item rejection creates the exact item refund owed. Staff Cash Payments and Manager Orders & Payments show the refund. Confirm only after actually returning that amount. The original receipt remains immutable.
+
+Still verify this flow in the packaged Windows interfaces, including the four Customer locales, compact-window layout, the audible READY announcement, and interrupting the tablet connection before and after release.

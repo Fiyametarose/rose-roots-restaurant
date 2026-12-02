@@ -29,7 +29,7 @@ import javafx.scene.layout.VBox;
 public final class DishDetailsScreen extends StackPane {
     public DishDetailsScreen(RestaurantSettings settings, CustomerState state, MenuItem item,
                              Consumer<Locale> onLanguage, Runnable goHome, Runnable goBack,
-                             Consumer<String> selectCategory, Runnable goCart, java.util.UUID lineId) {
+                             Consumer<String> selectCategory, Runnable goMenu, Runnable goCart, java.util.UUID lineId) {
         var locale = state.locale();
         var messages = new Messages(locale);
         var shell = new CustomerShell(settings, state, messages, onLanguage, goHome, goCart);
@@ -116,6 +116,7 @@ public final class DishDetailsScreen extends StackPane {
             });
             content.getChildren().add(columns);
         }
+        shell.showContinueOrdering(goMenu);
         shell.showContent(scroller);
         getChildren().add(shell);
     }

@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import javafx.animation.Animation;
+import javafx.animation.PauseTransition;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.RadioButton;
 import javafx.scene.control.TextArea;
@@ -20,6 +22,7 @@ import javafx.scene.control.TextFormatter;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.VBox;
+import javafx.util.Duration;
 
 public final class DishCustomizer extends VBox {
     public DishCustomizer(MenuItem item, UUID lineId, CustomerState state, RestaurantSettings settings,
@@ -68,14 +71,9 @@ public final class DishCustomizer extends VBox {
                         .entrySet().stream().filter(entry -> entry.getValue().get()).map(Map.Entry::getKey)
                         .collect(Collectors.toSet()))), instructions.getText(), declaration.get());
 
-        var add = CustomerShell.action(messages.text(lineId == null ? "custom.add" : "custom.save"), true, () -> {
-            if (state.saveDish(lineId, configured.get())) {
-                notice.setText(messages.text(lineId == null ? "custom.added" : "custom.saved"));
-                saved.run();
-            } else {
-                notice.setText(messages.text("custom.notAdded"));
-            }
-        });
+        var normalAction = messages.text(lineId == null ? "custom.add" : "custom.save");
+        var feedback = new PauseTransition(Duration.millis(900));
+        var add = CustomerShell.action(normalAction, true, () -> {});
         add.setId("add-to-draft");
         add.setMaxWidth(Double.MAX_VALUE);
         add.getStyleClass().add("dish-add-draft");
@@ -107,13 +105,34 @@ public final class DishCustomizer extends VBox {
                         status).filter(value -> !value.isBlank()).collect(Collectors.joining("\n"));
                 warning.setText(detail);
                 warning.setVisible(!detail.isEmpty());
-                add.setDisable(!hasSession || !available || !conflicts.isEmpty());
+                add.setDisable(!hasSession || !available || !conflicts.isEmpty()
+                        || feedback.getStatus() == Animation.Status.RUNNING);
             } catch (IllegalArgumentException invalid) {
                 warning.setText(messages.text("custom.selectionRequired"));
                 warning.setVisible(true);
                 add.setDisable(true);
             }
         };
+        feedback.setOnFinished(event -> {
+            add.setText(normalAction);
+            update.run();
+        });
+        add.setOnAction(event -> {
+            if (feedback.getStatus() == Animation.Status.RUNNING) return;
+            if (!state.saveDish(lineId, configured.get())) {
+                notice.setText(messages.text("custom.notAdded"));
+                return;
+            }
+            if (lineId == null) {
+                notice.setText("");
+                add.setText("✓ " + messages.text("custom.added"));
+                add.setDisable(true);
+                feedback.playFromStart();
+            } else {
+                notice.setText(messages.text("custom.saved"));
+            }
+            saved.run();
+        });
         getChildren().addAll(FoodCard.label(messages.text("custom.title"), "dish-panel-title"),
                 new FlowPane(9, 5, FoodCard.label(messages.text("custom.quantity"), "dish-section-heading"),
                         minus, count, plus));

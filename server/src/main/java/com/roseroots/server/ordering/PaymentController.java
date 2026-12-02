@@ -23,10 +23,12 @@ class PaymentController {
     private final Payments payments;
 
     private final ReceiptRecovery recovery;
+    private final TakeawayCheckout takeaway;
 
-    PaymentController(Payments payments, ReceiptRecovery recovery) {
+    PaymentController(Payments payments, ReceiptRecovery recovery, TakeawayCheckout takeaway) {
         this.payments = payments;
         this.recovery = recovery;
+        this.takeaway = takeaway;
     }
 
     @PostMapping(path = "/admin/receipts/{receipt}/recovery", consumes = JSON)
@@ -61,6 +63,55 @@ class PaymentController {
 
     private static void requireSecure(HttpServletRequest request) {
         if (!request.isSecure()) throw new OrderingProblem(403, "FORBIDDEN", "Receipt recovery requires HTTPS.");
+    }
+
+    @PostMapping(path = "/sessions/{id}/takeaway-checkout", consumes = JSON)
+    ResponseEntity<String> stageTakeaway(@AuthenticationPrincipal Actor actor, @PathVariable("id") String session,
+                                         HttpServletRequest request) {
+        requireSecure(request);
+        var input = fields(body(request), "sessionId", "quoteId", "visitAllergy", "lines", "allergyReviewed");
+        return response(200, takeaway.stage(actor, id(session), input, bearer(request)));
+    }
+
+    @GetMapping("/sessions/{id}/takeaway-checkout")
+    ResponseEntity<String> readTakeaway(@AuthenticationPrincipal Actor actor, @PathVariable("id") String session,
+                                        HttpServletRequest request) {
+        requireSecure(request);
+        return response(200, takeaway.read(actor, id(session), bearer(request)));
+    }
+
+    @PostMapping("/sessions/{id}/takeaway-checkout/release")
+    ResponseEntity<String> releaseTakeaway(@AuthenticationPrincipal Actor actor, @PathVariable("id") String session,
+                                           HttpServletRequest request) {
+        requireSecure(request);
+        takeaway.release(actor, id(session));
+        return response(200, object().put("released", true));
+    }
+
+    private static String bearer(HttpServletRequest request) {
+        var header = request.getHeader("Authorization");
+        if (header == null || header.length() <= 7) throw OrderingProblem.missing();
+        return header.substring(7).strip();
+    }
+
+    @GetMapping("/kitchen/takeaway-refunds")
+    ResponseEntity<String> refunds(@AuthenticationPrincipal Actor actor) {
+        return response(200, takeaway.refunds(actor));
+    }
+
+    @PostMapping("/kitchen/takeaway-refunds/{item}")
+    ResponseEntity<String> returnCash(@AuthenticationPrincipal Actor actor, @PathVariable("item") String item) {
+        return response(200, takeaway.returnCash(actor, null, id(item)));
+    }
+
+    @GetMapping("/admin/takeaway-refunds")
+    ResponseEntity<String> managerRefunds() {
+        return response(200, takeaway.refunds(null));
+    }
+
+    @PostMapping("/admin/takeaway-refunds/{item}")
+    ResponseEntity<String> managerReturnCash(Principal manager, @PathVariable("item") String item) {
+        return response(200, takeaway.returnCash(null, manager.getName(), id(item)));
     }
 
     @GetMapping("/sessions/{id}/payable-balance")
@@ -116,8 +167,18 @@ class PaymentController {
 
     private ResponseEntity<String> collect(String payment, Actor actor, String manager, HttpServletRequest request) {
         var input = fields(body(request), "expectedVersion", "receivedMinor");
-        return response(200, payments.collectCash(id(payment), integer(input, "expectedVersion", 1, MAX_SAFE),
-                integer(input, "receivedMinor", 1, MAX_SAFE), actor, manager));
+        var paymentId = id(payment);
+        var captured = payments.collectCash(paymentId, integer(input, "expectedVersion", 1, MAX_SAFE),
+                integer(input, "receivedMinor", 1, MAX_SAFE), actor, manager);
+        if (!payments.isTakeawayCheckout(paymentId) || "SUCCEEDED".equals(captured.path("status").asText())) {
+            return response(200, captured);
+        }
+        try {
+            return response(200, payments.finishTakeawayCapture(paymentId));
+        } catch (OrderingProblem | DataAccessException failure) {
+            // The preceding capture transaction has committed. Leave it listed for an authorized retry.
+            return response(200, captured.put("checkoutRecoveryRequired", true));
+        }
     }
 
     @PostMapping(path = "/admin/payments/{paymentId}/review-cash", consumes = JSON)
@@ -139,8 +200,14 @@ class PaymentController {
     @PostMapping(path = "/sessions/{id}/close", consumes = JSON)
     ResponseEntity<String> closeOwned(@AuthenticationPrincipal Actor actor, @PathVariable("id") String session,
                                       HttpServletRequest request) {
-        var input = fields(body(request), "expectedBillVersion");
-        return response(200, payments.closeOwned(actor, id(session), integer(input, "expectedBillVersion", 1, MAX_SAFE)));
+        var input = body(request);
+        fields(input, input.has("intent") ? new String[]{"expectedBillVersion", "intent"} : new String[]{"expectedBillVersion"});
+        long version = integer(input, "expectedBillVersion", 1, MAX_SAFE);
+        if (input.has("intent")) {
+            choice(input, "intent", "START_NEW_CUSTOMER");
+            return response(200, payments.resetOwned(actor, id(session), version));
+        }
+        return response(200, payments.closeOwned(actor, id(session), version));
     }
 
     @PostMapping(path = "/admin/sessions/{id}/close", consumes = JSON)

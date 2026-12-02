@@ -230,7 +230,7 @@ public final class OrderConfirmation {
             var line = draft.lines().stream().filter(item -> item.clientLineId().equals(price.clientLineId()))
                     .findFirst().orElse(null);
             if (line == null || !line.menuItemId().equals(price.menuItemId().toString())
-                    || line.quantity() != price.quantity()) return false;
+                    || line.quantity() != price.quantity() || line.packagedQuantity() != price.packagedQuantity()) return false;
             if (quote) {
                 var selections = new HashSet<String>();
                 line.selections().forEach((group, options) -> options.forEach(option -> selections.add(group + "/" + option)));
@@ -270,7 +270,8 @@ public final class OrderConfirmation {
                 }
             }
             return new Ordering.Line(line.id(), line.item().id(), line.quantity(), line.dish().selections(),
-                    line.dish().allergy(), line.dish().instructions());
+                    line.dish().allergy(), line.dish().instructions(),
+                    session.mode() == com.roseroots.customer.models.ServiceMode.DINE_IN ? line.packagedQuantity() : 0);
         }).toList();
         return new Snapshot(new Ordering.Draft(canonicalId(session.sessionId()), session.mode(),
                 visitForWire(customer), items), lines);

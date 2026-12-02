@@ -770,7 +770,7 @@
         },
         "responses": {
           "200": {
-            "description": "Existing open session",
+            "description": "Existing session, or the latest closed paid visit awaiting Finish Visit when RESUME_COMPLETION is requested",
             "content": {
               "application/json": {
                 "schema": {
@@ -916,7 +916,7 @@
       ],
       "post": {
         "operationId": "closeSession",
-        "summary": "Close an owned session after verified settlement and handoff",
+        "summary": "Close an owned session after settlement and handoff, or reset an owned visit with no remaining obligations",
         "security": [
           {
             "terminalBearer": []
@@ -4245,6 +4245,10 @@
         "properties": {
           "mode": {
             "$ref": "#/components/schemas/ServiceMode"
+          },
+          "intent": {
+            "const": "RESUME_COMPLETION",
+            "description": "Resume the latest automatically closed visit with an undismissed verified settlement instead of creating another visit. Use the existing service mode."
           }
         }
       },
@@ -4253,7 +4257,11 @@
         "additionalProperties": false,
         "required": ["expectedBillVersion"],
         "properties": {
-          "expectedBillVersion": {"type": "integer", "minimum": 1}
+          "expectedBillVersion": {"type": "integer", "minimum": 1},
+          "intent": {
+            "const": "START_NEW_CUSTOMER",
+            "description": "Close only if all submitted items and orders are cancelled, with no payable or settled amount, pending payment, or open Assistance. Omit for normal Finish Visit."
+          }
         }
       },
       "ClosedSession": {
@@ -4501,6 +4509,7 @@
           "menuItemId": {
             "$ref": "#/components/schemas/Id"
           },
+          "packagedQuantity": {"type": "integer", "minimum": 0, "maximum": 99, "description": "Dine-In packaging preference. Must not exceed the line quantity. Omit for zero or pure Takeaway."},
           "quantity": {
             "type": "integer",
             "minimum": 1,
@@ -4711,6 +4720,7 @@
         }
       },
       "PricedLine": {
+        "description": "A missing packagedQuantity means zero Dine-In portions requested for packaging.",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -4734,6 +4744,7 @@
             "minLength": 1,
             "maxLength": 240
           },
+          "packagedQuantity": {"type": "integer", "minimum": 0, "maximum": 99, "description": "Dine-In packaging preference. Must not exceed the line quantity. Omit for zero or pure Takeaway."},
           "quantity": {
             "type": "integer",
             "minimum": 1,

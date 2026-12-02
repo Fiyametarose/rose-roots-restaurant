@@ -93,6 +93,10 @@ public final class HandoffView extends VBox {
             VBox card = new VBox(5, label(ticket.destination() + "  ·  " + ticket.displayReference(), "destination"),
                     label(summary, "item-name"), label(instruction, "ready-note"));
             card.getStyleClass().add("ticket");
+            if (ticket.hasPackagingPreference()) {
+                card.getChildren().add(com.roseroots.kitchen.components.PackagingLabel.label(
+                        com.roseroots.kitchen.components.PackagingLabel.plan(ticket)));
+            }
             ticket.items().stream().filter(item -> item.server() != null
                     && "DECLINED".equals(item.server().allergyReviewStatus())).forEach(item ->
                     card.getChildren().add(label(item.quantity() + " × " + item.name()
@@ -107,7 +111,7 @@ public final class HandoffView extends VBox {
                 var confirm = new Button(action);
                 confirm.setDisable(!remote.canConfirmHandoff());
                 confirm.setOnAction(event -> HandoffConfirmation.show(getScene().getWindow(), ticket,
-                        () -> remote.handoff(ticket)));
+                        proof -> remote.handoff(ticket, proof)));
                 card.getChildren().add(confirm);
             }
             list.getChildren().add(card);

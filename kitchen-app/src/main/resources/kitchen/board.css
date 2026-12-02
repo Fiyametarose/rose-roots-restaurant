@@ -150,6 +150,13 @@
     -fx-padding: 7 8;
 }
 .view-details { -fx-background-color: transparent; -fx-border-color: #ded3b8; -fx-border-radius: 5; }
+.packaging-plan {
+    -fx-background-color: #faebcd;
+    -fx-background-radius: 5;
+    -fx-text-fill: #173b26;
+    -fx-font-weight: bold;
+    -fx-padding: 4 7;
+}
 .priority-content { -fx-padding: 1 2 3 0; }
 .priority-stat-count { -fx-font-family: Georgia; -fx-font-size: 20px; -fx-font-weight: bold; }
 .priority-row {
@@ -158,11 +165,15 @@
     -fx-background-radius: 6;
     -fx-border-color: #e1d7bf;
     -fx-border-radius: 6;
-    -fx-padding: 7 9;
+    -fx-padding: 5 8;
 }
 .priority-row:selected {
     -fx-background-color: #f2e6c7;
     -fx-border-color: #b38d47;
+}
+.priority-row:focused {
+    -fx-border-color: #a77c24;
+    -fx-border-width: 2;
 }
 .rush-action {
     -fx-background-color: #9c2727;
@@ -203,3 +214,6 @@
 .chef-ticket .metadata, .chef-ticket .allergen, .chef-ticket .item-action { -fx-font-size: 13px; }
 .staff-identity, .staff-duty { -fx-font-size: 13px; }
 .prep-audit-entry { -fx-font-size: 14px; }
+
+.chef-ticket .allocation-action { -fx-min-height: 28; }
+.chef-ticket .allocation-primary { -fx-background-color: forest; -fx-text-fill: ivory; }

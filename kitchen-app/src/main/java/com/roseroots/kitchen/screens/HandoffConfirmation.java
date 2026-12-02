@@ -13,7 +13,7 @@ import javafx.stage.Window;
 final class HandoffConfirmation {
     private HandoffConfirmation() {}
 
-    static void show(Window owner, Ticket ticket, Runnable confirm) {
+    static void show(Window owner, Ticket ticket, java.util.function.Consumer<String> confirm) {
         if (ticket.readyQuantity() == 0) {
             explain(owner, "No cleared, ready units are available to hand off.");
             return;
@@ -27,6 +27,10 @@ final class HandoffConfirmation {
         var lines = new VBox(8, wrapping(ticket.destination()),
                 wrapping((takeaway ? "Verify the pickup reference" : "Verify the table")
                         + " before handing over only the ready units."));
+        if (ticket.hasPackagingPreference()) {
+            lines.getChildren().add(com.roseroots.kitchen.components.PackagingLabel.label(
+                    "Ordered portions for this table\n" + com.roseroots.kitchen.components.PackagingLabel.plan(ticket)));
+        }
         for (var item : ticket.items()) {
             int ready = item.readyQuantity();
             if (ready > 0) {
@@ -55,6 +59,21 @@ final class HandoffConfirmation {
         scroll.setAccessibleText("Handoff order details");
         dialog.getDialogPane().setContent(scroll);
         var accept = (Button) dialog.getDialogPane().lookupButton(ButtonType.OK);
+        var proof = new javafx.scene.control.PasswordField();
+        boolean securePickup = takeaway && ticket.server() != null && ticket.server().pickupProofRequired();
+        if (securePickup) {
+            proof.setPromptText("Private pickup PIN");
+            proof.setAccessibleText("Private pickup PIN");
+            var recovery = new Button("Forgot PIN");
+            recovery.setOnAction(event -> {
+                proof.clear();
+                proof.setPromptText("Private receipt proof");
+                proof.setAccessibleText("Private receipt proof");
+                proof.requestFocus();
+            });
+            lines.getChildren().add(1, new VBox(5, wrapping("Verify the private PIN or receipt proof before handing over food."), proof, recovery));
+            accept.disableProperty().bind(proof.textProperty().isEmpty());
+        }
         accept.setText(takeaway ? "Collect" : "Serve");
         accept.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
         accept.setDefaultButton(false);
@@ -66,7 +85,8 @@ final class HandoffConfirmation {
             if (event.getCode() == javafx.scene.input.KeyCode.ENTER) event.consume();
         });
         dialog.setOnShown(event -> cancel.requestFocus());
-        dialog.showAndWait().filter(ButtonType.OK::equals).ifPresent(result -> confirm.run());
+        dialog.showAndWait().filter(ButtonType.OK::equals).ifPresent(result -> confirm.accept(securePickup ? proof.getText().strip() : null));
+        proof.clear();
     }
 
     static void explain(Window owner, String text) {

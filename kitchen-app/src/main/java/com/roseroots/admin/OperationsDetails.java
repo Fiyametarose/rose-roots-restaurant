@@ -26,11 +26,11 @@ final class OperationsDetails extends VBox {
         this.recover = recover;
         order = object(detail, "order");
         currency = text(detail, "currency");
-        var area = new VBox(paymentsSelected.get() ? paymentDetails() : orderDetails());
+        var area = new VBox(paymentsSelected.get() ? paymentDetails() : orderDetails(audit));
         ToggleGroup tabs = new ToggleGroup();
         ToggleButton summary = tab("Order details", tabs, () -> {
             paymentsSelected.set(false);
-            area.getChildren().setAll(orderDetails());
+            area.getChildren().setAll(orderDetails(audit));
             scrollToTop.run();
         });
         ToggleButton payments = tab("Payment details", tabs, () -> {
@@ -38,12 +38,19 @@ final class OperationsDetails extends VBox {
             area.getChildren().setAll(paymentDetails());
             scrollToTop.run();
         });
-        (paymentsSelected.get() ? payments : summary).setSelected(true);
+        var auditTab = tab("Operational audit", tabs, () -> {
+            try {
+                audit.run();
+            } finally {
+                tabs.selectToggle(paymentsSelected.get() ? payments : summary);
+            }
+        });
+        tabs.selectToggle(paymentsSelected.get() ? payments : summary);
         getChildren().setAll(label("Order " + value(order, "orderNumber"), "catalog-emphasis"),
-                new FlowPane(8, 8, summary, payments, button("Operational audit", audit)), area);
+                new FlowPane(8, 8, summary, payments, auditTab), area);
     }
 
-    private Node orderDetails() {
+    private Node orderDetails(Runnable audit) {
         var header = panel("Order information", content(fields(
                 entry("Order identifier", value(order, "id")),
                 entry("Dining session", value(detail, "sessionId")),
@@ -59,8 +66,8 @@ final class OperationsDetails extends VBox {
                         row -> {
                             String actor = text(row, "actor");
                             return entry(timestamp(row, "timestamp"), state(text(row, "status"))
-                                    + (actor.isBlank() ? "" : " | " + actor));
-                        }))));
+                                    + " | " + (actor.isBlank() ? "Not recorded" : actor));
+                        }), button("View preparation and service history", audit))));
     }
 
     private Node line(JsonObject item) {
@@ -70,6 +77,13 @@ final class OperationsDetails extends VBox {
         elements.add(fields(entry("Confirmed unit price", amount(item, "baseUnitMinor", currency)),
                 entry(decline == null ? "Confirmed line total" : "Original line amount", amount(item, "extendedMinor", currency)),
                 entry("Preparation", state(text(item, "preparationStatus")))));
+        var packaging = item.get("packagedQuantity");
+        if ("DINE_IN".equals(text(order, "serviceType")) && packaging != null
+                && rows(detail, "items").stream().anyMatch(line -> line.has("packagedQuantity")
+                        && line.get("packagedQuantity").getAsInt() > 0)) {
+            elements.add(com.roseroots.kitchen.components.PackagingLabel.label(
+                    com.roseroots.kitchen.components.PackagingLabel.split(item.get("quantity").getAsInt(), packaging.getAsInt())));
+        }
         if (decline != null) {
             String chef = text(decline, "chef");
             elements.add(label("Declined — Allergy Safety · Excluded from payable amount", "catalog-emphasis"));

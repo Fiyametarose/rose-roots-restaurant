@@ -18,6 +18,7 @@ public final class CartSummaryBar extends BorderPane {
     private final Label count = new Label();
     private final Label total = new Label();
     private final Button review;
+    private final FlowPane status;
 
     public CartSummaryBar(CustomerState state, RestaurantSettings settings, Messages messages, Runnable goCart) {
         this.state = state;
@@ -29,7 +30,7 @@ public final class CartSummaryBar extends BorderPane {
         count.getStyleClass().add("cart-summary-count");
         total.getStyleClass().add("cart-summary-total");
         total.setWrapText(true);
-        var status = new FlowPane(10, 4, title, count, total);
+        status = new FlowPane(10, 4, title, count, total);
         status.setAlignment(Pos.CENTER_LEFT);
         setCenter(status);
         review = CustomerShell.action(messages.text("cart.review"), false, goCart);
@@ -40,6 +41,14 @@ public final class CartSummaryBar extends BorderPane {
         }
         BorderPane.setAlignment(review, Pos.CENTER_RIGHT);
         refresh();
+    }
+
+    public void showContinueOrdering(Runnable goMenu) {
+        var continueOrdering = CustomerShell.action(messages.text("cart.continue"), false, goMenu);
+        continueOrdering.setId("continue-ordering");
+        continueOrdering.getStyleClass().add("cart-summary-action");
+        setRight(null);
+        status.getChildren().addAll(continueOrdering, review);
     }
 
     public void refresh() {

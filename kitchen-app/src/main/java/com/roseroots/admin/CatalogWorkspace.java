@@ -23,6 +23,7 @@ import javafx.scene.control.TextField;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import static com.roseroots.admin.CatalogControls.*;
 
@@ -70,6 +71,10 @@ final class CatalogWorkspace extends VBox {
         message.visibleProperty().bind(message.textProperty().isNotEmpty());
         message.managedProperty().bind(message.visibleProperty());
         getChildren().addAll(heading, message, reviewLatest, body);
+        if (section == AdminSection.DISH) {
+            VBox.setVgrow(body, Priority.ALWAYS);
+            body.setMinHeight(0);
+        }
         load(dish);
     }
 
@@ -150,6 +155,9 @@ final class CatalogWorkspace extends VBox {
                     .filter(item -> text(item, "id").equals(text(dish, "id"))).findFirst().orElse(dish), loaded.stations());
             default -> throw new IllegalStateException("Unexpected catalog section");
         };
+        if (section == AdminSection.DISH) {
+            VBox.setVgrow(screen, Priority.ALWAYS);
+        }
         body.getChildren().setAll(screen);
     }
 

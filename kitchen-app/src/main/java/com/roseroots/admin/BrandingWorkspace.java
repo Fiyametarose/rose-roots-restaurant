@@ -44,8 +44,8 @@ final class BrandingWorkspace extends VBox {
         if (!hasEdits() || ManagerRefresh.confirmReload(this)) load();
     });
     private final FlowPane logoActions = new FlowPane(8, 8, button("Choose or replace logo", this::chooseLogo),
-            secondary("Remove logo", this::removeLogo),
-            secondary("Use default logo", () -> selectLogo(DEFAULT_LOGO)));
+            secondary("Remove logo", () -> persistLogo("")),
+            secondary("Use default logo", () -> persistLogo(DEFAULT_LOGO)));
     private final FlowPane actions = new FlowPane(8, 8, button("Save Changes", this::save),
             secondary("Reset Unsaved Changes", this::reset));
     private JsonObject saved;
@@ -249,31 +249,32 @@ final class BrandingWorkspace extends VBox {
         return control == null ? "" : control.getText().strip();
     }
 
-    private void removeLogo() {
-        var update = defaultLogoUpdate(saved, inputs.keySet());
-        busy("Removing custom logo...");
+    private void persistLogo(String reference) {
+        var update = logoUpdate(saved, inputs.keySet(), reference);
+        busy(reference.isEmpty() ? "Removing custom logo..." : "Restoring the default logo...");
         AdminWorkspace.background(() -> api.saveSettings(update), (value, failure) -> {
             if (failure != null) {
                 failed(failure);
                 return;
             }
-            if (!DEFAULT_LOGO.equals(text(value.getAsJsonObject("brand"), "logoReference"))) {
-                message("Could not confirm logo removal. Reload the saved branding settings.", true);
+            if (!reference.equals(text(value.getAsJsonObject("brand"), "logoReference"))) {
+                message("Could not confirm the logo change. Reload the saved branding settings.", true);
                 return;
             }
             saved = value;
-            selectLogo(DEFAULT_LOGO);
-            message("Custom logo removed. The default logo is active.", false);
+            selectLogo(reference);
+            message(reference.isEmpty() ? "Logo removed." : "The default logo is active.", false);
         });
     }
 
-    static JsonObject defaultLogoUpdate(JsonObject saved, java.util.Set<String> fields) {
+    static JsonObject logoUpdate(JsonObject saved, java.util.Set<String> fields, String reference) {
         var brand = saved.getAsJsonObject("brand");
         var update = new JsonObject();
         update.add("version", saved.get("version"));
         fields.forEach(key -> update.addProperty(key, text(brand, key)));
         update.addProperty("theme", text(brand.getAsJsonObject("theme"), "preset"));
-        update.addProperty("logoReference", DEFAULT_LOGO);
+        if (reference.isEmpty()) update.add("logoReference", JsonNull.INSTANCE);
+        else update.addProperty("logoReference", reference);
         return update;
     }
 

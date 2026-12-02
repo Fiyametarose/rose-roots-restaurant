@@ -159,7 +159,9 @@ public final class HistoryView extends VBox {
         String orderType = ticket.type() == Type.DINE_IN ? "Dine-in" : "Takeaway";
         String items = ticket.items().stream().map(item -> item.quantity() + " × " + item.name()
                         + (item.server() != null && "DECLINED".equals(item.server().allergyReviewStatus())
-                            ? " (Declined — Allergy Safety)" : ""))
+                            ? " (Declined — Allergy Safety)" : "")
+                        + (ticket.hasPackagingPreference() ? " | "
+                            + com.roseroots.kitchen.components.PackagingLabel.split(item.quantity(), item.packagedQuantity()) : ""))
                 .collect(Collectors.joining(" · "));
         String reached = completion.at() == null ? text(completion.status()) + " time unavailable"
                 : text(completion.status()) + " " + TIME.format(completion.at());

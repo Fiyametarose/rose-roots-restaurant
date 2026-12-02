@@ -50,7 +50,7 @@ public final class TicketCard extends VBox {
         var activeItems = entry.items().stream().filter(item -> item.status() != Status.CANCELLED).toList();
         for (Item item : activeItems) {
             VBox row = itemRow(item, entry.quantity(item), entry.lane() == null ? item.status() : entry.lane(),
-                    advance == null || ticket.items().size() > 1 ? advanceItem : null);
+                    ticket.hasPackagingPreference(), advance == null || ticket.items().size() > 1 ? advanceItem : null);
             itemRows.put(item.id(), row);
             getChildren().add(row);
         }
@@ -137,12 +137,17 @@ public final class TicketCard extends VBox {
                             };
                             if (!laneStatus.equals(status)) continue;
                             int units = allocation.get("quantity").getAsInt();
-                            var own = new FlowPane(6, 4, label("You | " + units + " " + status.toLowerCase(Locale.ROOT), "metadata"));
+                            var own = new VBox(4, label("You | " + units + " " + status.toLowerCase(Locale.ROOT), "metadata"));
                             if ("CLAIMED".equals(status)) {
-                                if (service.canPrepare(item)) own.getChildren().add(allocationAction(
-                                        service, item, allocation, "Start preparing", "STARTED"));
-                                if (service.writesAvailable()) own.getChildren().add(allocationAction(
+                                var actionRow = new HBox(6);
+                                if (service.canPrepare(item)) {
+                                    var start = allocationAction(service, item, allocation, "Start preparing", "STARTED");
+                                    start.getStyleClass().add("allocation-primary");
+                                    actionRow.getChildren().add(start);
+                                }
+                                if (service.writesAvailable()) actionRow.getChildren().add(allocationAction(
                                         service, item, allocation, "Release units", "RELEASED"));
+                                if (!actionRow.getChildren().isEmpty()) own.getChildren().add(actionRow);
                             } else if ("PREPARING".equals(status) && service.canPrepare(item)) {
                                 own.getChildren().add(allocationAction(service, item, allocation, "Mark ready", "READY"));
                             }
@@ -179,6 +184,12 @@ public final class TicketCard extends VBox {
         var button = chefAction(text, item, () -> service.updateAllocation(item, id,
                 allocation.get("version").getAsLong(), action, null, null));
         button.setId(button.getId() + "-" + id);
+        button.getStyleClass().add("allocation-action");
+        button.setWrapText(true);
+        button.setMinWidth(0);
+        button.setMaxWidth(Double.MAX_VALUE);
+        button.setMaxHeight(Double.MAX_VALUE);
+        HBox.setHgrow(button, Priority.ALWAYS);
         return button;
     }
 
@@ -229,11 +240,11 @@ public final class TicketCard extends VBox {
         return badges;
     }
 
-    public static VBox itemRow(Item item, Consumer<Item> advance) {
-        return itemRow(item, item.quantity(), item.status(), advance);
+    public static VBox itemRow(Item item, boolean packaging, Consumer<Item> advance) {
+        return itemRow(item, item.quantity(), item.status(), packaging, advance);
     }
 
-    private static VBox itemRow(Item item, int quantity, Status lane, Consumer<Item> advance) {
+    private static VBox itemRow(Item item, int quantity, Status lane, boolean packaging, Consumer<Item> advance) {
         Label name = label(quantity + " × " + item.name(), "item-name");
         name.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(name, Priority.ALWAYS);
@@ -246,6 +257,10 @@ public final class TicketCard extends VBox {
         }
         VBox details = new VBox(2, row, label((item.station() == null ? "Station unavailable" : item.station().label)
                 + "  ·  " + preparation, "metadata"));
+        if (packaging) {
+            String context = quantity != item.quantity() ? "Whole line (" + item.quantity() + "): " : "";
+            details.getChildren().add(PackagingLabel.label(context + PackagingLabel.split(item.quantity(), item.packagedQuantity())));
+        }
         if (!item.options().isBlank()) {
             details.getChildren().add(label("Options: " + item.options(), "item-note"));
         }

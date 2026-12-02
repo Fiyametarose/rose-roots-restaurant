@@ -62,15 +62,15 @@ class OrderingPricing {
         return draft;
     }
 
-    Price price(JsonNode draft) {
-        return price(draft, false);
+    Price price(JsonNode draft, String mode) {
+        return price(draft, mode, false);
     }
 
-    Price priceFromSnapshot(JsonNode draft) {
-        return price(draft, true);
+    Price priceFromSnapshot(JsonNode draft, String mode) {
+        return price(draft, mode, true);
     }
 
-    private Price price(JsonNode draft, boolean snapshot) {
+    private Price price(JsonNode draft, String mode, boolean snapshot) {
         if (!currency.equalsIgnoreCase("KES")) {
             throw new OrderingProblem(503, "SERVICE_UNAVAILABLE", "The catalog currency is unavailable for v1 ordering.");
         }
@@ -81,7 +81,12 @@ class OrderingPricing {
         ArrayNode violations = array();
         long subtotal = 0;
         for (JsonNode line : draft.get("lines")) {
-            fields(line, "clientLineId", "menuItemId", "quantity", "selections", "allergy", "preparationInstructions");
+            if (line.has("packagedQuantity")) {
+                fields(line, "clientLineId", "menuItemId", "quantity", "selections", "allergy",
+                        "preparationInstructions", "packagedQuantity");
+            } else {
+                fields(line, "clientLineId", "menuItemId", "quantity", "selections", "allergy", "preparationInstructions");
+            }
             UUID clientLineId = id(line, "clientLineId");
             if (!seen.add(clientLineId)) {
                 throw invalidSelection("Client line IDs must be unique.");
@@ -89,6 +94,11 @@ class OrderingPricing {
             UUID itemId = id(line, "menuItemId");
             Dish dish = dishes.computeIfAbsent(itemId, id -> requireDish(id, snapshot));
             int quantity = (int) integer(line, "quantity", 1, 99);
+            int packaged = line.has("packagedQuantity")
+                    ? (int) integer(line, "packagedQuantity", 0, quantity) : 0;
+            if (packaged > 0 && !"DINE_IN".equals(mode)) {
+                throw invalidSelection("Packaging preference applies only to dine-in.");
+            }
             JsonNode allergy = declaration(line.get("allergy"));
             String instructions = text(line, "preparationInstructions", 240);
             JsonNode selections = list(line, "selections", 0, 30);
@@ -103,6 +113,7 @@ class OrderingPricing {
             ObjectNode pricing = object().put("clientLineId", clientLineId.toString()).put("menuItemId", itemId.toString())
                     .put("name", dish.name()).put("quantity", quantity).put("baseUnitMinor", baseUnit)
                     .put("extendedMinor", extended);
+            if (packaged > 0) pricing.put("packagedQuantity", packaged);
             pricing.set("options", options);
             ObjectNode risk = risk(dish, visit, allergy, selections, violations, lines.size());
             lines.add(new Line(itemId, pricing, allergy, instructions, risk,

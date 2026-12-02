@@ -43,6 +43,10 @@ import javafx.util.Duration;
 final class KitchenShell extends BorderPane {
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("EEE, MMM d  •  h:mm a", Locale.ENGLISH);
 
+    private final Label brandName = label("Rose & Roots", "brand-name");
+    private final Label brandCaption = label("RESTAURANT", "brand-caption");
+    private final javafx.scene.image.ImageView brandMark = new javafx.scene.image.ImageView(
+            new javafx.scene.image.Image(KitchenShell.class.getResource("/admin/rose-mark.png").toExternalForm()));
     private final LiveBoard live;
     private final HandoffView handoff;
     private final OrderDetails details;
@@ -54,6 +58,8 @@ final class KitchenShell extends BorderPane {
     private ToggleButton historyDestination;
     private Runnable managerSignIn;
     private ReadyAlerts readyAlerts;
+    private Node currentStaffScreen;
+    private final Button notificationSettings = new Button("Notification settings");
     private Timeline notificationPoll;
     private boolean readingCash;
     private final Label readyNotice = label("", "ready-note");
@@ -162,9 +168,16 @@ final class KitchenShell extends BorderPane {
         timer.play();
     }
 
+    void bindBranding(com.roseroots.admin.StaffBranding branding) {
+        branding.bind(brandName, brandCaption, brandMark);
+    }
+
     private VBox navigation(VBox workspace, Runnable toggleFullScreen, Runnable openAdmin, boolean local) {
-        VBox brand = new VBox(0, label("❦", "botanical"), label("Rose & Roots", "brand-name"),
-                label("R E S T A U R A N T", "brand-caption"));
+        brandName.setWrapText(true);
+        brandMark.setFitWidth(90);
+        brandMark.setFitHeight(38);
+        brandMark.setPreserveRatio(true);
+        VBox brand = new VBox(2, brandMark, brandName, brandCaption);
         brand.getStyleClass().add("brand");
         brand.setAlignment(Pos.CENTER);
         ToggleGroup group = new ToggleGroup();
@@ -214,7 +227,7 @@ final class KitchenShell extends BorderPane {
         });
         cashDestination = destination("Cash payments", group, () -> {
             if (sync instanceof SpringBootKitchenService remote && remote.signedInStaff() != null) {
-                show(workspace, new com.roseroots.kitchen.screens.StaffCashWorkspace(remote, list -> observeCash(remote, list)), "Cash payments");
+                show(workspace, new com.roseroots.kitchen.screens.StaffCashWorkspace(remote, list -> observeCash(remote, list, true)), "Cash payments");
             }
         });
         visible(cashDestination, false);
@@ -234,9 +247,13 @@ final class KitchenShell extends BorderPane {
         admin.getStyleClass().add("rr-sidebar-item");
         admin.setMaxWidth(Double.MAX_VALUE);
         admin.setOnAction(event -> openAdmin.run());
+        notificationSettings.getStyleClass().add("rr-sidebar-item");
+        notificationSettings.setMaxWidth(Double.MAX_VALUE);
+        notificationSettings.setVisible(false);
+        notificationSettings.managedProperty().bind(notificationSettings.visibleProperty());
         VBox menu = new VBox(5, brand, liveButton, priorityButton, stationsButton,
                 assistanceButton, cashDestination, reviewsButton, handoffButton, historyButton,
-                spring, connection, staffHint, fullScreen);
+                spring, connection, staffHint, notificationSettings, fullScreen);
         if (local) menu.getChildren().add(admin);
         staffHint.setVisible(false);
         staffHint.managedProperty().bind(staffHint.visibleProperty());
@@ -286,7 +303,7 @@ final class KitchenShell extends BorderPane {
 
     private void showLive(VBox workspace) {
         live.redraw();
-        show(workspace, live, readyAlerts == null ? "Kitchen Display Board" : liveDestination.getText());
+        show(workspace, live, readyAlerts == null ? "Kitchen Display Board" : liveTitle());
     }
 
     private void show(VBox workspace, Node screen, String heading) {
@@ -295,6 +312,14 @@ final class KitchenShell extends BorderPane {
         }
         VBox.setVgrow(screen, Priority.ALWAYS);
         title.setText(heading);
+        currentStaffScreen = screen;
+        if (readyAlerts != null && sync.status() == KitchenSync.Status.CONNECTED) {
+            var role = sync instanceof SpringBootKitchenService remote ? remote.signedInStaff() : null;
+            if (role != null && "CHEF".equals(role.role()) && viewing(live))
+                readyAlerts.viewed(ReadyAlerts.Section.CHEF_ORDERS);
+            if (role != null && "WAITER".equals(role.role()) && viewing(handoff))
+                readyAlerts.viewed(ReadyAlerts.Section.WAITER_ORDERS);
+        }
     }
 
     private static ToggleButton destination(String text, ToggleGroup group, Runnable action) {
@@ -327,10 +352,9 @@ final class KitchenShell extends BorderPane {
         lock.getStyleClass().add("staff-navigation-button");
         var duty = new StaffDutyControls(service);
         var signedIn = label("", "staff-identity");
-        readyAlerts = new ReadyAlerts(service.notificationProfile());
-        var notifications = new Button("Notification settings");
-        notifications.setOnAction(event -> readyAlerts.settings(getScene().getWindow()));
-        staffControls.getChildren().setAll(refreshTickets, signIn, signedIn, duty, lock, readyAlerts.bell(), notifications);
+        readyAlerts = new ReadyAlerts(service.notificationProfile(), this::staffBadge);
+        notificationSettings.setOnAction(event -> readyAlerts.settings(getScene().getWindow()));
+        staffControls.getChildren().setAll(refreshTickets, signIn, signedIn, duty, lock);
         var previous = new SpringBootKitchenService.StaffSession[1];
         boolean[] initialized = {false};
         Runnable showStaff = () -> {
@@ -343,8 +367,7 @@ final class KitchenShell extends BorderPane {
             lock.setManaged(staff != null);
             signedIn.setVisible(staff != null);
             signedIn.setManaged(staff != null);
-            readyAlerts.bell().setVisible(staff != null);
-            readyAlerts.bell().setManaged(staff != null);
+            notificationSettings.setVisible(staff != null);
             if (staff != null) signedIn.setText(staff.username() + " | " + staff.role());
             if (previous[0] == staff && initialized[0]) {
                 if (service.status() == KitchenSync.Status.CONNECTED) {
@@ -352,13 +375,16 @@ final class KitchenShell extends BorderPane {
                                     && (staff == null || !"WAITER".equals(staff.role()) || service.waiterOnDuty())
                                     && getScene() != null
                                     && !com.roseroots.admin.AdminWorkspace.isOpenFor(getScene().getWindow()),
-                            staff != null && "WAITER".equals(staff.role()), readyNotice, handoffDestination::fire);
+                            staff != null && "WAITER".equals(staff.role()), readyNotice, viewing(handoff));
+                    if (staff != null && "WAITER".equals(staff.role()) && viewing(handoff))
+                        readyAlerts.viewed(ReadyAlerts.Section.WAITER_ORDERS);
                     if (staff != null && "CHEF".equals(staff.role())) {
-                        readyAlerts.chefWork(service.activeTickets(), service.boardAsOf(), true,
+                        readyAlerts.chefWork(service.activeTickets(), service.boardAsOf(), staffWindowVisible(),
                                 item -> item.actionable() && service.qualifiedForPreparation(item)
                                         && (item.server().chefId() == null || staff.id().equals(item.server().chefId()))
                                         && (item.server().quantityProgress() == null || item.server().quantityProgress().available() > 0),
-                                liveDestination::fire);
+                                viewing(live));
+                        if (viewing(live)) readyAlerts.viewed(ReadyAlerts.Section.CHEF_ORDERS);
                     }
                 }
                 return;
@@ -396,23 +422,15 @@ final class KitchenShell extends BorderPane {
         service.onOrdersChanged(showStaff);
         lock.setOnAction(event -> service.lockStaff());
         signIn.setOnAction(event -> showStaffSignIn(service));
-        connectedAssistance = new ConnectedAssistanceView(service, count -> {
-            var actor = service.signedInStaff();
-            if (actor == null || !"SUPERVISOR".equals(actor.role())) setCount(assistanceButton, "Assistance", count);
-        }, requests -> {
+        connectedAssistance = new ConnectedAssistanceView(service, requests -> {
             var actor = service.signedInStaff();
             if (actor == null) return;
             boolean supervisor = "SUPERVISOR".equals(actor.role());
-            if (supervisor) {
-                int escalated = (int) requests.stream().filter(row ->
-                        row.status() == com.roseroots.kitchen.service.http.ConnectedAssistanceRequest.State.ESCALATED).count();
-                setCount(assistanceButton, "Assistance", escalated);
+            if (supervisor || "WAITER".equals(actor.role())) {
+                boolean open = viewing(connectedAssistance);
+                readyAlerts.assistance(requests, supervisor, service.waiterOnDuty(), actor.id(), open, staffWindowVisible());
+                if (open) readyAlerts.viewed(ReadyAlerts.Section.ASSISTANCE);
             }
-            if (supervisor || "WAITER".equals(actor.role()))
-                readyAlerts.assistance(requests, supervisor, service.waiterOnDuty(), actor.id(), request -> {
-                    assistanceButton.fire();
-                    connectedAssistance.focusRequest(request);
-                });
         });
         notificationPoll = new Timeline(new KeyFrame(Duration.seconds(5), event -> readNotificationCash(service)));
         notificationPoll.setCycleCount(Timeline.INDEFINITE);
@@ -427,22 +445,49 @@ final class KitchenShell extends BorderPane {
         readingCash = true;
         service.cashRequests().whenComplete((list, failure) -> Platform.runLater(() -> {
             readingCash = false;
-            if (failure == null && actor == service.signedInStaff()) observeCash(service, list);
+            if (failure == null && actor == service.signedInStaff()) observeCash(service, list, false);
         }));
     }
 
-    private void observeCash(SpringBootKitchenService service, com.google.gson.JsonArray list) {
+    private void observeCash(SpringBootKitchenService service, com.google.gson.JsonArray list, boolean fromScreen) {
         var actor = service.signedInStaff();
         if (actor == null) return;
-        boolean supervisor = "SUPERVISOR".equals(actor.role());
-        boolean eligible = supervisor || service.waiterOnDuty();
-        if (supervisor) setCount(cashDestination, "Cash payments",
-                (int) list.asList().stream().filter(row -> ReadyAlerts.cashActionable(row.getAsJsonObject(), false)).count());
-        readyAlerts.cash(list, eligible, false, cashDestination::fire);
+        boolean open = fromScreen && currentStaffScreen instanceof com.roseroots.kitchen.screens.StaffCashWorkspace
+                && viewing(currentStaffScreen);
+        readyAlerts.cash(list, staffWindowVisible() && ("SUPERVISOR".equals(actor.role()) || service.waiterOnDuty()), open);
+        if (open) readyAlerts.viewed(ReadyAlerts.Section.CASH);
     }
 
-    private static void setCount(ToggleButton item, String title, int count) {
-        item.setText(count > 0 ? title + " (" + count + ")" : title);
+    private boolean viewing(Node screen) {
+        return currentStaffScreen == screen && screen != null && screen.isVisible() && staffWindowVisible();
+    }
+
+    private boolean staffWindowVisible() {
+        return getScene() != null && getScene().getWindow() != null && getScene().getWindow().isShowing()
+                && !com.roseroots.admin.AdminWorkspace.isOpenFor(getScene().getWindow());
+    }
+
+    private String liveTitle() {
+        var staff = sync instanceof SpringBootKitchenService remote ? remote.signedInStaff() : null;
+        return staff == null ? "Operations Dashboard"
+                : "SUPERVISOR".equals(staff.role()) ? "Kitchen Overview" : "Live Orders";
+    }
+
+    private void staffBadge(ReadyAlerts.Section section, int count) {
+        ToggleButton item = switch (section) {
+            case CHEF_ORDERS -> liveDestination;
+            case WAITER_ORDERS -> handoffDestination;
+            case ASSISTANCE -> assistanceButton;
+            case CASH -> cashDestination;
+        };
+        String label = switch (section) {
+            case CHEF_ORDERS -> liveTitle();
+            case WAITER_ORDERS -> "Waiter Live Orders";
+            case ASSISTANCE -> "Assistance";
+            case CASH -> "Cash payments";
+        };
+        item.setText(count > 0 ? label + "  (" + count + ")" : label);
+        item.setAccessibleText(count > 0 ? label + ", " + count + " unread" : label);
     }
 
     private static void visible(Node node, boolean visible) {

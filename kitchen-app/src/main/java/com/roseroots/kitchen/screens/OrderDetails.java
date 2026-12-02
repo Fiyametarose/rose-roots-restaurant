@@ -108,7 +108,7 @@ public final class OrderDetails extends VBox {
             var staff = remote == null ? null : remote.signedInStaff();
             boolean owner = staff != null && staff.id().equals(item.server().chefId());
             boolean offDuty = item.server() != null && Boolean.FALSE.equals(item.server().chefOnDuty());
-            var row = TicketCard.itemRow(item, historical == null && service.writesAvailable()
+            var row = TicketCard.itemRow(item, ticket.hasPackagingPreference(), historical == null && service.writesAvailable()
                     && (service.local() || owner && !offDuty) ? selected -> {
                 service.advanceItem(ticketId, selected);
                 if (service.local()) {
@@ -135,6 +135,22 @@ public final class OrderDetails extends VBox {
                     var history = new Button("Preparation history");
                     history.setOnAction(event -> showHistory(remote, item, this));
                     actions.getChildren().add(history);
+                    if (historical == null && ticket.server().pickupProofRequired() && staff.role().equals("CHEF")
+                            && item.status() == Status.RECEIVED && item.server().cleared()) {
+                        var decline = new Button("Decline unavailable item");
+                        decline.setDisable(!remote.canPrepare(item));
+                        decline.setOnAction(event -> {
+                            var prompt = new javafx.scene.control.TextInputDialog();
+                            prompt.initOwner(getScene().getWindow());
+                            prompt.setTitle("Decline paid Takeaway item");
+                            prompt.setHeaderText(item.name() + " | The paid amount for this item will be owed back.");
+                            prompt.setContentText("Reason");
+                            com.roseroots.kitchen.components.StaffDialogs.theme(prompt);
+                            prompt.showAndWait().map(String::strip).filter(value -> !value.isEmpty())
+                                    .ifPresent(value -> remote.rejectUnavailableTakeaway(ticket, item, value));
+                        });
+                        actions.getChildren().add(decline);
+                    }
                     if (historical == null && quantityActions && item.actionable() && staff.role().equals("CHEF")) {
                         int available = quantities == null ? item.quantity() : quantities.available();
                         if (available > 0) {

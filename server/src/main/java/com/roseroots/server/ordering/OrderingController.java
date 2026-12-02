@@ -69,8 +69,11 @@ class OrderingController {
 
     @PostMapping(path = "/sessions", consumes = JSON_MEDIA)
     ResponseEntity<String> start(@AuthenticationPrincipal Actor actor, HttpServletRequest request) {
-        var body = fields(body(request), "mode");
-        return response(ordering.start(actor, choice(body, "mode", "DINE_IN", "TAKEAWAY")));
+        var body = body(request);
+        fields(body, body.has("intent") ? new String[]{"mode", "intent"} : new String[]{"mode"});
+        boolean resumeCompletion = body.has("intent")
+                && "RESUME_COMPLETION".equals(choice(body, "intent", "RESUME_COMPLETION"));
+        return response(ordering.start(actor, choice(body, "mode", "DINE_IN", "TAKEAWAY"), resumeCompletion));
     }
 
     @GetMapping("/sessions/{id}")
@@ -186,12 +189,30 @@ class OrderingController {
         return response(200, ordering.eligibleChefs(actor, id(item)));
     }
 
+    @PostMapping(path = "/kitchen/items/{id}/takeaway-unavailable", consumes = JSON_MEDIA)
+    ResponseEntity<String> takeawayUnavailable(@AuthenticationPrincipal Actor actor, @PathVariable("id") String item,
+                                              HttpServletRequest request) {
+        var input = fields(body(request), "expectedVersion", "reason");
+        String reason = text(input, "reason", 240).strip();
+        if (reason.isEmpty()) throw OrderingProblem.bad("A rejection reason is required.");
+        return response(200, ordering.rejectUnavailableTakeaway(actor, id(item),
+                integer(input, "expectedVersion", 1, MAX_SAFE), reason));
+    }
+
     @PostMapping(path = "/kitchen/orders/{id}/handoff", consumes = JSON_MEDIA)
     ResponseEntity<String> handoff(@AuthenticationPrincipal Actor actor, @PathVariable("id") String order,
                                    HttpServletRequest request) {
-        var input = fields(body(request), "status", "expectedVersion");
-        return response(200, ordering.handoff(actor, id(order), choice(input, "status", "SERVED", "COLLECTED"),
-                integer(input, "expectedVersion", 1, MAX_SAFE)));
+        var input = body(request);
+        boolean hasProof = input.has("pickupProof");
+        fields(input, hasProof ? new String[]{"status", "expectedVersion", "pickupProof"}
+                : new String[]{"status", "expectedVersion"});
+        if (hasProof && !request.isSecure()) throw new OrderingProblem(403, "FORBIDDEN", "Pickup verification requires HTTPS.");
+        try {
+            return response(200, ordering.handoff(actor, id(order), choice(input, "status", "SERVED", "COLLECTED"),
+                    integer(input, "expectedVersion", 1, MAX_SAFE), hasProof ? text(input, "pickupProof", 32).strip() : null));
+        } catch (TakeawayCheckout.PickupRejected rejected) {
+            throw rejected.problem();
+        }
     }
 
     @PostMapping(path = {"/kitchen/orders/{id}/rush", "/kitchen/orders/{id}/delayed"}, consumes = JSON_MEDIA)

@@ -28,7 +28,7 @@ public final class ReviewDialog extends Dialog<Void> {
         this(owner, customer, null);
     }
 
-    ReviewDialog(Window owner, CustomerState customer, Runnable onAccepted) {
+    ReviewDialog(Window owner, CustomerState customer, Runnable onFinish) {
         initOwner(owner);
         visit = customer.reviews().visit(customer.terminalSession());
         var text = new Messages(customer.locale());
@@ -45,6 +45,29 @@ public final class ReviewDialog extends Dialog<Void> {
         var close = (Button) pane.lookupButton(ButtonType.CLOSE);
         close.setText(text.text("review.cancel"));
         close.getStyleClass().addAll("catalog-action", "action-secondary");
+        var idle = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(90));
+        boolean[] finishing = {false};
+        Runnable finish = () -> {
+            if (finishing[0] || visit.phase() == ReviewState.Phase.SENDING) return;
+            finishing[0] = true;
+            close();
+            onFinish.run();
+        };
+        if (onFinish != null) {
+            close.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+                event.consume();
+                finish.run();
+            });
+            setOnCloseRequest(event -> {
+                if (!finishing[0]) event.consume();
+            });
+            idle.setOnFinished(event -> {
+                var draft = visit.draft();
+                if (visit.phase() == ReviewState.Phase.DRAFT && draft.stars() == null
+                        && draft.topics().isEmpty() && draft.comment().isBlank()) finish.run();
+            });
+            pane.addEventFilter(javafx.scene.input.InputEvent.ANY, event -> idle.playFromStart());
+        }
 
         var heading = FoodCard.label(text.text("review.title"), "dish-panel-title");
         var rating = FoodCard.label("", "dish-description");
@@ -89,7 +112,7 @@ public final class ReviewDialog extends Dialog<Void> {
         };
         topicChoices.values().forEach(box -> box.selectedProperty().addListener((p, old, selected) -> edit.run()));
         comment.textProperty().addListener((p, old, value) -> edit.run());
-        var submit = CustomerShell.action(text.text("review.submit"), true, visit::submit);
+        var submit = CustomerShell.action(text.text(onFinish == null ? "review.submit" : "review.submitFinish"), true, visit::submit);
         submit.setId("review-submit");
         var retry = CustomerShell.action(text.text("review.retry"), true, visit::retry);
         var refresh = CustomerShell.action(text.text("review.refresh"), false, visit::refresh);
@@ -100,6 +123,9 @@ public final class ReviewDialog extends Dialog<Void> {
                 FoodCard.label(text.text("review.topics"), "dish-section-heading"), topics,
                 FoodCard.label(text.text("review.comment"), "dish-section-heading"), comment, privacy);
         var actions = new FlowPane(8, 5, submit, retry, refresh);
+        if (onFinish != null) {
+            retry.textProperty().set(text.text("review.submitFinish"));
+        }
         var body = new VBox(8, heading, FoodCard.label(text.text("review.optional"), "catalog-muted"), editor);
         body.getStyleClass().addAll("dish-information", "assistance-body");
         var scroll = new ScrollPane(body);
@@ -115,7 +141,9 @@ public final class ReviewDialog extends Dialog<Void> {
         boolean[] reported = {false};
         Runnable render = () -> {
             boolean accepted = visit.phase() == ReviewState.Phase.ACCEPTED;
-            close.setText(text.text(accepted ? "assistance.close" : "review.cancel"));
+            close.setText(text.text(onFinish != null ? "review.finishWithout"
+                    : accepted ? "assistance.close" : "review.cancel"));
+            close.setDisable(onFinish != null && visit.phase() == ReviewState.Phase.SENDING);
             editor.setVisible(!accepted);
             editor.setManaged(!accepted);
             actions.setVisible(!accepted);
@@ -130,6 +158,10 @@ public final class ReviewDialog extends Dialog<Void> {
             topicChoices.values().forEach(box -> box.setDisable(!visit.writable()));
             comment.setEditable(visit.writable());
             submit.setDisable(!visit.canSend());
+            if (onFinish != null) {
+                submit.setVisible(visit.phase() != ReviewState.Phase.UNCERTAIN);
+                submit.setManaged(submit.isVisible());
+            }
             retry.setVisible(visit.phase() == ReviewState.Phase.UNCERTAIN);
             retry.setManaged(retry.isVisible());
             retry.setDisable(!visit.available() || visit.checking());
@@ -151,22 +183,22 @@ public final class ReviewDialog extends Dialog<Void> {
                         : visit.eligible() ? "review.ready" : "review.notEligible";
             };
             status.setText(text.text(key));
-            if (accepted && onAccepted != null && isShowing() && !reported[0]) {
+            if (accepted && onFinish != null && isShowing() && !reported[0]) {
                 reported[0] = true;
-                javafx.application.Platform.runLater(() -> {
-                    onAccepted.run();
-                    close();
-                });
+                javafx.application.Platform.runLater(finish);
             }
         };
         setOnShown(event -> {
             visit.observe(render);
             visit.refresh();
             render.run();
+            if (onFinish != null) idle.playFromStart();
         });
-        setOnHidden(event -> visit.observe(() -> {}));
+        setOnHidden(event -> {
+            idle.stop();
+            visit.observe(() -> {});
+        });
         render.run();
     }
 
-    boolean submitting() { return visit.phase() == ReviewState.Phase.SENDING; }
 }

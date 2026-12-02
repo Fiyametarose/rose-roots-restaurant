@@ -232,7 +232,7 @@ final class OperationsWorkspace extends VBox {
                 java.util.concurrent.CompletableFuture.supplyAsync(() -> {
                     try { return api.orderAudit(id); }
                     catch (Exception error) { throw new java.util.concurrent.CompletionException(error); }
-                })).show();
+                })).showAndWait();
     }
 
     private void openOrder(JsonObject selected) {

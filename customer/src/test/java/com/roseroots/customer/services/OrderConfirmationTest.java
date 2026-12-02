@@ -44,6 +44,30 @@ class OrderConfirmationTest {
         assertTrue(customer.saveDish(null, new ConfiguredDish(item, 1, Map.of(), "Less oil", disclosed)));
     }
 
+    @Test void packagingDefaultsToZeroInvalidatesTheQuoteAndSurvivesQuantityChanges() {
+        var dish = customer.cart().lines().getFirst().dish();
+        customer.activateSession(new TerminalSession(sessionId.toString(),
+                new TerminalDevice("terminal", new TerminalDevice.TableAssignment(UUID.randomUUID().toString(), "01"), false),
+                ServiceMode.DINE_IN, TerminalSession.Status.OPEN, null, List.of()), true);
+        assertTrue(customer.saveDish(null, dish));
+        var original = customer.cart().lines().getFirst();
+        assertEquals(0, original.packagedQuantity());
+        assertTrue(customer.changeQuantity(original.id(), 2));
+        flow.requestQuote(changed);
+        assertEquals(0, flow.quote().lines().getFirst().packagedQuantity());
+        assertThrows(IllegalArgumentException.class, () -> customer.cart().setPackagedQuantity(original.id(), 3));
+        customer.cart().setPackagedQuantity(original.id(), 1);
+        assertNull(flow.quote());
+        flow.requestQuote(changed);
+        assertEquals(1, flow.quote().lines().getFirst().packagedQuantity());
+        assertEquals(disclosed, orders.draft.lines().getFirst().allergy());
+        assertEquals("Less oil", orders.draft.lines().getFirst().instructions());
+        customer.cart().setPackagedQuantity(original.id(), 2);
+        assertTrue(customer.changeQuantity(original.id(), 1));
+        assertEquals(1, customer.cart().line(original.id()).packagedQuantity());
+        assertNull(flow.quote());
+    }
+
     @Test void undeclaredAllergiesDoNotRequireAnAcknowledgmentOrChangeVisitState() {
         var original = customer.cart().lines().getFirst();
         customer.rememberAllergy(AllergyDeclaration.unreviewed());
@@ -369,7 +393,7 @@ class OrderConfirmationTest {
             draft = input;
             var line = draft.lines().getFirst();
             var price = new Ordering.Price(line.clientLineId(), UUID.fromString(line.menuItemId()), "Doro Wat",
-                    line.quantity(), 145000, List.of(), 145000L * line.quantity());
+                    line.quantity(), 145000, List.of(), 145000L * line.quantity(), line.packagedQuantity());
             quote = new Ordering.Quote(UUID.randomUUID(), draft.sessionId(), now.plusSeconds(60),
                     List.of(price), totals(price.extendedMinor()));
             return quoteReply == null ? CompletableFuture.completedFuture(quote) : quoteReply;

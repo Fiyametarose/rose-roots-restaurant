@@ -49,8 +49,7 @@ public final class AdminWorkspace {
     private final Button refresh = new Button("Refresh");
     private final Timeline polling = new Timeline(new KeyFrame(Duration.seconds(5), event -> poll()));
     private AdminApi session;
-    private com.roseroots.kitchen.app.ReadyAlerts staffNotifications;
-    private boolean readingCashNotifications;
+    private final StaffBranding branding;
     private AdminSection section;
     private boolean loading;
     private JsonObject overview;
@@ -68,7 +67,8 @@ public final class AdminWorkspace {
         window.initOwner(kitchen);
         window.initModality(Modality.WINDOW_MODAL);
         window.getProperties().put(AdminWorkspace.class, true);
-        window.setTitle("Rose & Roots | Admin Panel");
+        branding = new StaffBranding(window, AdminApi.configuredAddress(
+                System.getenv("ROSE_ADMIN_SERVER_URL"), System.getenv("ROSE_BACKEND_URL")), " | Admin Panel");
         window.getIcons().setAll(new javafx.scene.image.Image(java.util.Objects.requireNonNull(
                 getClass().getResource("/admin/rose-mark.png")).toExternalForm()));
         window.setMinWidth(760);
@@ -111,7 +111,10 @@ public final class AdminWorkspace {
         Button back = new Button("Back to Kitchen");
         back.getStyleClass().add("secondary");
         back.setOnAction(event -> close());
-        HBox identity = new HBox(10, rose(38), label("Rose & Roots", "login-brand"));
+        var mark = brandMark(38);
+        var restaurant = label("", "login-brand");
+        branding.bind(restaurant, null, mark);
+        HBox identity = new HBox(10, mark, restaurant);
         identity.setAlignment(Pos.CENTER_LEFT);
         VBox box = new VBox(12, identity, label("Manager sign-in", "heading"),
                 label("Sign in with your manager account.", "muted"), usernameLabel, username,
@@ -166,11 +169,7 @@ public final class AdminWorkspace {
     private void openWorkspace(String username) {
         Button signOut = new Button("Sign out");
         signOut.setOnAction(event -> signOut());
-        staffNotifications = new com.roseroots.kitchen.app.ReadyAlerts(session.notificationProfile());
-        var notificationSettings = new Button("Notification settings");
-        notificationSettings.setOnAction(event -> staffNotifications.settings(window));
-        var controls = new javafx.scene.layout.FlowPane(6, 3, label(username + " | Manager", "muted"),
-                staffNotifications.bell(), notificationSettings, signOut);
+        var controls = new javafx.scene.layout.FlowPane(6, 3, label(username + " | Manager", "muted"), signOut);
         controls.setAlignment(Pos.CENTER_RIGHT);
         controls.setMinWidth(0);
         HBox header = new HBox(8, label("Admin Panel", "header-title"), spacer(), controls);
@@ -178,8 +177,12 @@ public final class AdminWorkspace {
         header.getStyleClass().add("admin-header");
         root.setTop(header);
 
-        VBox identity = new VBox(5, rose(44), label("Rose & Roots", "brand"),
-                label("RESTAURANT", "brand-caption"));
+        var mark = brandMark(44);
+        var restaurant = label("", "brand");
+        restaurant.setWrapText(true);
+        var descriptor = label("", "brand-caption");
+        branding.bind(restaurant, descriptor, mark);
+        VBox identity = new VBox(5, mark, restaurant, descriptor);
         identity.setAlignment(Pos.CENTER);
         VBox sidebar = new VBox(5, identity);
         sidebar.getStyleClass().addAll("admin-sidebar", "rr-sidebar");
@@ -208,7 +211,6 @@ public final class AdminWorkspace {
         root.setCenter(workspaceScroll);
         refresh.setOnAction(event -> load(true));
         navigate(AdminSection.DASHBOARD);
-        pollCashNotifications();
         polling.play();
     }
 
@@ -222,8 +224,9 @@ public final class AdminWorkspace {
         boolean catalog = destination == AdminSection.MENU || destination == AdminSection.CATEGORIES
                 || destination == AdminSection.DISH || destination == AdminSection.PRICES;
         if (root.getCenter() instanceof ScrollPane scroll) {
-            scroll.setFitToHeight(!catalog && destination != AdminSection.ORDERS
-                    && destination != AdminSection.REVIEWS && destination != AdminSection.BRANDING);
+            scroll.setFitToHeight(destination == AdminSection.DISH || (!catalog
+                    && destination != AdminSection.ORDERS && destination != AdminSection.REVIEWS
+                    && destination != AdminSection.BRANDING));
             scroll.setVvalue(0);
         }
         if (destination == AdminSection.DASHBOARD) {
@@ -233,15 +236,21 @@ public final class AdminWorkspace {
             load(true);
         } else if (catalog) {
             AdminApi active = session;
-            page.getChildren().setAll(new CatalogWorkspace(active, destination, dish,
+            var workspace = new CatalogWorkspace(active, destination, dish,
                     item -> navigate(AdminSection.DISH, item), () -> navigate(AdminSection.MENU),
-                    () -> expired(active)));
+                    () -> expired(active));
+            if (destination == AdminSection.DISH) {
+                VBox.setVgrow(workspace, javafx.scene.layout.Priority.ALWAYS);
+                workspace.setMinHeight(0);
+            }
+            page.getChildren().setAll(workspace);
         } else if (destination == AdminSection.ORDERS) {
             AdminApi active = session;
             var history = new OperationsWorkspace(active, () -> expired(active),
                     () -> ((ScrollPane) root.getCenter()).setVvalue(0));
             var operations = new javafx.scene.control.TabPane(new javafx.scene.control.Tab("Orders and history", history),
                     new javafx.scene.control.Tab("Cash collection & review", new CashPaymentsWorkspace(active, () -> expired(active))));
+            operations.getStyleClass().add("operations-tabs");
             operations.setTabClosingPolicy(javafx.scene.control.TabPane.TabClosingPolicy.UNAVAILABLE);
             page.getChildren().setAll(operations);
         } else if (destination == AdminSection.REVIEWS) {
@@ -337,26 +346,7 @@ public final class AdminWorkspace {
             signOut();
         } else {
             load(false);
-            pollCashNotifications();
         }
-    }
-
-    private void pollCashNotifications() {
-        var active = session;
-        if (active == null || readingCashNotifications) return;
-        readingCashNotifications = true;
-        background(active::cashRequests, (requests, failure) -> {
-            if (active != session) return;
-            readingCashNotifications = false;
-            if (failure == null) {
-                staffNotifications.cash(requests, true, true, () -> {
-                    navigate(AdminSection.ORDERS);
-                    if (page.getChildren().getFirst() instanceof javafx.scene.control.TabPane tabs) {
-                        tabs.getSelectionModel().select(1);
-                    }
-                });
-            }
-        });
     }
 
     private void render(JsonObject data, String message, boolean initialLoad) {
@@ -422,10 +412,12 @@ public final class AdminWorkspace {
 
     private static TableView<JsonObject> recentOrders(JsonArray orders) {
         TableView<JsonObject> table = new TableView<>();
-        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
+        table.setMinWidth(0);
         table.getColumns().setAll(java.util.List.of(
-                column("Time", "time"), column("Order #", "number"), column("Table / Type", "tableOrType"),
-                column("Items", "items"), column("Amount", "amount"), column("Status", "status")));
+                column("Time", "time", 80), column("Order #", "number", 90),
+                column("Table / Type", "tableOrType", 115), column("Items", "items", 65),
+                column("Amount", "amount", 150), column("Status", "status", 145)));
         fillRecentOrders(table, orders);
         return table;
     }
@@ -441,17 +433,14 @@ public final class AdminWorkspace {
             }
         }
         ManagerRefresh.updateRows(table, incoming, row -> value(row, "number"));
-        table.setPrefHeight(Math.clamp(35 + 42 * table.getItems().size(), 180, 330));
+        table.setPrefHeight(Math.clamp(52 + 42 * table.getItems().size(), 180, 330));
     }
 
-    private static TableColumn<JsonObject, String> column(String heading, String key) {
+    private static TableColumn<JsonObject, String> column(String heading, String key, double width) {
         TableColumn<JsonObject, String> column = new TableColumn<>(heading);
-        column.setCellValueFactory(row -> new ReadOnlyStringWrapper(value(row.getValue(), key)));
-        if (key.equals("items")) {
-            column.setPrefWidth(170);
-        } else if (key.equals("tableOrType")) {
-            column.setMinWidth(93);
-        }
+        column.setCellValueFactory(row -> new ReadOnlyStringWrapper("status".equals(key)
+                ? OperationsPresentation.state(CatalogControls.text(row.getValue(), key)) : value(row.getValue(), key)));
+        column.setPrefWidth(width);
         return column;
     }
 
@@ -523,9 +512,6 @@ public final class AdminWorkspace {
 
     private AdminApi clearSession() {
         polling.stop();
-        if (staffNotifications != null) staffNotifications.close();
-        staffNotifications = null;
-        readingCashNotifications = false;
         AdminApi active = session;
         session = null;
         section = null;
@@ -590,9 +576,12 @@ public final class AdminWorkspace {
         return label;
     }
 
-    private ImageView rose(int size) {
-        return new ImageView(new Image(getClass().getResourceAsStream("/admin/rose-mark.png"),
-                size, size, true, true));
+    private ImageView brandMark(int size) {
+        var mark = new ImageView();
+        mark.setFitWidth(size * 1.7);
+        mark.setFitHeight(size);
+        mark.setPreserveRatio(true);
+        return mark;
     }
 
     private static Region spacer() {

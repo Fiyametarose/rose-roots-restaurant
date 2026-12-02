@@ -42,16 +42,20 @@ class OrderingSecurity {
     @Order(20)
     SecurityFilterChain orderingEndpoints(HttpSecurity http, JdbcClient jdbc) throws Exception {
         return http.securityMatcher("/api/v1/device", "/api/v1/sessions", "/api/v1/sessions/**",
-                        "/api/v1/receipt-recovery/**", "/api/v1/order-quotes", "/api/v1/wait-estimates", "/api/v1/orders", "/api/v1/orders/**", "/api/v1/assistance", "/api/v1/kitchen/**")
+                        TakeawayDisplayController.PATH, "/api/v1/receipt-recovery/**", "/api/v1/order-quotes", "/api/v1/wait-estimates", "/api/v1/orders", "/api/v1/orders/**", "/api/v1/assistance", "/api/v1/kitchen/**")
                 .authorizeHttpRequests(rules -> rules
+                        .requestMatchers(HttpMethod.GET, TakeawayDisplayController.PATH).permitAll()
+                        .requestMatchers(TakeawayDisplayController.PATH).denyAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/kitchen/staff-session")
                         .hasAnyAuthority("KITCHEN", "KITCHEN_WORKSTATION")
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/kitchen/staff-session").hasAuthority("PERSONAL_SESSION")
-                        .requestMatchers("/api/v1/kitchen/cash-payments", "/api/v1/kitchen/cash-payments/{id}")
+                        .requestMatchers("/api/v1/kitchen/cash-payments", "/api/v1/kitchen/cash-payments/{id}",
+                                "/api/v1/kitchen/takeaway-refunds", "/api/v1/kitchen/takeaway-refunds/{id}")
                         .hasAnyAuthority("PERSONAL_WAITER", "PERSONAL_SUPERVISOR")
                         .requestMatchers(HttpMethod.GET, "/api/v1/kitchen/orders/{id}/audit").hasAuthority("PERSONAL_SUPERVISOR")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kitchen/orders/{id}/handoff").hasAuthority("PERSONAL_WAITER")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/kitchen/items/{id}/status").hasAuthority("CHEF")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/kitchen/items/{id}/takeaway-unavailable").hasAuthority("PERSONAL_CHEF")
                         .requestMatchers(HttpMethod.POST, "/api/v1/kitchen/items/{id}/ownership")
                         .hasAnyAuthority("CHEF", "PERSONAL_SUPERVISOR")
                         .requestMatchers(HttpMethod.GET, "/api/v1/kitchen/items/{id}/eligible-chefs").hasAuthority("PERSONAL_SUPERVISOR")

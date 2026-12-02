@@ -21,6 +21,8 @@ final class CashPaymentsWorkspace extends VBox {
     private final Button refresh = new Button("Refresh cash requests");
     private final Label status = new Label();
     private final VBox requests = new VBox(8);
+    private final VBox refunds = new VBox(6);
+    private JsonArray displayedRefunds;
     private final ManagerRefresh<JsonArray> updates;
     private JsonArray displayed;
     private boolean working;
@@ -32,16 +34,17 @@ final class CashPaymentsWorkspace extends VBox {
         updates = new ManagerRefresh<>(this, expired, this::poll);
         status.setWrapText(true);
         refresh.setOnAction(event -> load());
-        getChildren().addAll(refresh, status, requests);
+        getChildren().addAll(refresh, status, refunds, requests);
         load();
     }
 
     private void load() {
-        run(api::cashRequests, this::show);
+        run(api::cashRequests, data -> { show(data); refreshRefunds(); });
     }
 
     private void poll() {
         if (!working) updates.read(api::cashRequests, data -> {
+            if (!ManagerRefresh.modalOpen(this) && !ManagerRefresh.hasFocus(refunds)) refreshRefunds();
             if (ManagerRefresh.modalOpen(this) || ManagerRefresh.hasFocus(requests)) {
                 if (!data.equals(displayed)) status.setText("Cash requests changed. Refresh to review the latest requests.");
             } else show(data);
@@ -56,13 +59,49 @@ final class CashPaymentsWorkspace extends VBox {
         status.setText(data.isEmpty() ? "No cash payments to display." : "Connected to shared services.");
     }
 
+    private void refreshRefunds() {
+        AdminWorkspace.background(() -> api.adminRows("takeaway-refunds"), (data, failure) -> {
+            if (getScene() == null || failure != null || data.equals(displayedRefunds)) return;
+            displayedRefunds = data;
+            refunds.getChildren().setAll(data.asList().stream().map(entry -> refund(entry.getAsJsonObject())).toList());
+        });
+    }
+
+    private VBox refund(JsonObject row) {
+        String summary = "Takeaway refund | " + row.get("pickupReference").getAsString() + " | "
+                + row.get("dish").getAsString() + " | "
+                + com.roseroots.kitchen.components.CashCollectionDialog.money(row.get("amountMinor").getAsLong());
+        var label = new Label(summary);
+        label.setWrapText(true);
+        if (!row.get("returnedAt").isJsonNull()) {
+            var returned = new Label("Returned by " + row.get("returnedBy").getAsString() + " ("
+                    + row.get("returnedRole").getAsString() + ") | " + localTime(row.get("returnedAt").getAsString()));
+            returned.setWrapText(true);
+            return new VBox(4, label, returned);
+        }
+        var button = new Button("Confirm cash returned");
+        button.setOnAction(event -> {
+            var dialog = new Alert(Alert.AlertType.CONFIRMATION, summary
+                    + "\nConfirm only after physically returning the exact amount.", ButtonType.CANCEL, ButtonType.OK);
+            dialog.initOwner(getScene().getWindow());
+            StaffDialogs.theme(dialog);
+            StaffDialogs.destructive(dialog, ButtonType.OK);
+            if (dialog.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
+                run(() -> api.adminWrite("takeaway-refunds/" + java.util.UUID.fromString(row.get("itemId").getAsString()),
+                        "POST", new JsonObject(), 200), saved -> refreshRefunds());
+            }
+        });
+        return new VBox(4, label, button);
+    }
+
     private VBox row(JsonObject request) {
         String amount = "KSh " + BigDecimal.valueOf(request.get("amountMinor").getAsLong(), 2).toPlainString();
         boolean cancellation = request.get("cancellationRequested").getAsBoolean();
         boolean collected = request.has("collection");
         boolean settled = "SUCCEEDED".equals(request.get("status").getAsString());
         boolean reviewed = request.has("review");
-        var confirm = new Button(settled ? "Acknowledge review" : "Settle previously recorded cash");
+        var confirm = new Button(settled ? "Acknowledge review"
+                : request.has("takeawayCheckout") ? "Retry paid Takeaway order" : "Settle previously recorded cash");
         confirm.setDisable(!collected || reviewed);
         confirm.setVisible(collected);
         confirm.setManaged(collected);
@@ -111,7 +150,7 @@ final class CashPaymentsWorkspace extends VBox {
 
     private static String orderNumbers(JsonObject request) {
         var orders = request.getAsJsonArray("orders");
-        if (orders == null || orders.isEmpty()) return "Order numbers unavailable";
+        if (orders == null || orders.isEmpty()) return request.has("takeawayCheckout") ? "Takeaway checkout" : "Order numbers unavailable";
         return "Orders " + java.util.stream.StreamSupport.stream(orders.spliterator(), false)
                 .map(row -> row.getAsJsonObject().get("orderNumber").getAsString())
                 .collect(java.util.stream.Collectors.joining(", "));
@@ -130,7 +169,8 @@ final class CashPaymentsWorkspace extends VBox {
     }
 
     private void confirm(JsonObject request, String amount, boolean settled) {
-        String action = settled ? "Acknowledge review" : "Settle previously recorded cash";
+        String action = settled ? "Acknowledge review"
+                : request.has("takeawayCheckout") ? "Retry paid Takeaway order" : "Settle previously recorded cash";
         var prompt = new Alert(Alert.AlertType.CONFIRMATION, "", ButtonType.CANCEL, ButtonType.OK);
         var summary = new Label(location(request) + "\n" + orderNumbers(request) + "\n"
                 + "Amount due " + amount + "\n" + collectionDetails(request.getAsJsonObject("collection"))

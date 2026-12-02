@@ -16,7 +16,7 @@ On the Windows build machine, select a Java 21 JDK and check `java -version` and
 .\gradlew.bat clean build :customer:installDist :kitchen-app:installDist :server:bootJar
 ```
 
-Copy `customer\build\install\rose-roots-customer` to PC 1, `kitchen-app\build\install\kitchen-app` to PC 2, and `server\build\libs\server.jar` to PC 3. Copy `scripts\showcase.ps1` to each PC and `compose.yaml` to PC 3 if using Docker. Keep these files at stable local paths. Record the commit SHA and use `Get-FileHash -Algorithm SHA256` on the boot JAR and the two application JARs to check the copies. The server JAR contains Flyway migrations through V31.
+Copy `customer\build\install\rose-roots-customer` to PC 1, `kitchen-app\build\install\kitchen-app` to PC 2, and `server\build\libs\server.jar` to PC 3. Copy `scripts\showcase.ps1` to each PC and `compose.yaml` to PC 3 if using Docker. Keep these files at stable local paths. Record the commit SHA and use `Get-FileHash -Algorithm SHA256` on the boot JAR and the two application JARs to check the copies. The server JAR contains Flyway migrations through V40.
 
 ## LAN and HTTPS preflight
 
@@ -121,3 +121,19 @@ The automated packaged walkthrough runs multiple processes on one host, includin
 For V29 acceptance, exercise Live Orders with a qualified Chef and an unqualified or off-duty account. Verify the connected station filters, Manager's Menu Management editor, and the four Customer language choices. Catalog translations fall back to the restaurant's base text when a translation is missing. Upgrade the server first so connected Kitchen clients receive station codes in the existing staff duty response.
 
 On a provisioned workstation, sign in personally to enter Chef, Waiter or Supervisor operations. Manager sign-in opens the existing separate Manager authentication screen. Check READY notifications from the workstation's Notifications dialog. Windows speech uses the local System.Speech engine and is opt-in for Waiter queues. Chime and volume are saved per server origin. When audio is unavailable the READY card and visual status remain available. Confirm actual speaker output on the target workstation before acceptance. The feature uses existing committed order events and needs no database migration after V29.
+
+## Standalone Takeaway pickup display
+
+Use a separate Windows screen or PC with Java 21 and the Customer distribution from the same release as the backend. This mode requires the trusted HTTPS origin and Java trust chain. It does not read installed terminal credentials or open a dining visit.
+
+From the release checkout, build the Customer distribution and run its display mode in a dedicated PowerShell window.
+
+~~~powershell
+.\gradlew.bat :customer:installDist
+$env:ROSE_ROOTS_BACKEND_URL = 'https://rose-backend.example.test:8443'
+.\customer\build\install\rose-roots-customer\bin\rose-roots-customer.bat --takeaway-display --fullscreen
+~~~
+
+Use the actual backend hostname from the server certificate. When the JDK needs a separate public trust store, set the trust-store options in this PowerShell window as described under Initial Admin HTTPS launch. To choose the display monitor first, omit the fullscreen flag, move the window to that monitor, then maximize it.
+
+The display polls GET /api/v1/takeaway-display about every three seconds while connected. The feed returns only the public pickup references in two lists. PREPARING includes newly accepted orders waiting for the Chef. READY FOR PICKUP reflects the complete order status. Verified collection removes the reference. A disconnected display hides its previous numbers and retries with backoff.

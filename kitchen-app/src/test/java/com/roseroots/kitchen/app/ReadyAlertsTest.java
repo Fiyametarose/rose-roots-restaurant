@@ -59,6 +59,15 @@ class ReadyAlertsTest {
         assertTrue(tracker.observe(List.of(partial), null).isEmpty());
     }
 
+    @Test
+    void becomingFullyReadyWithoutNewPortionsDoesNotReannounceServableFood() {
+        var tracker = new ReadyAlerts.ReadyTransitions();
+        var id = UUID.randomUUID();
+        tracker.observe(List.of(portions(id, 0, 0)), null);
+        assertEquals(1, tracker.observe(List.of(portions(id, 1, 0)), null).size());
+        assertTrue(tracker.observe(List.of(ticket(id, Ticket.Status.READY, Ticket.Type.DINE_IN, "Table 01")), null).isEmpty());
+    }
+
     private static Ticket portions(UUID id, int ready, int handedOff) {
         var original = ticket(id, Ticket.Status.PREPARING, Ticket.Type.DINE_IN, "Table 01");
         var progress = new Ticket.QuantityProgress(7, 7 - ready - handedOff, ready, handedOff, 0, 7 - ready - handedOff);
@@ -88,20 +97,21 @@ class ReadyAlertsTest {
     }
 
     @Test
-    void viewingInboxClearsUnreadWithoutRunningAnyWorkspaceOrTaskAction() {
-        var inbox = new ReadyAlerts.Inbox();
-        Runnable action = () -> fail("Opening the inbox must not take action");
-        inbox.add(new ReadyAlerts.Entry("New preparation", action));
-        inbox.add(new ReadyAlerts.Entry("Cash pending", action));
-        assertEquals(2, inbox.unread());
-        inbox.read();
-        assertEquals(0, inbox.unread());
-        assertEquals(2, inbox.entries().size());
-        inbox.add(new ReadyAlerts.Entry("Supervisor escalation", action));
-        assertEquals(1, inbox.unread());
-        inbox.reset();
-        assertTrue(inbox.entries().isEmpty());
-        assertEquals(0, inbox.unread());
+    void unreadCountsAreSeparateAndOpenSectionsDoNotAccumulate() {
+        var unread = new ReadyAlerts.Unread();
+        var orders = ReadyAlerts.Section.WAITER_ORDERS;
+        var assistance = ReadyAlerts.Section.ASSISTANCE;
+        assertEquals(1, unread.arrive(orders, false));
+        assertEquals(2, unread.arrive(orders, false));
+        assertEquals(0, unread.arrive(assistance, true));
+        assertEquals(1, unread.arrive(assistance, false));
+        unread.viewed(orders);
+        assertEquals(0, unread.count(orders));
+        assertEquals(1, unread.count(assistance));
+        assertEquals(1, unread.arrive(orders, false));
+        unread.reset();
+        assertEquals(0, unread.count(orders));
+        assertEquals(0, unread.count(assistance));
     }
 
     private static Ticket datedReady(java.time.Instant at) {
@@ -114,14 +124,33 @@ class ReadyAlertsTest {
     }
 
     @Test
-    void speechOnlyUsesValidatedOperationalIdentifiers() {
+    void speechUsesOperationalReferencesAndExactNewPortionCounts() {
         var id = UUID.randomUUID();
-        assertEquals("Order number 8, Table 01, ready for service.",
-                ReadyAlerts.announcement(ticket(id, Ticket.Status.READY, Ticket.Type.DINE_IN, "Table 01")));
-        assertEquals("Takeaway pickup P 0 4 2, ready for collection.",
-                ReadyAlerts.announcement(ticket(id, Ticket.Status.READY, Ticket.Type.TAKEAWAY, "P-042")));
-        assertEquals("An order is ready. Check the service queue.",
-                ReadyAlerts.announcement(ticket(id, Ticket.Status.READY, Ticket.Type.DINE_IN, "Table Private text")));
+        assertEquals("New order for Table 01.", ReadyAlerts.chefSpeech(Ticket.Type.DINE_IN, "Table 01"));
+        assertEquals("New takeaway order, pickup number 8.", ReadyAlerts.chefSpeech(Ticket.Type.TAKEAWAY, "P-008"));
+        assertEquals("New order.", ReadyAlerts.chefSpeech(Ticket.Type.DINE_IN, "Table Private text"));
+        assertEquals("Table 01, 3 portions ready to serve.", new ReadyAlerts.ReadyChange(portions(id, 3, 0), 3).speech());
+        assertEquals("Pickup number 8, 1 portion ready for collection.", new ReadyAlerts.ReadyChange(
+                ticket(id, Ticket.Status.READY, Ticket.Type.TAKEAWAY, "P-008"), 1).speech());
+        assertEquals("Assistance requested: Napkins at Table 01.", ReadyAlerts.assistanceSpeech("Napkins", "Table 01"));
+        assertEquals("Cash collection requested at Pickup number 8.", ReadyAlerts.cashSpeech("P-008"));
+        assertEquals("Supervisor assistance required at Table 01.", ReadyAlerts.supervisorSpeech("Table 01"));
+    }
+
+    @Test
+    void onlyCollectibleCashAttemptsAreActionable() {
+        var notice = new com.google.gson.JsonObject();
+        notice.addProperty("status", "PENDING");
+        notice.addProperty("cancellationRequested", false);
+        assertTrue(ReadyAlerts.cashActionable(notice));
+        notice.addProperty("cancellationRequested", true);
+        assertFalse(ReadyAlerts.cashActionable(notice));
+        notice.addProperty("cancellationRequested", false);
+        notice.add("collection", new com.google.gson.JsonObject());
+        assertFalse(ReadyAlerts.cashActionable(notice));
+        notice.remove("collection");
+        notice.addProperty("status", "SUCCEEDED");
+        assertFalse(ReadyAlerts.cashActionable(notice));
     }
 
     private static Ticket ticket(UUID id, Ticket.Status status, Ticket.Type mode, String destination) {

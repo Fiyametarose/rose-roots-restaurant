@@ -27,7 +27,7 @@ class VisitReviewInvitationTest {
             var locale = Locale.forLanguageTag(name);
             var bundle = java.util.ResourceBundle.getBundle("i18n.messages", locale);
             var messages = new Messages(locale);
-            for (String key : new String[]{"review.inviteReview", "review.inviteSkip", "orders.finishVisit"}) {
+            for (String key : new String[]{"review.submitFinish", "review.finishWithout", "session.newCustomer", "session.resetRetry"}) {
                 assertTrue(bundle.containsKey(key));
                 assertFalse(messages.text(key).isBlank());
             }

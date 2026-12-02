@@ -179,7 +179,7 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
                 freshness.play();
             }
         });
-        showBill(false);
+        showBill(session != null && session.status() == TerminalSession.Status.CLOSED);
     }
 
     private void connect() {
@@ -282,16 +282,21 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         var completion = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(5));
         var visitId = Ordering.canonicalId(session.sessionId());
         java.util.function.BooleanSupplier current = () -> getScene() != null && customer.terminalSession() == session;
+        boolean[] closing = {false};
         Runnable finish = () -> {
-            if (!current.getAsBoolean()) return;
+            if (!current.getAsBoolean() || closing[0]) return;
             if (localWork.getAsBoolean()) {
                 notice.setText(messages.text("orders.finishLocalWork"));
                 retry.setVisible(true);
                 return;
             }
             retry.setVisible(false);
+            closing[0] = true;
+            setDisable(true);
             service.finishVisit(visitId).whenComplete((done, failure) ->
                 javafx.application.Platform.runLater(() -> {
+                    closing[0] = false;
+                    setDisable(false);
                     if (!current.getAsBoolean()) return;
                     if (failure == null && Boolean.TRUE.equals(done)) {
                         finished.run();
@@ -397,10 +402,12 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
 
     private VBox orderCard(Ordering.Accepted order) {
         var box = card(order);
+        boolean current = OrderHistory.current(order);
+        if (!current) box.getStyleClass().add("orders-card-completed");
         var steps = new FlowPane(6, 5);
         List<Ordering.Status> stages = List.of(Ordering.Status.RECEIVED, Ordering.Status.PREPARING,
                 Ordering.Status.READY, order.mode() == ServiceMode.DINE_IN ? Ordering.Status.SERVED : Ordering.Status.COLLECTED);
-        if (!stages.contains(order.status())) {
+        if (!current || !stages.contains(order.status())) {
             steps.getChildren().add(status(order.status()));
         } else {
             int index = stages.indexOf(order.status());
@@ -438,12 +445,15 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         var items = new VBox(6);
         order.lines().forEach(line -> items.getChildren().add(item(order, line)));
         var catalog = customer.menu().catalog();
-        var first = order.lines().isEmpty() || catalog == null ? null
-                : catalog.item(order.lines().getFirst().pricing().menuItemId().toString());
+        var first = catalog == null ? null : order.lines().stream()
+                .filter(line -> line.preparation() != Ordering.Status.CANCELLED && line.review() != Ordering.Review.DECLINED)
+                .map(line -> catalog.item(line.pricing().menuItemId().toString()))
+                .filter(dish -> dish != null && dish.image() != null && !dish.image().isBlank())
+                .findFirst().orElse(null);
         if (first == null) {
             box.getChildren().add(items);
         } else {
-            var photo = new MenuPhoto(first.image(), messages.text("catalog.noPhoto"), 105);
+            var photo = new MenuPhoto(first.image(), messages.text("catalog.noPhoto"), current ? 105 : 64);
             photo.setMinWidth(100);
             photo.setPrefWidth(122);
             photo.setMaxWidth(130);
@@ -451,7 +461,6 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
             HBox.setHgrow(items, Priority.ALWAYS);
             box.getChildren().add(row);
         }
-        if (feedback != null) box.getChildren().add(feedbackAction(order, null));
         if (session != null && session.allowsCart()) {
             var assistance = CustomerShell.action(messages.text("assistance.type.order_enquiry"), false, () ->
                     new com.roseroots.customer.components.AssistanceDialog(getScene().getWindow(), customer, false, order).show());
@@ -468,6 +477,11 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         if (line.billable()) detail += "  ·  " + money(price.extendedMinor());
         var item = new VBox(3, row(price.name() + "  ×" + price.quantity(), detail, "dish-description"));
         item.getStyleClass().add("orders-item");
+        if (order.mode() == ServiceMode.DINE_IN && order.lines().stream().anyMatch(other -> other.pricing().packagedQuantity() > 0)
+                && line.preparation() != Ordering.Status.CANCELLED) {
+            item.getChildren().add(FoodCard.label(MenuText.packaging(messages, customer.locale(),
+                    price.quantity(), price.packagedQuantity()), "dish-description"));
+        }
         if (line.handedOffQuantity() > 0
                 && (line.readyQuantity() > 0 || line.outstandingQuantity() > 0)) {
             item.getChildren().add(FoodCard.label(handoffProgress(line.handedOffQuantity(), line.readyQuantity(),
@@ -489,8 +503,8 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
                     .collect(java.util.stream.Collectors.joining(", "));
             item.getChildren().add(FoodCard.label(messages.text("custom.itemAllergies") + ": " + disclosure, "catalog-muted"));
         }
-        if (!line.reviewMessage().isBlank()) item.getChildren().add(FoodCard.label(line.reviewMessage(), "dish-description"));
-        if (itemChanges != null && connectionState == OrderTrackingService.State.LIVE && line.changeAllowed()) {
+        boolean editableStage = OrderHistory.current(order) && line.preparation() == Ordering.Status.RECEIVED;
+        if (editableStage && itemChanges != null && connectionState == OrderTrackingService.State.LIVE && line.changeAllowed()) {
             var edit = new javafx.scene.control.Button(messages.text("orders.itemEdit"));
             var cancel = new javafx.scene.control.Button(messages.text("orders.itemCancel"));
             edit.setId("edit-item-" + line.id());
@@ -502,7 +516,9 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
                     getScene().getWindow(), customer.locale(), itemChanges, itemMenu, order, line,
                     true, this::refreshAfterItemChange).show());
             item.getChildren().add(new javafx.scene.layout.FlowPane(6, 6, edit, cancel));
-        } else if (itemChanges != null) {
+        } else if (OrderHistory.current(order) && line.preparation() != Ordering.Status.SERVED
+                && line.preparation() != Ordering.Status.COLLECTED && line.preparation() != Ordering.Status.CANCELLED
+                && itemChanges != null) {
             String reason = connectionState == OrderTrackingService.State.LIVE ? switch (line.changeBlockedReason()) {
                 case "PREPARATION_STARTED" -> "orders.change.preparing";
                 case "ITEM_CANCELLED" -> "orders.change.cancelled";
@@ -517,7 +533,11 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
             explanation.setId("item-change-reason-" + line.id());
             item.getChildren().add(explanation);
         }
-        if (feedback != null) item.getChildren().add(feedbackAction(order, line));
+        if (feedback != null && (line.preparation() == Ordering.Status.SERVED
+                || line.preparation() == Ordering.Status.COLLECTED)) {
+            var rating = dishFeedbackAction(order, line);
+            if (rating != null) item.getChildren().add(rating);
+        }
         return item;
     }
 
@@ -537,40 +557,32 @@ public final class OrdersScreen extends javafx.scene.layout.StackPane {
         item.getStyleClass().add("orders-item");
         if (!line.billable()) item.getChildren().add(label("orders.decline.billing", "dish-description"));
         price.options().forEach(option -> item.getChildren().add(FoodCard.label(option.name(), "catalog-muted")));
-        var actions = new FlowPane(6, 6);
-        if (session != null && session.allowsCart()) {
-            actions.getChildren().add(CustomerShell.action(messages.text("orders.decline.alternatives"), false, browseMenu));
+        if (session != null && session.isOpen() && order.sessionId().toString().equals(session.sessionId())) {
+            item.getChildren().add(CustomerShell.action(messages.text("orders.decline.alternatives"), false, browseMenu));
         }
-        actions.getChildren().addAll(CustomerShell.action(messages.text("orders.viewBill"), false, () -> showBill(true)),
-                CustomerShell.action(messages.text("catalog.assistance"), false, () ->
-                        new com.roseroots.customer.components.AssistanceDialog(getScene().getWindow(), customer, false, order).show()));
-        item.getChildren().add(actions);
         return item;
     }
 
-    private javafx.scene.Node feedbackAction(Ordering.Accepted order, Ordering.AcceptedLine line) {
-        boolean dish = line != null;
-        var eligibility = dish ? line.feedback() : order.feedback();
-        String action = messages.text(dish ? "feedback.dish" : "feedback.order");
+    private javafx.scene.Node dishFeedbackAction(Ordering.Accepted order, Ordering.AcceptedLine line) {
+        var eligibility = line.feedback();
+        String action = messages.text("feedback.dish");
         if (eligibility.rating() != null) {
             var number = java.text.NumberFormat.getIntegerInstance(customer.locale());
             return FoodCard.label(action + "  ★ " + number.format(eligibility.rating()) + " / " + number.format(5),
                     "catalog-muted");
         }
         if (!eligibility.eligible() || connectionState != OrderTrackingService.State.LIVE) {
-            String reason = connectionState != OrderTrackingService.State.LIVE ? "feedback.offline"
-                    : (dish ? line.preparation() : order.status()) == Ordering.Status.CANCELLED ? "feedback.cancelled"
-                    : dish ? "feedback.dishWait" : "feedback.orderWait";
-            return label(reason, "catalog-muted");
+            return null;
         }
         var button = CustomerShell.action(action, false, () -> {
             var catalog = customer.menu().catalog();
-            var current = dish && catalog != null ? catalog.item(line.pricing().menuItemId().toString()) : null;
+            var current = catalog != null ? catalog.item(line.pricing().menuItemId().toString()) : null;
             new com.roseroots.customer.components.OrderFeedbackDialog(getScene().getWindow(), customer.locale(),
                     feedback, order, line, number(order), current == null ? "" : current.image(),
                     this::refreshAfterItemChange).show();
         });
-        button.setId((dish ? "rate-dish-" + line.id() : "rate-order-" + order.id()));
+        button.setId("rate-dish-" + line.id());
+        button.getStyleClass().add("dish-feedback-action");
         return button;
     }
 

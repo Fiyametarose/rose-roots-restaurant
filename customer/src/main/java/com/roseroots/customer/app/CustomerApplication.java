@@ -66,11 +66,15 @@ public final class CustomerApplication extends Application {
 
     @Override
     public void start(Stage stage) {
+        var args = getParameters().getRaw();
+        if (args.contains("--takeaway-display")) {
+            TakeawayDisplay.show(stage, System.getenv(BackendAddress.ENVIRONMENT_VARIABLE), args.contains("--fullscreen"));
+            return;
+        }
         Font.loadFont(Objects.requireNonNull(getClass().getResource(
                 "/fonts/NotoSansEthiopic-Regular.ttf")).toExternalForm(), 16);
 
         var defaults = new LocalRestaurantSettings();
-        var args = getParameters().getRaw();
         boolean demoTable = args.contains("--demo-table");
         boolean demoTakeaway = demoTable || args.contains("--demo-takeaway");
         String origin = System.getenv(BackendAddress.ENVIRONMENT_VARIABLE);
@@ -114,10 +118,19 @@ public final class CustomerApplication extends Application {
                     new com.roseroots.customer.components.ReceiptRecoveryDialog(stage, state.locale(), payments).show());
             return welcome;
         });
-        Runnable goHome = () -> navigator.show(Route.WELCOME);
+        var editing = new java.util.concurrent.atomic.AtomicReference<java.util.UUID>();
+        Runnable cleaned = () -> {
+            state.finishVisit();
+            state.setLocale(settings.languages().getFirst());
+            confirmation.clearVisit();
+            editing.set(null);
+            navigator.show(Route.WELCOME);
+        };
+        var reset = new CustomerReset(stage, content, state, payments, confirmation, cleaned,
+                () -> navigator.show(Route.ORDERS));
+        Runnable goHome = reset::request;
         Runnable goMenu = () -> navigator.show(Route.MENU);
         Runnable goCart = () -> navigator.show(Route.CART);
-        var editing = new java.util.concurrent.atomic.AtomicReference<java.util.UUID>();
         java.util.function.Consumer<String> chooseCategory = category -> {
             state.menu().selectCategory(category);
             state.menu().rememberScroll(0);
@@ -128,18 +141,21 @@ public final class CustomerApplication extends Application {
         Runnable goOrders = () -> navigator.show(Route.ORDERS);
         var paymentJournal = backend == null ? null : com.roseroots.customer.state.PaymentCheckout.persistent(
                 address.base().toString());
-        navigator.register(Route.ORDERS, () -> new OrdersScreen(settings, state, tracking, locale -> {
+        var checkout = backend == null ? null : new com.roseroots.customer.components.TakeawayPaymentDialog(
+                stage, state, backend, cleaned);
+        Runnable resumeTakeaway = () -> {
+            if (checkout != null) javafx.application.Platform.runLater(checkout::resume);
+        };
+        navigator.register(Route.ORDERS, () -> {
+            resumeTakeaway.run();
+            return new OrdersScreen(settings, state, tracking, locale -> {
             state.setLocale(locale);
             goOrders.run();
         }, goHome, goMenu, goCart, chooseCategory, false).withPayments(payments, paymentJournal)
                 .withItemChanges(backend == null ? null : new com.roseroots.customer.services.api.RestAcceptedItemChanges(backend), menuService)
                 .withFeedback(backend == null ? null : new com.roseroots.customer.services.api.RestOrderFeedback(backend))
-                .withVisitFinish(payments, () -> state.cart().count() > 0 || confirmation.unresolved() || confirmation.busy(), () -> {
-                    state.finishVisit();
-                    confirmation.clearVisit();
-                    editing.set(null);
-                    goHome.run();
-                }));
+                .withVisitFinish(payments, () -> state.cart().count() > 0 || confirmation.unresolved() || confirmation.busy(), cleaned);
+        });
         Runnable goAccepted = () -> navigator.show(Route.ORDER_ACCEPTED);
         navigator.register(Route.ORDER_ACCEPTED, () -> new OrderAcceptedScreen(settings, state, confirmation.accepted(),
                 locale -> { state.setLocale(locale); goAccepted.run(); }, goHome, goMenu, goCart, goOrders, chooseCategory));
@@ -147,7 +163,8 @@ public final class CustomerApplication extends Application {
         navigator.register(Route.ORDER_CONFIRMATION, () -> new CartScreen(settings, state, estimates, locale -> {
             state.setLocale(locale);
             review.run();
-        }, goHome, goMenu, null, chooseCategory, goCart, confirmation, goOrders, goAccepted));
+        }, goHome, goMenu, null, chooseCategory, goCart, confirmation, goOrders, goAccepted)
+                .withTakeawayCheckout(checkout == null ? null : checkout::start));
         navigator.register(Route.CART, () -> new CartScreen(settings, state, estimates, locale -> {
             state.setLocale(locale);
             goCart.run();
@@ -155,14 +172,17 @@ public final class CustomerApplication extends Application {
             editing.set(id);
             navigator.show(Route.DISH_DETAILS);
         }, chooseCategory, review, null, goOrders, goAccepted));
-        navigator.register(Route.MENU, () -> new MenuScreen(settings, state, menuService, locale -> {
+        navigator.register(Route.MENU, () -> {
+            resumeTakeaway.run();
+            return new MenuScreen(settings, state, menuService, locale -> {
             state.setLocale(locale);
             goMenu.run();
         }, goHome, itemId -> {
             editing.set(null);
             state.menu().selectItem(itemId);
             navigator.show(Route.DISH_DETAILS);
-        }, goCart, goOrders));
+        }, goCart, goOrders);
+        });
         navigator.register(Route.DISH_DETAILS, () -> {
             var lineId = editing.get();
             var line = lineId == null ? null : state.cart().line(lineId);
@@ -170,7 +190,7 @@ public final class CustomerApplication extends Application {
             return new DishDetailsScreen(settings, state, item, locale -> {
                 state.setLocale(locale);
                 navigator.show(Route.DISH_DETAILS);
-            }, goHome, lineId == null ? goMenu : goCart, chooseCategory, goCart, lineId);
+            }, goHome, lineId == null ? goMenu : goCart, chooseCategory, goMenu, goCart, lineId);
         });
         navigator.show(Route.WELCOME);
 
@@ -300,7 +320,8 @@ public final class CustomerApplication extends Application {
             }
             if (state.activateSession(session, discardConfirmed)
                     || (confirmDiscard(stage, messages) && state.activateSession(session, true))) {
-                navigator.show(session.status() == TerminalSession.Status.EXPIRED ? Route.ORDERS : Route.MENU);
+                navigator.show(session.status() == TerminalSession.Status.EXPIRED
+                        || session.status() == TerminalSession.Status.CLOSED ? Route.ORDERS : Route.MENU);
             }
         }));
     }

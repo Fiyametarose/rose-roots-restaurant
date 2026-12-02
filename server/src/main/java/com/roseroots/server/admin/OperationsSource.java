@@ -37,10 +37,10 @@ public interface OperationsSource {
                   List<StatusChange> history, Totals totals, List<Transaction> payments, SessionBill sessionBill) {}
 
     record Line(String name, int quantity, Long baseUnitMinor, List<SelectedOption> selections,
-                String instructions, OrderStatus preparationStatus, Long extendedMinor, AllergyDecline allergyDecline) {
+                String instructions, OrderStatus preparationStatus, Long extendedMinor, AllergyDecline allergyDecline, int packagedQuantity) {
         public Line(String name, int quantity, Long baseUnitMinor, List<SelectedOption> selections,
                     String instructions, OrderStatus preparationStatus, Long extendedMinor) {
-            this(name, quantity, baseUnitMinor, selections, instructions, preparationStatus, extendedMinor, null);
+            this(name, quantity, baseUnitMinor, selections, instructions, preparationStatus, extendedMinor, null, 0);
         }
     }
     record AllergyDecline(String chef, Instant reviewedAt, String reason, Long orderVersion, Long itemVersion) {}

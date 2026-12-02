@@ -45,7 +45,7 @@ class CatalogDashboardSource implements DashboardSource {
                 """).param("today", today).query((row, index) -> new Totals(row.getLong(1), row.getLong(2), row.getLong(3),
                         row.getBigDecimal(4), row.getLong(5), row.getLong(6))).single();
         var recent = jdbc.sql("""
-                SELECT o.id, o.accepted_at, coalesce('Table '||s.table_number,s.pickup_reference),
+                SELECT '#' || o.sequence, o.accepted_at, coalesce('Table '||s.table_number,s.pickup_reference),
                     (SELECT coalesce(sum((i.pricing->>'quantity')::int),0) FROM accepted_order_item i WHERE i.order_id=o.id),
                     o.payable_minor,o.status
                 FROM accepted_order o JOIN dining_session s ON s.id=o.session_id ORDER BY o.accepted_at DESC,o.id LIMIT 8

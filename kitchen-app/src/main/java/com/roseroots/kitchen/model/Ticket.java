@@ -22,7 +22,11 @@ public record Ticket(long id, Type type, String destination, OffsetDateTime orde
     }
 
     public record ServerOrder(UUID id, UUID sessionId, long version, Status status, boolean rush, boolean delayed,
-                              String visitAllergy, HandoffAudit handoff, String orderNumber, java.time.Instant readyAt) {
+                              String visitAllergy, HandoffAudit handoff, String orderNumber, java.time.Instant readyAt, boolean pickupProofRequired) {
+        public ServerOrder(UUID id, UUID sessionId, long version, Status status, boolean rush, boolean delayed,
+                           String visitAllergy, HandoffAudit handoff, String orderNumber, java.time.Instant readyAt) {
+            this(id, sessionId, version, status, rush, delayed, visitAllergy, handoff, orderNumber, readyAt, false);
+        }
         public ServerOrder(UUID id, UUID sessionId, long version, Status status, boolean rush, boolean delayed,
                            String visitAllergy, HandoffAudit handoff, String orderNumber) {
             this(id, sessionId, version, status, rush, delayed, visitAllergy, handoff, orderNumber, null);
@@ -51,7 +55,11 @@ public record Ticket(long id, Type type, String destination, OffsetDateTime orde
     }
 
     public record ServerItem(UUID id, long version, String allergyReviewStatus, boolean unresolvedRisk, UUID chefId,
-                             String chefName, Boolean chefOnDuty, QuantityProgress quantityProgress) {
+                             String chefName, Boolean chefOnDuty, QuantityProgress quantityProgress, int packagedQuantity) {
+        public ServerItem(UUID id, long version, String allergyReviewStatus, boolean unresolvedRisk, UUID chefId,
+                          String chefName, Boolean chefOnDuty, QuantityProgress quantityProgress) {
+            this(id, version, allergyReviewStatus, unresolvedRisk, chefId, chefName, chefOnDuty, quantityProgress, 0);
+        }
         public ServerItem(UUID id, long version, String allergyReviewStatus, boolean unresolvedRisk, UUID chefId,
                           String chefName, Boolean chefOnDuty) {
             this(id, version, allergyReviewStatus, unresolvedRisk, chefId, chefName, chefOnDuty, null);
@@ -150,6 +158,8 @@ public record Ticket(long id, Type type, String destination, OffsetDateTime orde
             return progress != null ? progress.ready() : status == Status.READY ? quantity : 0;
         }
 
+        public int packagedQuantity() { return server == null ? 0 : server.packagedQuantity(); }
+
         public int handedOffQuantity() {
             var progress = server == null ? null : server.quantityProgress();
             return progress != null ? progress.handedOff()
@@ -197,6 +207,10 @@ public record Ticket(long id, Type type, String destination, OffsetDateTime orde
 
     public int readyQuantity() {
         return items.stream().mapToInt(Item::readyQuantity).sum();
+    }
+
+    public boolean hasPackagingPreference() {
+        return type == Type.DINE_IN && items.stream().anyMatch(item -> item.packagedQuantity() > 0);
     }
 
     public int handedOffQuantity() {

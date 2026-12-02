@@ -63,6 +63,11 @@ class OrderAudit {
                 NULL,h.affected_quantity,CASE WHEN :manager THEN h.reason END,h.resulting_version
               FROM order_item_allergy_review h JOIN items i ON i.id=h.item_id LEFT JOIN staff_account a ON a.id=h.reviewer_staff_id
               UNION ALL
+              SELECT x.rejected_at,'Takeaway rejection','UNAVAILABLE',a.username,a.staff_role,i.dish,
+                'RECEIVED','CANCELLED',NULL,(line.pricing->>'quantity')::int,CASE WHEN :manager THEN x.reason END,x.item_version
+              FROM takeaway_item_rejection x JOIN items i ON i.id=x.item_id
+                JOIN accepted_order_item line ON line.id=i.id LEFT JOIN staff_account a ON a.id=x.chef_id
+              UNION ALL
               SELECT h.completed_at,'Handoff',h.status,a.username,h.actor_role,NULL,h.previous_status,h.status,
                 NULL,NULL,NULL,h.version
               FROM order_handoff h JOIN selected o ON o.id=h.order_id LEFT JOIN staff_account a ON a.id=h.actor_staff_id
@@ -129,6 +134,16 @@ class OrderAudit {
                 .put("after",row.getString("after_state")).put("assignment",row.getString("assignment"))
                 .put("quantity",row.getObject("quantity", Integer.class)).put("detail",row.getString("detail"))
                 .put("version",row.getLong("version"))).list();
+        var packaging = jdbc.sql("""
+                SELECT pricing->>'name' AS name, (pricing->>'quantity')::int AS quantity,
+                    coalesce((pricing->>'packagedQuantity')::int, 0) AS packed, preparation_status
+                FROM accepted_order_item WHERE order_id=:id ORDER BY position
+                """).param("id", id).query((row, index) -> object().put("dish", row.getString("name"))
+                        .put("quantity", row.getInt("quantity")).put("packagedQuantity", row.getInt("packed"))
+                        .put("status", row.getString("preparation_status"))).list();
+        if (packaging.stream().anyMatch(line -> line.path("packagedQuantity").asInt() > 0)) {
+            packaging.forEach(order.putArray("packaging")::add);
+        }
         var displayed = order.put("truncated", events.size()>200).putArray("events");
         events.stream().limit(200).forEach(displayed::add);
         return order;

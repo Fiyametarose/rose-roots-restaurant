@@ -33,7 +33,7 @@ class OrderingService {
 
     private record Device(UUID id, UUID tableId, String tableNumber, long version) {}
     record Session(UUID id, String mode, UUID tableId, String tableNumber, String pickup, String status,
-                           Instant createdAt, Instant expiresAt, Instant closedAt) {
+                           Instant createdAt, Instant expiresAt, Instant closedAt, boolean paymentFirst) {
         String currentStatus(Instant now) {
             return status.equals("OPEN") && !expiresAt.isAfter(now) ? "EXPIRED" : status;
         }
@@ -66,12 +66,24 @@ class OrderingService {
     }
 
     @Transactional
-    public Result start(Actor actor, String mode) {
+    public Result start(Actor actor, String mode, boolean resumeCompletion) {
         Device device = device(actor, true);
         Instant now = now();
         var existing = resumableVisit(device.id());
         while (existing.isPresent() && Payments.autoClose(jdbc, existing.get().id())) {
             existing = resumableVisit(device.id());
+        }
+        if (resumeCompletion && existing.isEmpty()) {
+            var recent = jdbc.sql("""
+                    SELECT * FROM dining_session WHERE terminal_id=:terminal AND terminal_released_at IS NULL
+                    ORDER BY created_at DESC, id DESC LIMIT 1
+                    """).param("terminal", device.id()).query(OrderingService::sessionRow).optional();
+            if (recent.isPresent() && Payments.receiptPending(jdbc, recent.get().id())) {
+                var session = recent.get();
+                if (!session.mode().equals(mode)) throw conflict("SESSION_MODE_CONFLICT",
+                        "Finish the previous visit before changing service mode.");
+                return new Result(200, sessionJson(session, now));
+            }
         }
         if (existing.isPresent()) {
             var session = existing.get();
@@ -101,11 +113,11 @@ class OrderingService {
         }
         var session = new Session(id, mode, dineIn ? device.tableId() : null, dineIn ? device.tableNumber() : null,
                 dineIn ? null : "P-" + String.format(java.util.Locale.ROOT, "%03d",
-                        jdbc.sql("SELECT nextval('takeaway_pickup_number')").query(Long.class).single()), "OPEN", now, now.plus(8, ChronoUnit.HOURS), null);
+                        jdbc.sql("SELECT nextval('takeaway_pickup_number')").query(Long.class).single()), "OPEN", now, now.plus(8, ChronoUnit.HOURS), null, !dineIn);
         jdbc.sql("""
                 INSERT INTO dining_session (id, restaurant_id, terminal_id, mode, table_id, table_number,
-                    pickup_reference, created_at, expires_at, status)
-                VALUES (:id, :restaurant, :terminal, :mode, :table, :number, :pickup, :created, :expires, 'OPEN')
+                    pickup_reference, created_at, expires_at, status, takeaway_payment_first)
+                VALUES (:id, :restaurant, :terminal, :mode, :table, :number, :pickup, :created, :expires, 'OPEN', :mode='TAKEAWAY')
                 """).param("id", id).param("restaurant", actor.restaurantId()).param("terminal", device.id())
                 .param("mode", mode).param("table", session.tableId()).param("number", session.tableNumber())
                 .param("pickup", session.pickup()).param("created", utc(session.createdAt()))
@@ -115,7 +127,7 @@ class OrderingService {
 
     private java.util.Optional<Session> resumableVisit(UUID terminal) {
         return jdbc.sql("""
-                SELECT s.* FROM dining_session s WHERE terminal_id = :terminal AND
+                SELECT s.* FROM dining_session s WHERE terminal_id = :terminal AND terminal_released_at IS NULL AND
                     (status = 'OPEN' OR status = 'EXPIRED' AND
                         EXISTS(SELECT 1 FROM accepted_order WHERE session_id = s.id))
                 ORDER BY created_at, id LIMIT 1 FOR UPDATE OF s
@@ -130,7 +142,7 @@ class OrderingService {
         UUID sessionId = id(draft, "sessionId");
         var session = ownedSession(actor, sessionId, true);
         session.requireOpen(now());
-        ObjectNode snapshot = pricing.price(draft).snapshot();
+        ObjectNode snapshot = pricing.price(draft, session.mode()).snapshot();
         Instant now = now();
         session.requireOpen(now);
         UUID quoteId = UUID.randomUUID();
@@ -169,7 +181,18 @@ class OrderingService {
         }
         var session = ownedSession(actor, sessionId, true);
         session.requireOpen(now());
+        if (TakeawayCheckout.required(jdbc, sessionId)) {
+            throw conflict("TAKEAWAY_PAYMENT_REQUIRED", "Complete the Takeaway cash checkout before sending the order.");
+        }
         Payments.requireMutable(jdbc, sessionId);
+        return acceptValidated(actor, key, fingerprint, session, quoteId, validateCheckout(session, body, false), false);
+    }
+
+    record ValidatedDraft(ObjectNode draft, OrderingPricing.Price price, Instant quoteExpiry) {}
+
+    ValidatedDraft validateCheckout(Session session, JsonNode body, boolean captured) {
+        UUID sessionId = session.id();
+        UUID quoteId = id(body, "quoteId");
         if (!body.path("allergyReviewed").isBoolean()) {
             throw OrderingProblem.bad("Expected a boolean allergyReviewed field.");
         }
@@ -187,7 +210,7 @@ class OrderingService {
                 """).param("id", quoteId).param("session", sessionId)
                 .query((row, index) -> new Quote(instant(row, "expires_at"), parse(row.getString("draft")),
                         parse(row.getString("pricing")))).optional().orElseThrow(OrderingService::unusableQuote);
-        if (!quote.expiresAt().isAfter(now())) {
+        if (!captured && !quote.expiresAt().isAfter(now())) {
             throw unusableQuote();
         }
         if (!quote.draft().equals(draft)) {
@@ -201,14 +224,29 @@ class OrderingService {
         if (runningBill.rounds() >= 200) {
             throw new OrderingProblem(422, "INVALID_SELECTION", "The session has reached the supported number of orders.");
         }
-        OrderingPricing.Price current = pricing.price(draft);
+        OrderingPricing.Price current = pricing.price(draft, session.mode());
         OrderingPricing.amount(runningBill.subtotal() + current.subtotal());
         if (!canonical(quote.pricing()).toString().equals(canonical(current.snapshot()).toString())) {
             throw conflict("PRICE_CHANGED", "The catalog pricing or customization snapshot changed. Request a new quote.");
         }
+        return new ValidatedDraft(draft, current, quote.expiresAt());
+    }
+
+    Result acceptCapturedTakeaway(Actor terminal, UUID payment, JsonNode body) {
+        var session = ownedSession(terminal, id(body, "sessionId"), true);
+        if (!"TAKEAWAY".equals(session.mode())) throw OrderingProblem.missing();
+        return acceptValidated(terminal, payment, digest(canonical(body).toString()), session,
+                id(body, "quoteId"), validateCheckout(session, body, true), true);
+    }
+
+    private Result acceptValidated(Actor actor, UUID key, byte[] fingerprint, Session session, UUID quoteId,
+                                   ValidatedDraft validated, boolean captured) {
+        UUID sessionId = session.id();
+        var draft = validated.draft();
+        var current = validated.price();
         Instant acceptedAt = now();
-        session.requireOpen(acceptedAt);
-        if (!quote.expiresAt().isAfter(acceptedAt)) {
+        if (!captured) session.requireOpen(acceptedAt);
+        if (!captured && !validated.quoteExpiry().isAfter(acceptedAt)) {
             throw unusableQuote();
         }
         UUID orderId = UUID.randomUUID();
@@ -337,7 +375,7 @@ class OrderingService {
         var current = customerItem(actor, session, order, item, itemVersion, orderVersion);
         visit.requireOpen(now());
         Payments.requireMutable(jdbc, session);
-        return itemPreview(session, item, current, replacement).response();
+        return itemPreview(session, visit.mode(), item, current, replacement).response();
     }
 
     @Transactional
@@ -367,7 +405,7 @@ class OrderingService {
                         version=version+1,updated_by=:actor WHERE id=:id
                     """).param("actor", actor.credentialId()).param("id", item).update();
         } else {
-            var preview = itemPreview(session, item, current, replacement);
+            var preview = itemPreview(session, visit.mode(), item, current, replacement);
             if (!preview.response().path("fingerprint").asText().equals(reviewedFingerprint)) {
                 throw conflict("PRICE_CHANGED", "The item or bill changed. Review a new preview before saving.");
             }
@@ -440,15 +478,18 @@ class OrderingService {
 
     private record ItemPreview(OrderingPricing.Line line, PreparationProfiles.Profile profile, ObjectNode response) {}
 
-    private ItemPreview itemPreview(UUID session, UUID item, CustomerItem current, JsonNode replacement) {
+    private ItemPreview itemPreview(UUID session, String mode, UUID item, CustomerItem current, JsonNode replacement) {
         var line = object().put("clientLineId", current.previous().path("pricing").path("clientLineId").asText());
         line.setAll((ObjectNode) fields(replacement, "menuItemId", "quantity", "selections", "preparationInstructions"));
+        int packaged = Math.min(current.previous().path("pricing").path("packagedQuantity").asInt(),
+                (int) integer(line, "quantity", 1, 99));
+        if (packaged > 0) line.put("packagedQuantity", packaged);
         line.set("allergy", current.previous().get("allergy"));
         var draft = object().put("sessionId", session.toString());
         draft.set("visitAllergy", jdbc.sql("SELECT visit_allergy::text FROM accepted_order WHERE id=:id")
                 .param("id", current.order()).query(String.class).optional().map(OrderingJson::parse).orElseThrow());
         draft.putArray("lines").add(line);
-        var priced = pricing.price(draft);
+        var priced = pricing.price(draft, mode);
         var result = priced.lines().getFirst();
         long payable = jdbc.sql("SELECT COALESCE(sum(payable_minor),0) FROM accepted_order WHERE session_id=:session")
                 .param("session", session).query(Long.class).single();
@@ -802,7 +843,12 @@ class OrderingService {
                 JOIN dining_session s ON s.id=o.session_id WHERE i.id=:item AND s.restaurant_id=:restaurant FOR UPDATE OF s
                 """).param("item", itemId).param("restaurant", actor.restaurantId()).query(UUID.class).optional()
                 .orElseThrow(OrderingProblem::missing);
-        Payments.requireMutable(jdbc, sessionId);
+        var checkoutPayment = jdbc.sql("""
+                SELECT c.payment_id FROM takeaway_checkout c JOIN payment_attempt p ON p.id=c.payment_id
+                JOIN accepted_order_item i ON i.order_id=c.accepted_order_id
+                WHERE c.session_id=:session AND i.id=:item AND p.status='SUCCEEDED'
+                """).param("session", sessionId).param("item", itemId).query(UUID.class).optional();
+        if (checkoutPayment.isEmpty()) Payments.requireMutable(jdbc, sessionId);
         UUID orderId = lockItemOrder(actor, itemId);
         var item = itemAtVersion(itemId, expectedVersion);
         if (!item.preparation().equals("RECEIVED") || !item.review().equals("PENDING_ALLERGY_REVIEW")) {
@@ -833,7 +879,54 @@ class OrderingService {
                 .param("orderVersion", orderVersion).param("actor", actor.credentialId()).param("staff", actor.staffId())
                 .param("decision", decision).param("reason", reason).param("time", utc(now))
                 .param("quantity", purchasedQuantity(itemId)).update();
+        if (!approve) checkoutPayment.ifPresent(payment -> recordTakeawayRefund(itemId, payment));
         return readOrders("WHERE o.id = :id", Map.of("id", orderId)).getFirst().ticket(now);
+    }
+
+    @Transactional
+    public ObjectNode rejectUnavailableTakeaway(Actor actor, UUID itemId, long version, String reason) {
+        if (!actor.personalSession() || actor.staffId() == null || !"CHEF".equals(actor.staffRole())) {
+            throw preparationForbidden();
+        }
+        var payment = jdbc.sql("""
+                SELECT c.payment_id FROM takeaway_checkout c JOIN payment_attempt p ON p.id=c.payment_id
+                JOIN accepted_order_item i ON i.order_id=c.accepted_order_id
+                JOIN dining_session s ON s.id=c.session_id
+                WHERE i.id=:item AND s.restaurant_id=:restaurant AND p.status='SUCCEEDED'
+                FOR UPDATE OF s
+                """).param("item", itemId).param("restaurant", actor.restaurantId()).query(UUID.class)
+                .optional().orElseThrow(OrderingProblem::missing);
+        UUID order = lockItemOrder(actor, itemId);
+        var item = itemAtVersion(itemId, version);
+        if (!item.preparation().equals("RECEIVED")) throw conflict("INVALID_TRANSITION", "Only unstarted items can be declined.");
+        if (!item.allergyCleared()) throw conflict("REVIEW_REQUIRED", "Use the Chef allergy decision for this held item.");
+        requireStation(actor.restaurantId(), actor.staffId(), item.station());
+        Instant time = now();
+        jdbc.sql("""
+                UPDATE accepted_order_item SET preparation_status='CANCELLED',claimed_by=NULL,takeaway_rejected_order_id=order_id,
+                    version=version+1,updated_by=:actor WHERE id=:id
+                """).param("actor", actor.credentialId()).param("id", itemId).update();
+        releaseUnstartedAllocations(actor, itemId, version+1, "Takeaway item unavailable", time);
+        if (item.chef() != null) preparationEvent(actor, itemId, order, item, "RELEASED", null,
+                "CANCELLED", "Takeaway item unavailable", time);
+        long orderVersion = updateOrder(order, time);
+        Payments.advanceBill(jdbc, jdbc.sql("SELECT session_id FROM accepted_order WHERE id=:id")
+                .param("id", order).query(UUID.class).single());
+        jdbc.sql("""
+                INSERT INTO takeaway_item_rejection(item_id,chef_id,credential_id,item_version,order_version,reason)
+                VALUES (:item,:chef,:credential,:itemVersion,:orderVersion,:reason)
+                """).param("item", itemId).param("chef", actor.staffId()).param("credential", actor.credentialId())
+                .param("itemVersion", version+1).param("orderVersion", orderVersion).param("reason", reason).update();
+        recordTakeawayRefund(itemId, payment);
+        return readOrders("WHERE o.id = :id", Map.of("id", order)).getFirst().ticket(time);
+    }
+
+    private void recordTakeawayRefund(UUID item, UUID payment) {
+        jdbc.sql("""
+                INSERT INTO takeaway_refund(item_id,payment_id,amount_minor)
+                SELECT id,:payment,(pricing->>'extendedMinor')::bigint FROM accepted_order_item
+                WHERE id=:item AND (pricing->>'extendedMinor')::bigint>0
+                """).param("item", item).param("payment", payment).update();
     }
 
     private UUID lockItemOrder(Actor actor, UUID itemId) {
@@ -860,8 +953,8 @@ class OrderingService {
         return item;
     }
 
-    @Transactional
-    public ObjectNode handoff(Actor actor, UUID orderId, String target, long expectedVersion) {
+    @Transactional(noRollbackFor = TakeawayCheckout.PickupRejected.class)
+    public ObjectNode handoff(Actor actor, UUID orderId, String target, long expectedVersion, String proof) {
         if (!actor.personalSession() || actor.staffId() == null || !"WAITER".equals(actor.staffRole())) {
             throw new OrderingProblem(403, "FORBIDDEN", "Handoff requires a personal Waiter session.");
         }
@@ -883,6 +976,12 @@ class OrderingService {
         String expectedTarget = current.mode().equals("DINE_IN") ? "SERVED" : "COLLECTED";
         if (!target.equals(expectedTarget)) {
             throw conflict("INVALID_TRANSITION", "Handoff must match the service mode.");
+        }
+        if (TakeawayCheckout.required(jdbc, current.session())) {
+            if (!current.status().equals("READY")) throw conflict("INVALID_TRANSITION", "The Takeaway order is not ready.");
+            TakeawayCheckout.verifyCollection(jdbc, orderId, proof);
+        } else if (proof != null) {
+            throw OrderingProblem.bad("Pickup credentials do not apply to this order.");
         }
         Instant now = now();
         var candidates = jdbc.sql("""
@@ -1108,7 +1207,7 @@ class OrderingService {
     private OrderView ownedOrder(Actor actor, UUID id) {
         return readOrders("""
                 WHERE o.id = :id AND s.terminal_id = :terminal AND s.restaurant_id = :restaurant
-                  AND (s.status<>'CLOSED' OR NOT EXISTS (SELECT 1 FROM dining_session newer
+                  AND s.terminal_released_at IS NULL AND (s.status<>'CLOSED' OR NOT EXISTS (SELECT 1 FROM dining_session newer
                       WHERE newer.terminal_id=s.terminal_id AND (newer.created_at,newer.id)>(s.created_at,s.id)))
                 """,
                 Map.of("id", id, "terminal", actor.terminalId(), "restaurant", actor.restaurantId()))
@@ -1180,7 +1279,7 @@ class OrderingService {
 
     private static void redactOperationsTicket(ObjectNode ticket, boolean showSafetyStatus) {
         var order = (ObjectNode) ticket.path("order");
-        order.retain("id", "sessionId", "version", "status", "mode", "acceptedAt", "orderNumber", "lines");
+        order.retain("id", "sessionId", "version", "status", "mode", "acceptedAt", "orderNumber", "lines", "pickupProofRequired");
         order.putObject("visitAllergy").put("other", "").putArray("allergens");
         var legacyOwners = ticket.remove("itemChefs");
         order.path("lines").forEach(value -> {
@@ -1188,7 +1287,7 @@ class OrderingService {
             String review = line.path("allergyReviewStatus").asText();
             boolean discloseStatus = showSafetyStatus && (review.equals("DECLINED") || review.equals("PENDING_ALLERGY_REVIEW"));
             line.retain("id", "version", "preparationStatus", "pricing", "quantityProgress");
-            ((ObjectNode) line.path("pricing")).retain("name", "quantity").putArray("options");
+            ((ObjectNode) line.path("pricing")).retain("name", "quantity", "packagedQuantity").putArray("options");
             if (showSafetyStatus && legacyOwners != null && legacyOwners.has(line.path("id").asText())
                     && line.path("quantityProgress").isNull()
                     && !"CANCELLED".equals(line.path("preparationStatus").asText())) {
@@ -1237,7 +1336,7 @@ class OrderingService {
     private List<OrderView> readOrders(String clause, Map<String, ?> parameters) {
         return jdbc.sql("""
                 SELECT o.id, o.session_id, o.accepted_at, o.status, o.version, o.visit_allergy,
-                    o.payable_minor, o.delay_at, o.sequence, s.mode, s.table_number, s.pickup_reference, h.completed_at,
+                    o.payable_minor, o.delay_at, o.sequence, s.mode, s.table_number, s.pickup_reference, s.takeaway_payment_first, h.completed_at,
                     CASE WHEN o.status='READY' THEN (SELECT event.occurred_at FROM ordering_outbox event
                         WHERE event.order_id=o.id AND event.order_version=o.version) END AS ready_at,
                     o.rush, o.delayed_override, h.actor_staff_id, h.actor_role, h.previous_status AS handoff_previous_status,
@@ -1303,6 +1402,7 @@ class OrderingService {
             ObjectNode order = object().put("orderNumber", "#"+row.getLong("sequence")).put("id", row.getString("id")).put("sessionId", row.getString("session_id"))
                     .put("mode", row.getString("mode")).put("status", row.getString("status"))
                     .put("acceptedAt", instant(row, "accepted_at").toString()).put("version", row.getLong("version"));
+            if (row.getBoolean("takeaway_payment_first")) order.put("pickupProofRequired", true);
             order.put("feedbackEligible", row.getBoolean("feedback_eligible"))
                     .put("feedbackRating", row.getObject("feedback_rating", Integer.class));
             order.set("visitAllergy", parse(row.getString("visit_allergy")));
@@ -1340,6 +1440,7 @@ class OrderingService {
     Session ownedSession(Actor actor, UUID id, boolean lock) {
         return jdbc.sql("""
                 SELECT * FROM dining_session WHERE id = :id AND terminal_id = :terminal AND restaurant_id = :restaurant
+                  AND terminal_released_at IS NULL
                 """ + (lock ? " FOR UPDATE" : "")).param("id", id).param("terminal", actor.terminalId())
                 .param("restaurant", actor.restaurantId()).query(OrderingService::sessionRow).optional()
                 .orElseThrow(OrderingProblem::missing);
@@ -1348,13 +1449,14 @@ class OrderingService {
     private static Session sessionRow(ResultSet row, int index) throws SQLException {
         return new Session(row.getObject("id", UUID.class), row.getString("mode"), row.getObject("table_id", UUID.class),
                 row.getString("table_number"), row.getString("pickup_reference"), row.getString("status"),
-                instant(row, "created_at"), instant(row, "expires_at"), instant(row, "closed_at"));
+                instant(row, "created_at"), instant(row, "expires_at"), instant(row, "closed_at"), row.getBoolean("takeaway_payment_first"));
     }
 
     private static ObjectNode sessionJson(Session session, Instant now) {
         ObjectNode result = object().put("id", session.id().toString()).put("mode", session.mode())
                 .put("status", session.currentStatus(now)).put("createdAt", session.createdAt().toString())
                 .put("expiresAt", session.expiresAt().toString());
+        if (session.paymentFirst()) result.put("takeawayPaymentFirst", true);
         result.put("closedAt", session.closedAt() == null ? null : session.closedAt().toString());
         if (session.mode().equals("DINE_IN")) {
             result.set("table", table(session.tableId(), session.tableNumber()));

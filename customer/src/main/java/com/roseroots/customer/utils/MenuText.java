@@ -14,6 +14,12 @@ public final class MenuText {
                 + "." + entry.name().toLowerCase(Locale.ROOT));
     }
 
+    public static String packaging(Messages messages, Locale locale, int quantity, int packaged) {
+        var digits = NumberFormat.getIntegerInstance(locale);
+        return digits.format(quantity - packaged) + " × " + messages.text("packaging.plated")
+                + "\n" + digits.format(packaged) + " × " + messages.text("packaging.packed");
+    }
+
     public static String price(BigDecimal amount, Currency currency, Locale locale) {
         var formatter = NumberFormat.getNumberInstance(locale);
         int digits = amount.stripTrailingZeros().scale() > 0 ? Math.max(0, currency.getDefaultFractionDigits()) : 0;

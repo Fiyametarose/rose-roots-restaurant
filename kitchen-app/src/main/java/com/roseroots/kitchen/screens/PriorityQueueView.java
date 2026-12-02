@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
+import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
@@ -25,8 +26,8 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.BorderPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
+import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.TilePane;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
@@ -63,27 +64,31 @@ public final class PriorityQueueView extends ScrollPane {
         preparing.getStyleClass().add("ticket-list");
         setFitToWidth(true);
         setHbarPolicy(ScrollBarPolicy.NEVER);
-        HBox metrics = new HBox(8, metric("Waiting to start", pendingCount),
+        var metrics = new TilePane(8, 6, metric("Waiting to start", pendingCount),
                 metric("Rush orders", rushCount), metric("Delayed orders", delayedCount), metric("Delay target", target));
+        metrics.setPrefColumns(4);
         VBox queue = new VBox(9,
                 section("Waiting to start", "Rush → Delayed → Normal. Oldest first within each group.", pending),
                 section("In progress", "Shown oldest first. Priority changes leave preparation in progress.", preparing));
         VBox approval = approval(staffMembers, selectProfile);
+        approval.setPrefWidth(320);
+        approval.setMaxHeight(Region.USE_PREF_SIZE);
+        BorderPane.setAlignment(approval, Pos.TOP_LEFT);
         BorderPane panels = new BorderPane(queue);
+        BorderPane.setMargin(approval, new Insets(9, 0, 0, 0));
         panels.setBottom(approval);
         viewportBoundsProperty().addListener((observable, previous, viewport) -> {
             boolean sideBySide = viewport.getWidth() >= 780;
             if (sideBySide && panels.getRight() != approval) {
                 panels.setBottom(null);
                 panels.setRight(approval);
-                BorderPane.setMargin(approval, new javafx.geometry.Insets(0, 0, 0, 9));
+                BorderPane.setMargin(approval, new Insets(0, 0, 0, 9));
             } else if (!sideBySide && panels.getBottom() != approval) {
                 panels.setRight(null);
                 panels.setBottom(approval);
-                BorderPane.setMargin(approval, new javafx.geometry.Insets(9, 0, 0, 0));
+                BorderPane.setMargin(approval, new Insets(9, 0, 0, 0));
             }
         });
-        BorderPane.setMargin(approval, new javafx.geometry.Insets(0, 0, 0, 9));
         VBox content = new VBox(10, metrics, panels);
         content.getStyleClass().add("priority-content");
         setContent(content);
@@ -140,7 +145,8 @@ public final class PriorityQueueView extends ScrollPane {
             Label elapsed = label("", "elapsed");
             timers.put(ticket, elapsed);
             Label id = label(ticket.displayReference() + "  ·  " + ticket.destination(), "destination");
-            HBox badges = new HBox(5, label(ticket.status().label, "normal"));
+            var badges = new FlowPane(5, 4, label(ticket.status().label, "normal"));
+            badges.setPrefWrapLength(275);
             if (ticket.rush()) {
                 badges.getChildren().add(label("RUSH", "rush"));
             }
@@ -153,6 +159,10 @@ public final class PriorityQueueView extends ScrollPane {
             badges.getChildren().add(elapsed);
             ToggleButton row = new ToggleButton();
             var detail = new VBox(4, id, badges);
+            if (ticket.hasPackagingPreference()) {
+                detail.getChildren().add(com.roseroots.kitchen.components.PackagingLabel.label(
+                        com.roseroots.kitchen.components.PackagingLabel.plan(ticket)));
+            }
             if (service instanceof SpringBootKitchenService remote && remote.signedInStaff() != null
                     && "SUPERVISOR".equals(remote.signedInStaff().role()) && ticket.server() != null) {
                 var audit = new Button("Operational audit");
@@ -165,8 +175,6 @@ public final class PriorityQueueView extends ScrollPane {
                     + (ticket.rush() ? ", Rush" : "") + (entry.delayed() ? ", Delayed" : ""));
             row.getStyleClass().add("priority-row");
             row.setMaxWidth(Double.MAX_VALUE);
-            row.setMinHeight(Region.USE_PREF_SIZE);
-            row.setPrefHeight(detail.getChildren().size() > 2 ? Region.USE_COMPUTED_SIZE : 60);
             row.setMaxHeight(Region.USE_PREF_SIZE);
             row.setToggleGroup(rows);
             row.setUserData(ticket);
@@ -203,7 +211,7 @@ public final class PriorityQueueView extends ScrollPane {
             reason.setPrefRowCount(3);
             apply.setOnAction(event -> changeConnected(rest, true));
             delayed.setOnAction(event -> changeConnected(rest, false));
-            var fields = new VBox(7, selection, changeInfo, reason, new HBox(6, apply, delayed), feedback);
+            var fields = new VBox(7, selection, changeInfo, reason, new FlowPane(6, 4, apply, delayed), feedback);
             fields.getStyleClass().add("ticket-list");
             updateControls();
             return section("Order priority", "Kitchen Supervisor authorization required", fields);
@@ -246,7 +254,6 @@ public final class PriorityQueueView extends ScrollPane {
                 reasonLabel, reason, apply, feedback);
         fields.getStyleClass().add("ticket-list");
         VBox section = section("Rush authorization", "Supervisor or manager approval required", fields);
-        section.setPrefWidth(325);
         updateControls();
         return section;
     }
@@ -308,7 +315,6 @@ public final class PriorityQueueView extends ScrollPane {
         metric.setAlignment(Pos.CENTER_LEFT);
         metric.getStyleClass().add("ticket");
         metric.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(metric, Priority.ALWAYS);
         return metric;
     }
 

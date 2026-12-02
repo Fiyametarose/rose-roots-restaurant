@@ -5,13 +5,18 @@ import java.util.List;
 import java.util.Objects;
 
 public record TerminalSession(String sessionId, TerminalDevice device, ServiceMode mode,
-                              Status status, String pickupReference, List<SessionOrder> orders, String draftId) {
+                              Status status, String pickupReference, List<SessionOrder> orders, String draftId, boolean takeawayPaymentFirst) {
+    public TerminalSession(String sessionId, TerminalDevice device, ServiceMode mode, Status status,
+                           String pickupReference, List<SessionOrder> orders, String draftId) {
+        this(sessionId, device, mode, status, pickupReference, orders, draftId, false);
+    }
     public TerminalSession(String sessionId, TerminalDevice device, ServiceMode mode,
                            Status status, String pickupReference, List<SessionOrder> orders) {
         this(sessionId, device, mode, status, pickupReference, orders, null);
     }
     public TerminalSession {
         orders = List.copyOf(orders);
+        if (takeawayPaymentFirst && mode != ServiceMode.TAKEAWAY) throw new IllegalArgumentException("Invalid checkout mode");
         if (status == Status.LOCAL_DRAFT) {
             if (draftId == null || draftId.isBlank() || sessionId != null || pickupReference != null || !orders.isEmpty()) {
                 throw new IllegalArgumentException("A local draft cannot contain an authoritative session or orders");
