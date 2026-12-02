@@ -19,8 +19,9 @@ class OrderAudit {
     OrderAudit(JdbcClient jdbc) { this.jdbc = jdbc; }
 
     private static final String OPERATIONS = """
-            WITH selected AS (SELECT id,session_id FROM accepted_order WHERE id=:id),
-            items AS (SELECT i.id, i.pricing->>'name' AS dish FROM accepted_order_item i
+            WITH selected AS (SELECT o.id,o.session_id,s.mode FROM accepted_order o
+                JOIN dining_session s ON s.id=o.session_id WHERE o.id=:id),
+            items AS (SELECT i.id, i.pricing->>'name' AS dish,o.mode FROM accepted_order_item i
                 JOIN selected o ON o.id=i.order_id),
             requests AS (SELECT r.* FROM assistance_request r JOIN selected o ON o.session_id=r.session_id
                 WHERE r.order_id=o.id OR r.order_id IS NULL),
@@ -37,10 +38,12 @@ class OrderAudit {
                 LEFT JOIN staff_account next ON next.id=h.next_chef_id
               WHERE h.action<>'HANDOFF'
               UNION ALL
-              SELECT e.occurred_at,'Preparation',e.action,a.username,a.staff_role,i.dish,
-                CASE e.action WHEN 'CLAIMED' THEN 'UNCLAIMED' WHEN 'STARTED' THEN 'CLAIMED'
+              SELECT e.occurred_at,CASE WHEN e.action='HANDOFF' THEN 'Handoff' ELSE 'Preparation' END,
+                e.action,a.username,a.staff_role,i.dish,
+                CASE e.action WHEN 'HANDOFF' THEN 'READY' WHEN 'CLAIMED' THEN 'UNCLAIMED' WHEN 'STARTED' THEN 'CLAIMED'
                     WHEN 'READY' THEN 'PREPARING' WHEN 'RELEASED' THEN 'CLAIMED' END,
-                CASE e.action WHEN 'CLAIMED' THEN 'CLAIMED' WHEN 'STARTED' THEN 'PREPARING'
+                CASE e.action WHEN 'HANDOFF' THEN CASE i.mode WHEN 'DINE_IN' THEN 'SERVED' ELSE 'COLLECTED' END
+                    WHEN 'CLAIMED' THEN 'CLAIMED' WHEN 'STARTED' THEN 'PREPARING'
                     WHEN 'READY' THEN 'READY' WHEN 'RELEASED' THEN 'UNCLAIMED' END,
                 CASE WHEN previous.username IS DISTINCT FROM next.username
                     THEN coalesce(previous.username,'Unassigned') || ' to ' || coalesce(next.username,'Unassigned') END,e.quantity,NULL,e.item_version
@@ -48,6 +51,12 @@ class OrderAudit {
                 JOIN items i ON i.id=w.item_id LEFT JOIN staff_account a ON a.id=e.actor_staff_id
                 LEFT JOIN staff_account previous ON previous.id=e.previous_chef_id
                 LEFT JOIN staff_account next ON next.id=e.next_chef_id
+              UNION ALL
+              SELECT h.occurred_at,'Handoff','HANDOFF',a.username,a.staff_role,i.dish,
+                h.previous_status,h.next_status,NULL,h.quantity,NULL,h.item_version
+              FROM item_preparation_history h JOIN items i ON i.id=h.item_id
+                LEFT JOIN staff_account a ON a.id=h.actor_staff_id
+              WHERE h.action='HANDOFF'
               UNION ALL
               SELECT h.reviewed_at,'Allergy review',h.decision,a.username,a.staff_role,i.dish,
                 'PENDING ALLERGY REVIEW',CASE h.decision WHEN 'APPROVE' THEN 'APPROVED FOR PREPARATION' ELSE 'DECLINED' END,

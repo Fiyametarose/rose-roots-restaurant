@@ -291,26 +291,37 @@ public final class SpringBootOrderService implements OrderService, WaitEstimateS
         return new Ordering.Accepted(id(json, "id"), id(json, "sessionId"),
                 ServiceMode.valueOf(string(json, "mode")), Ordering.Status.valueOf(string(json, "status")),
                 Instant.parse(string(json, "acceptedAt")), readDeclaration(json.getAsJsonObject("visitAllergy")),
-                list(json, "lines", line -> new Ordering.AcceptedLine(id(line, "id"), price(line.getAsJsonObject("pricing")),
-                        readDeclaration(line.getAsJsonObject("allergy")), string(line, "preparationInstructions"),
-                        Ordering.Status.valueOf(string(line, "preparationStatus")),
-                        Ordering.Review.valueOf(string(line, "allergyReviewStatus")),
-                        bool(line, "billable"),
-                        line.has("reviewMessage") && !line.get("reviewMessage").isJsonNull()
-                                ? string(line, "reviewMessage") : "", version(line),
-                        line.has("customerChangeAllowed") && bool(line, "customerChangeAllowed"),
-                        line.has("customerChangeBlockedReason") && !line.get("customerChangeBlockedReason").isJsonNull()
-                                ? string(line, "customerChangeBlockedReason") : "", feedback(line), readyQuantity(line))),
+                list(json, "lines", line -> {
+                    var progress = lineProgress(line);
+                    return new Ordering.AcceptedLine(id(line, "id"), price(line.getAsJsonObject("pricing")),
+                            readDeclaration(line.getAsJsonObject("allergy")), string(line, "preparationInstructions"),
+                            Ordering.Status.valueOf(string(line, "preparationStatus")),
+                            Ordering.Review.valueOf(string(line, "allergyReviewStatus")), bool(line, "billable"),
+                            line.has("reviewMessage") && !line.get("reviewMessage").isJsonNull()
+                                    ? string(line, "reviewMessage") : "", version(line),
+                            line.has("customerChangeAllowed") && bool(line, "customerChangeAllowed"),
+                            line.has("customerChangeBlockedReason") && !line.get("customerChangeBlockedReason").isJsonNull()
+                                    ? string(line, "customerChangeBlockedReason") : "", feedback(line),
+                            progress.ready(), progress.handedOff(), progress.outstanding());
+                }),
                 totals(json.getAsJsonObject("totals")), version(json), feedback(json), json.has("orderNumber") ? string(json, "orderNumber") : null);
     }
 
-    private static Integer readyQuantity(JsonObject line) {
+    private record LineProgress(Integer ready, Integer handedOff, Integer outstanding) {}
+
+    private static LineProgress lineProgress(JsonObject line) {
         var progress = line.get("quantityProgress");
-        if (progress == null || progress.isJsonNull()) return null;
+        if (progress == null || progress.isJsonNull()) return new LineProgress(null, null, null);
         int ready = progress.getAsJsonObject().getAsJsonPrimitive("ready").getAsBigDecimal().intValueExact();
+        int handedOff = progress.getAsJsonObject().has("handedOff")
+                ? progress.getAsJsonObject().getAsJsonPrimitive("handedOff").getAsBigDecimal().intValueExact() : 0;
+        int outstanding = progress.getAsJsonObject().getAsJsonPrimitive("outstanding").getAsBigDecimal().intValueExact();
         int quantity = line.getAsJsonObject("pricing").getAsJsonPrimitive("quantity").getAsBigDecimal().intValueExact();
-        if (ready < 0 || ready > quantity) throw new IllegalArgumentException("Invalid prepared quantity");
-        return ready;
+        if (ready < 0 || ready > quantity || handedOff < 0 || handedOff > quantity
+                || outstanding < 0 || outstanding > quantity || ready + handedOff + outstanding > quantity) {
+            throw new IllegalArgumentException("Invalid quantity progress");
+        }
+        return new LineProgress(ready, handedOff, outstanding);
     }
 
     private static Ordering.Feedback feedback(JsonObject json) {

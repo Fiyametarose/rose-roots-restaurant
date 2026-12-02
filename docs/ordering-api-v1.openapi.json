@@ -3497,7 +3497,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "description": "Explicitly hand off READY food. SERVED requires DINE_IN; COLLECTED requires TAKEAWAY. expectedVersion is the order version. A stale replay returns VERSION_CONFLICT.",
+        "description": "Explicitly hand off all currently READY, allergy-cleared units. Other units retain their preparation state and the order remains active until all non-cancelled lines are handed off. SERVED requires DINE_IN; COLLECTED requires TAKEAWAY. expectedVersion is the order version. A stale replay returns VERSION_CONFLICT.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5129,13 +5129,14 @@
           "quantityProgress": {
             "type": ["object", "null"],
             "additionalProperties": false,
-            "required": ["allocated", "preparing", "ready", "available", "outstanding"],
+            "required": ["allocated", "preparing", "ready", "handedOff", "available", "outstanding"],
             "properties": {
               "allocated": {"type": "integer", "minimum": 0},
               "preparing": {"type": "integer", "minimum": 0},
               "ready": {"type": "integer", "minimum": 0},
+              "handedOff": {"type": "integer", "minimum": 0, "description": "Units already served for DINE_IN or collected for TAKEAWAY."},
               "available": {"type": "integer", "minimum": 0},
-              "outstanding": {"type": "integer", "minimum": 0}
+              "outstanding": {"type": "integer", "minimum": 0, "description": "Units not yet ready or handed off."}
             }
           },
           "allergy": {

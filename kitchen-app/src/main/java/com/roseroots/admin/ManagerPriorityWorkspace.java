@@ -136,8 +136,16 @@ final class ManagerPriorityWorkspace extends VBox {
             int outstanding = progress != null && progress.isJsonObject()
                     ? progress.getAsJsonObject().get("outstanding").getAsInt()
                     : java.util.Set.of("READY", "SERVED", "COLLECTED", "CANCELLED").contains(state) ? 0 : ordered;
+            int ready = progress != null && progress.isJsonObject()
+                    ? progress.getAsJsonObject().get("ready").getAsInt() : state.equals("READY") ? ordered : 0;
+            int handedOff = progress != null && progress.isJsonObject()
+                    ? progress.getAsJsonObject().has("handedOff")
+                            ? progress.getAsJsonObject().get("handedOff").getAsInt() : 0
+                    : state.equals("SERVED") || state.equals("COLLECTED") ? ordered : 0;
+            String handoff = "DINE_IN".equals(order.get("mode").getAsString()) ? "served" : "collected";
             row.getChildren().add(wrap(ordered + " x " + price.get("name").getAsString() + " | " + station
-                    + " | " + OperationsPresentation.state(state) + " | " + outstanding + " remaining"));
+                    + " | " + OperationsPresentation.state(state) + " | " + ready + " ready | "
+                    + handedOff + " " + handoff + " | " + outstanding + " remaining"));
             var chefs = ticket.getAsJsonArray("chefProgress");
             if (chefs != null) for (var value : chefs) {
                 var work = value.getAsJsonObject();

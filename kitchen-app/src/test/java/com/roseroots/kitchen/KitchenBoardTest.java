@@ -80,15 +80,15 @@ class KitchenBoardTest {
     }
 
     @Test
-    void handoffRequiresEveryItemReadyEvenWhenStationColumnShowsReady() {
+    void handoffQueueOffersReadyStationItemsBeforeTheWholeOrderIsReady() {
         service.advance(1023, Station.BEVERAGES, Status.RECEIVED);
         service.advanceItem(1023, 2, Status.PREPARING);
         service.advanceItem(1023, 2, Status.PREPARING);
         assertEquals(Status.PREPARING, current(1023).status());
         assertEquals(List.of(1023L, 1020L), ids(KitchenBoard.columns(
                 service.activeTickets(), Station.BEVERAGES, NOW).get(Status.READY)));
-        assertEquals(List.of(1017L), handoffIds(Type.DINE_IN));
-        assertEquals(List.of(1018L), handoffIds(Type.TAKEAWAY));
+        assertEquals(List.of(1023L, 1017L), handoffIds(Type.DINE_IN));
+        assertEquals(List.of(1018L, 1020L), handoffIds(Type.TAKEAWAY));
 
         service.advance(1023, Station.HOT, Status.RECEIVED);
         service.advance(1023, Station.HOT, Status.PREPARING);
@@ -101,6 +101,47 @@ class KitchenBoardTest {
         assertEquals(2L, counts.get(Status.RECEIVED));
         assertEquals(1L, counts.get(Status.PREPARING));
         assertEquals(4L, counts.get(Status.READY));
+    }
+
+    @Test
+    void quantityHandoffQueueTracksReadyHandedOffAndOutstandingUnits() {
+        var id = java.util.UUID.randomUUID();
+        var session = java.util.UUID.randomUUID();
+        var line = new Ticket.Item(900, "Five-unit tea", 5, Station.BEVERAGES, "", "", "", "",
+                Status.PREPARING, new Ticket.ServerItem(id, 3, "NOT_REQUIRED", false, null, null, true,
+                new Ticket.QuantityProgress(5, 3, 2, 0, 0, 3)));
+        var partial = new Ticket(900, Type.DINE_IN, "Table 07", NOW, java.time.Duration.ofMinutes(5),
+                List.of(), List.of(line), null, new Ticket.ServerOrder(id, session, 4, Status.PREPARING,
+                false, false, "", null));
+
+        assertEquals(2, partial.readyQuantity());
+        assertEquals(0, partial.handedOffQuantity());
+        assertEquals(3, partial.outstandingQuantity());
+        assertEquals(List.of(900L), KitchenBoard.handoff(List.of(partial)).get(Type.DINE_IN)
+                .stream().map(Ticket::id).toList());
+
+        var handedOffLine = new Ticket.Item(900, "Five-unit tea", 5, Station.BEVERAGES, "", "", "", "",
+                Status.PREPARING, new Ticket.ServerItem(id, 4, "NOT_REQUIRED", false, null, null, true,
+                new Ticket.QuantityProgress(5, 3, 0, 2, 0, 3)));
+        var partlyServed = new Ticket(900, Type.DINE_IN, "Table 07", NOW, java.time.Duration.ofMinutes(5),
+                List.of(), List.of(handedOffLine), null, new Ticket.ServerOrder(id, session, 5, Status.PREPARING,
+                false, false, "", null));
+        assertEquals(0, partlyServed.readyQuantity());
+        assertEquals(2, partlyServed.handedOffQuantity());
+        assertEquals(3, partlyServed.outstandingQuantity());
+        assertTrue(KitchenBoard.handoff(List.of(partlyServed)).get(Type.DINE_IN).isEmpty());
+
+        var readyAgain = new Ticket.Item(900, "Five-unit tea", 5, Station.BEVERAGES, "", "", "", "",
+                Status.READY, new Ticket.ServerItem(id, 5, "NOT_REQUIRED", false, null, null, true,
+                new Ticket.QuantityProgress(5, 0, 3, 2, 0, 0)));
+        var remainingReady = new Ticket(900, Type.DINE_IN, "Table 07", NOW, java.time.Duration.ofMinutes(5),
+                List.of(), List.of(readyAgain), null, new Ticket.ServerOrder(id, session, 6, Status.READY,
+                false, false, "", null));
+        assertEquals(3, remainingReady.readyQuantity());
+        assertEquals(2, remainingReady.handedOffQuantity());
+        assertEquals(0, remainingReady.outstandingQuantity());
+        assertEquals(List.of(900L), KitchenBoard.handoff(List.of(remainingReady)).get(Type.DINE_IN)
+                .stream().map(Ticket::id).toList());
     }
 
     @Test
@@ -270,7 +311,7 @@ class KitchenBoardTest {
                 .counts().get(Status.READY));
         assertEquals(Status.RECEIVED, current(1023).items().getFirst().status());
         assertTrue(ids(KitchenBoard.columns(service.activeTickets(), null, NOW).get(Status.PREPARING)).contains(1023L));
-        assertFalse(handoffIds(Type.DINE_IN).contains(1023L));
+        assertTrue(handoffIds(Type.DINE_IN).contains(1023L));
 
         service.advanceItem(1023, 1, Status.RECEIVED);
         service.advanceItem(1023, 1, Status.PREPARING);

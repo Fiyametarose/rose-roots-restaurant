@@ -91,14 +91,9 @@ public final class OrderDetails extends VBox {
         updateBadges(OffsetDateTime.now(clock));
         tick();
 
-        int ready = ticket.items().stream().mapToInt(item -> {
-            var quantities = item.server() == null ? null : item.server().quantityProgress();
-            if (quantities != null) return quantities.ready();
-            return item.status() == Status.READY || item.status() == Status.SERVED || item.status() == Status.COLLECTED
-                    ? item.quantity() : 0;
-        }).sum();
-        int active = ticket.items().stream().filter(item -> item.status() != Status.CANCELLED).mapToInt(Ticket.Item::quantity).sum();
-        Label heading = label("Preparation  ·  " + ready + " of " + active + " units prepared", "detail-section");
+        Label heading = label("Preparation  ·  " + ticket.readyQuantity() + " ready · "
+                + ticket.handedOffQuantity() + " handed off · " + ticket.outstandingQuantity() + " outstanding",
+                "detail-section");
         content.getChildren().add(overview);
         if (ticket.server() != null && ticket.server().handoff() != null) {
             var handoff = ticket.server().handoff();
@@ -129,6 +124,7 @@ public final class OrderDetails extends VBox {
                 } else {
                     row.getChildren().add(label(item.quantity() + " ordered · " + quantities.allocated() + " allocated · "
                             + quantities.available() + " available · " + quantities.ready() + " ready · "
+                            + quantities.handedOff() + " handed off · "
                             + quantities.outstanding() + " remaining", "metadata"));
                 }
                 if (historical == null && offDuty && (item.status() == Status.RECEIVED || item.status() == Status.PREPARING)) {

@@ -106,8 +106,9 @@ public final class TicketCard extends VBox {
                 int allocated = progress == null ? 0 : progress.allocated();
                 int available = progress == null ? item.quantity() : progress.available();
                 int ready = progress == null ? 0 : progress.ready();
+                int handedOff = progress == null ? 0 : progress.handedOff();
                 row.getChildren().add(label(item.quantity() + " ordered | " + allocated + " allocated | "
-                        + available + " unclaimed | " + ready + " ready", "metadata"));
+                        + available + " unclaimed | " + ready + " ready | " + handedOff + " handed off", "metadata"));
                 var actions = new FlowPane(6, 4);
                 row.getChildren().add(actions);
                 if (item.actionable() && available > 0 && service.canPrepare(item)) {

@@ -157,6 +157,22 @@ class OrderingPostgresTest {
         }
     }
 
+    private static void restartServer() throws Exception {
+        client.close();
+        server.close();
+        String url = DATABASE + (DATABASE.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA;
+        server = (ServletWebServerApplicationContext) new SpringApplicationBuilder(ServerApplication.class).run(
+                "--spring.profiles.active=catalog,lan", "--server.address=127.0.0.1", "--server.port=0",
+                "--ROSE_SERVER_KEY_STORE=" + tls.store().toUri(), "--ROSE_SERVER_KEY_STORE_PASSWORD=" + tls.password(),
+                "--ROSE_DB_URL=" + url, "--ROSE_DB_USERNAME=" + USER, "--ROSE_DB_PASSWORD=" + PASSWORD,
+                "--spring.flyway.schemas=" + SCHEMA, "--rose.catalog.currency=KES",
+                "--rose.catalog.image-directory=" + media,
+                "--rose.admin.manager.username=ordering-manager-test",
+                "--rose.admin.manager.password-hash=" + new BCryptPasswordEncoder(4).encode(MANAGER_PASSWORD));
+        db = server.getBean(JdbcClient.class);
+        client = HttpClient.newBuilder().sslContext(tls.trust()).connectTimeout(Duration.ofSeconds(5)).build();
+    }
+
     @Test
     void ordinaryItemsInAMixedOrderAdvanceWhileAnotherItemIsHeld() throws Exception {
         String terminal = terminal(true);
@@ -897,7 +913,8 @@ class OrderingPostgresTest {
             assertEquals(4, result.at("/handoff/version").asInt());
             assertFalse(result.has("itemChefs"));
             assertFalse(result.path("order").has("totals"));
-            assertEquals(1, result.at("/order/lines/0/quantityProgress/ready").asInt());
+            assertEquals(0, result.at("/order/lines/0/quantityProgress/ready").asInt());
+            assertEquals(1, result.at("/order/lines/0/quantityProgress/handedOff").asInt());
             var live = get(personal, "/kitchen/orders", 200);
             assertFalse(live.path("tickets").valueStream().anyMatch(entry -> order.equals(entry.at("/order/id").asText())));
             assertEquals("SERVED", live.path("recentHandoffs").valueStream()
@@ -1005,7 +1022,7 @@ class OrderingPostgresTest {
     }
 
     @Test
-    void mixedStationChefsProgressIndependentlyAndHandoffRequiresEveryLine() throws Exception {
+    void mixedStationHandoffServesReadyLinesWithoutAdvancingOtherStations() throws Exception {
         try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
             managerLogin(manager);
             String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
@@ -1060,8 +1077,18 @@ class OrderingPostgresTest {
             var partial = get(customer, "/orders/" + orderId, 200);
             assertEquals("PREPARING", partial.path("status").asText());
             assertEquals("READY", partial.at("/lines/2/preparationStatus").asText());
-            problem(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + orderId + "/handoff",
-                    transition("SERVED", partial.path("version").asInt()), null), 409, "INVALID_TRANSITION");
+            var servedBeverages = json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + orderId + "/handoff",
+                    transition("SERVED", partial.path("version").asInt()), null), 200);
+            assertEquals("PREPARING", servedBeverages.at("/order/status").asText());
+            assertEquals("PREPARING", servedBeverages.at("/order/lines/0/preparationStatus").asText());
+            assertEquals("PREPARING", servedBeverages.at("/order/lines/1/preparationStatus").asText());
+            assertEquals("SERVED", servedBeverages.at("/order/lines/2/preparationStatus").asText());
+            assertEquals(14, db.sql("""
+                    SELECT quantity FROM item_preparation_history
+                    WHERE item_id=CAST(:item AS uuid) AND action='HANDOFF'
+                    """).param("item", ids.get(2)).query(Integer.class).single());
+            assertEquals(0, db.sql("SELECT count(*) FROM order_handoff WHERE order_id=CAST(:id AS uuid)")
+                    .param("id", orderId).query(Integer.class).single());
             for (int i = 0; i < 2; i++) {
                 json(send(chefs.get(i), "PATCH", itemPath(ids.get(i)), transition("READY", 3), null), 200);
             }
@@ -1161,22 +1188,21 @@ class OrderingPostgresTest {
                 }
                 ready += allocation.path("quantity").asInt();
                 var current = get(terminal, "/orders/" + orderId, 200);
-                assertEquals(ready, current.at("/lines/0/quantityProgress/ready").asInt());
+                assertEquals(allocation.path("quantity").asInt(),
+                        current.at("/lines/0/quantityProgress/ready").asInt());
                 assertEquals(14-ready, current.at("/lines/0/quantityProgress/outstanding").asInt());
                 assertEquals(ready == 14 ? "READY" : "PREPARING", current.path("status").asText());
                 var waiterView = get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("tickets").valueStream()
                         .filter(entry -> orderId.equals(entry.at("/order/id").asText())).findFirst().orElseThrow();
-                assertEquals(ready, waiterView.at("/order/lines/0/quantityProgress/ready").asInt());
+                assertEquals(allocation.path("quantity").asInt(),
+                        waiterView.at("/order/lines/0/quantityProgress/ready").asInt());
                 assertEquals(14-ready, waiterView.at("/order/lines/0/quantityProgress/outstanding").asInt());
                 assertFalse(waiterView.has("itemChefs"));
-                if (ready < 14) {
-                    problem(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + orderId + "/handoff",
-                            transition("SERVED", current.path("version").asInt()), null), 409, "INVALID_TRANSITION");
-                } else {
-                    json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + orderId + "/handoff",
-                            transition("SERVED", current.path("version").asInt()), null), 200);
-                    assertEquals("SERVED", get(terminal, "/orders/" + orderId, 200).path("status").asText());
-                }
+                var handedOff = json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + orderId + "/handoff",
+                        transition("SERVED", current.path("version").asInt()), null), 200);
+                assertEquals(ready, handedOff.at("/order/lines/0/quantityProgress/handedOff").asInt());
+                assertEquals(14 - ready, handedOff.at("/order/lines/0/quantityProgress/outstanding").asInt());
+                assertEquals(ready == 14 ? "SERVED" : "PREPARING", handedOff.at("/order/status").asText());
             }
             var events = get(supervisor, "/kitchen/items/" + item + "/preparation-history", 200).path("events");
             assertTrue(events.valueStream().anyMatch(event -> event.path("reason").asText().equals("Cover unfinished units")
@@ -1240,14 +1266,235 @@ class OrderingPostgresTest {
             assertEquals(originalHeld, partial.at("/lines/1"));
             assertEquals(0, db.sql("SELECT count(*) FROM order_item_allocation WHERE item_id=CAST(:id AS uuid)")
                     .param("id", heldId).query(Integer.class).single());
-            problem(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + mixedId + "/handoff",
-                    transition("SERVED", partial.path("version").asInt()), null), 409, "INVALID_TRANSITION");
+            var servedClearUnit = json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + mixedId + "/handoff",
+                    transition("SERVED", partial.path("version").asInt()), null), 200);
+            assertEquals("PREPARING", servedClearUnit.at("/order/status").asText());
+            assertEquals(1, servedClearUnit.at("/order/lines/0/quantityProgress/handedOff").asInt());
+            assertEquals(1, servedClearUnit.at("/order/lines/0/quantityProgress/outstanding").asInt());
+            assertEquals("RECEIVED", servedClearUnit.at("/order/lines/1/preparationStatus").asText());
+            assertEquals("PENDING_ALLERGY_REVIEW",
+                    servedClearUnit.at("/order/lines/1/allergyReviewStatus").asText());
+            assertEquals(originalHeld, get(terminal, "/orders/" + mixedId, 200).at("/lines/1"));
+            assertEquals(0, db.sql("SELECT count(*) FROM order_handoff WHERE order_id=CAST(:id AS uuid)")
+                    .param("id", mixedId).query(Integer.class).single());
             json(send(chefs.get(0), "POST", heldRoute + "/allergy-review",
                     object().put("decision", "DECLINE").put("reason", "Fixture cannot clear risk").put("expectedVersion", 1), null), 200);
             problem(send(chefs.get(0), "POST", heldRoute + "/allocations", one.put("expectedVersion", 2), null),
                     409, "REVIEW_REQUIRED");
+            var afterDecline = get(terminal, "/orders/" + mixedId, 200);
+            String finalClaimRoute = "/kitchen/items/" + mixedOrder.at("/lines/0/id").asText() + "/allocations";
+            json(send(chefs.get(0), "POST", finalClaimRoute,
+                    object().put("quantity", 1).put("expectedVersion", afterDecline.at("/lines/0/version").asInt()), null), 200);
+            var lastAllocationClaim = get(chefs.get(0), finalClaimRoute, 200).at("/allocations").valueStream()
+                    .filter(allocation -> allocation.path("status").asText().equals("CLAIMED")).findFirst().orElseThrow();
+            String finalAllocation = finalClaimRoute + "/" + lastAllocationClaim.path("id").asText();
+            json(send(chefs.get(0), "PATCH", finalAllocation,
+                    object().put("action", "STARTED").put("expectedVersion", 1), null), 200);
+            json(send(chefs.get(0), "PATCH", finalAllocation,
+                    object().put("action", "READY").put("expectedVersion", 2), null), 200);
+            var readyForFinalHandoff = get(terminal, "/orders/" + mixedId, 200);
+            assertEquals("READY", readyForFinalHandoff.path("status").asText());
+            assertEquals(1, readyForFinalHandoff.at("/lines/0/quantityProgress/ready").asInt());
+            assertEquals(1, readyForFinalHandoff.at("/lines/0/quantityProgress/handedOff").asInt());
+            var completed = json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + mixedId + "/handoff",
+                    transition("SERVED", readyForFinalHandoff.path("version").asInt()), null), 200);
+            assertEquals("SERVED", completed.at("/order/status").asText());
+            assertEquals(2, completed.at("/order/lines/0/quantityProgress/handedOff").asInt());
         } finally {
             db.sql("UPDATE staff_account SET available_until=NULL WHERE username LIKE 'quantity-chef-%'").update();
+        }
+    }
+
+    @Test
+    void allocatedReadyUnitsCanBeHandedOffIndependentlyAndRecoverAcrossRestart() throws Exception {
+        try (var manager = HttpClient.newBuilder().sslContext(tls.trust()).cookieHandler(new CookieManager()).build()) {
+            managerLogin(manager);
+            String csrf = manager.send(request("/admin/csrf", null).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+            String workstation = issueWorkstation(manager, csrf, "Partial handoff fixture").path("bearerToken").asText();
+            UUID menu = dish();
+            UUID hotStation = db.sql("SELECT id FROM kitchen_station WHERE code='HOT'").query(UUID.class).single();
+            UUID chefTwoId = db.sql("SELECT id FROM staff_account WHERE username='regression-allergy-chef'")
+                    .query(UUID.class).single();
+            db.sql("""
+                    INSERT INTO kitchen_prep_profile(menu_item_id,station_id,duration_seconds)
+                    VALUES (:menu,:station,60)
+                    """).param("menu", menu).param("station", hotStation).update();
+            db.sql("""
+                    INSERT INTO kitchen_station_chef(station_id,chef_id)
+                    VALUES (:station,:chef),(:station,:other)
+                    ON CONFLICT DO NOTHING
+                    """).param("station", hotStation).param("chef", PREP_CHEF).param("other", chefTwoId).update();
+            String chefTwo = kitchenSignIn(workstation, "regression-allergy-chef", CHEF_PASSWORD);
+            duty(PREP_TOKEN, 4, 1);
+            duty(chefTwo, 4, 1);
+            String secondWaiter = createWaiter("partial-concurrent-waiter");
+
+            String customer = terminal(true);
+            String visit = session(customer, "DINE_IN", 201);
+            var input = draft(visit, menu);
+            ((ObjectNode) input.at("/lines/0")).put("quantity", 5);
+            var quote = json(send(customer, "POST", "/order-quotes", input, null), 200);
+            var accepted = json(send(customer, "POST", "/orders", submitBody(input, quote), UUID.randomUUID()), 201);
+            String orderId = accepted.path("id").asText();
+            String itemId = accepted.at("/lines/0/id").asText();
+            String allocations = "/kitchen/items/" + itemId + "/allocations";
+            json(send(PREP_TOKEN, "POST", allocations, object().put("quantity", 2).put("expectedVersion", 1), null), 200);
+            json(send(chefTwo, "POST", allocations, object().put("quantity", 3).put("expectedVersion", 2), null), 200);
+            String firstAllocation = allocations + "/" + get(PREP_TOKEN, allocations, 200).at("/allocations/0/id").asText();
+            String secondAllocation = allocations + "/" + get(chefTwo, allocations, 200).at("/allocations/0/id").asText();
+            json(send(PREP_TOKEN, "PATCH", firstAllocation,
+                    object().put("action", "STARTED").put("expectedVersion", 1), null), 200);
+            json(send(chefTwo, "PATCH", secondAllocation,
+                    object().put("action", "STARTED").put("expectedVersion", 1), null), 200);
+            json(send(PREP_TOKEN, "PATCH", firstAllocation,
+                    object().put("action", "READY").put("expectedVersion", 2), null), 200);
+
+            var beforeHandoff = get(customer, "/orders/" + orderId, 200);
+            assertEquals("PREPARING", beforeHandoff.path("status").asText());
+            assertEquals(2, beforeHandoff.at("/lines/0/quantityProgress/ready").asInt());
+            assertEquals(3, beforeHandoff.at("/lines/0/quantityProgress/preparing").asInt());
+            assertEquals(0, beforeHandoff.at("/lines/0/quantityProgress/handedOff").asInt());
+            assertEquals(3, beforeHandoff.at("/lines/0/quantityProgress/outstanding").asInt());
+
+            var waiterTicket = get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("tickets").valueStream()
+                    .filter(entry -> orderId.equals(entry.at("/order/id").asText())).findFirst().orElseThrow();
+            assertEquals(2, waiterTicket.at("/order/lines/0/quantityProgress/ready").asInt());
+            assertEquals(3, waiterTicket.at("/order/lines/0/quantityProgress/outstanding").asInt());
+            var managerPage = json(manager.send(request("/admin/kitchen/priority", null).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()), 200);
+            var managerTicket = managerPage.path("tickets").valueStream()
+                    .filter(entry -> orderId.equals(entry.at("/order/id").asText())).findFirst().orElseThrow();
+            assertEquals(3, managerTicket.at("/order/lines/0/quantityProgress/outstanding").asInt());
+
+            var payable = get(customer, "/sessions/" + visit + "/payable-balance", 200);
+            problem(send(customer, "POST", "/sessions/" + visit + "/payments",
+                    object().put("method", "CASH").put("expectedBillVersion", payable.path("billVersion").asLong()),
+                    UUID.randomUUID()), 409, "HANDOFF_REQUIRED");
+
+            long oldVersion = beforeHandoff.path("version").asLong();
+            String handoffPath = "/kitchen/orders/" + orderId + "/handoff";
+            sendDroppingResponse(HANDOFF_TOKEN, handoffPath, transition("SERVED", Math.toIntExact(oldVersion)));
+            JsonNode afterDroppedResponse = null;
+            for (int attempt = 0; attempt < 50; attempt++) {
+                var current = get(customer, "/orders/" + orderId, 200);
+                if (current.at("/lines/0/quantityProgress/handedOff").asInt() == 2) {
+                    afterDroppedResponse = current;
+                    break;
+                }
+                Thread.sleep(20);
+            }
+            assertNotNull(afterDroppedResponse, "The handoff must commit even when the response is discarded.");
+            assertEquals("PREPARING", afterDroppedResponse.path("status").asText());
+            assertEquals(3, afterDroppedResponse.at("/lines/0/quantityProgress/preparing").asInt());
+            assertEquals(3, afterDroppedResponse.at("/lines/0/quantityProgress/outstanding").asInt());
+            problem(send(secondWaiter, "POST", handoffPath, transition("SERVED", Math.toIntExact(oldVersion)), null),
+                    409, "VERSION_CONFLICT");
+            assertEquals(1, db.sql("""
+                    SELECT count(*) FROM order_item_allocation_event e JOIN order_item_allocation a ON a.id=e.allocation_id
+                    WHERE a.item_id=CAST(:item AS uuid) AND e.action='HANDOFF'
+                    """).param("item", itemId).query(Integer.class).single());
+            assertEquals(0, db.sql("SELECT count(*) FROM order_handoff WHERE order_id=CAST(:id AS uuid)")
+                    .param("id", orderId).query(Integer.class).single());
+
+            var partialAudit = json(manager.send(request("/admin/orders/" + orderId + "/audit", null).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()), 200);
+            assertTrue(partialAudit.path("events").valueStream().anyMatch(event ->
+                    event.path("category").asText().equals("Handoff")
+                            && event.path("action").asText().equals("HANDOFF")
+                            && event.path("quantity").asInt() == 2));
+
+            restartServer();
+            var recovered = get(customer, "/orders/" + orderId, 200);
+            assertEquals("PREPARING", recovered.path("status").asText());
+            assertEquals(2, recovered.at("/lines/0/quantityProgress/handedOff").asInt());
+            assertEquals(3, recovered.at("/lines/0/quantityProgress/preparing").asInt());
+            var recoveredWaiter = get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("tickets").valueStream()
+                    .filter(entry -> orderId.equals(entry.at("/order/id").asText())).findFirst().orElseThrow();
+            assertEquals(3, recoveredWaiter.at("/order/lines/0/quantityProgress/outstanding").asInt());
+
+            json(send(chefTwo, "PATCH", secondAllocation,
+                    object().put("action", "READY").put("expectedVersion", 2), null), 200);
+            var readyForFinalHandoff = get(customer, "/orders/" + orderId, 200);
+            assertEquals("READY", readyForFinalHandoff.path("status").asText());
+            assertEquals(3, readyForFinalHandoff.at("/lines/0/quantityProgress/ready").asInt());
+            assertEquals(2, readyForFinalHandoff.at("/lines/0/quantityProgress/handedOff").asInt());
+            assertEquals(0, readyForFinalHandoff.at("/lines/0/quantityProgress/outstanding").asInt());
+
+            var firstWaiter = client.sendAsync(http(HANDOFF_TOKEN, "POST", handoffPath,
+                    transition("SERVED", readyForFinalHandoff.path("version").asInt()), null), HttpResponse.BodyHandlers.ofString());
+            var secondWaiterResponse = client.sendAsync(http(secondWaiter, "POST", handoffPath,
+                    transition("SERVED", readyForFinalHandoff.path("version").asInt()), null), HttpResponse.BodyHandlers.ofString());
+            var firstReply = firstWaiter.get(10, TimeUnit.SECONDS);
+            var secondReply = secondWaiterResponse.get(10, TimeUnit.SECONDS);
+            var successful = firstReply.statusCode() == 200 ? firstReply : secondReply;
+            var stale = firstReply.statusCode() == 409 ? firstReply : secondReply;
+            assertEquals(200, successful.statusCode());
+            problem(stale, 409, "VERSION_CONFLICT");
+            var completed = json(successful, 200);
+            assertEquals("SERVED", completed.at("/order/status").asText());
+            assertEquals(5, completed.at("/order/lines/0/quantityProgress/handedOff").asInt());
+            assertEquals(1, db.sql("SELECT count(*) FROM order_handoff WHERE order_id=CAST(:id AS uuid)")
+                    .param("id", orderId).query(Integer.class).single());
+            assertEquals("SERVED", db.sql("SELECT status FROM order_handoff WHERE order_id=CAST(:id AS uuid)")
+                    .param("id", orderId).query(String.class).single());
+            assertEquals(2, db.sql("""
+                    SELECT count(*) FROM order_item_allocation_event e JOIN order_item_allocation a ON a.id=e.allocation_id
+                    WHERE a.item_id=CAST(:item AS uuid) AND e.action='HANDOFF'
+                    """).param("item", itemId).query(Integer.class).single());
+
+            try (var managerAfterRestart = HttpClient.newBuilder().sslContext(tls.trust())
+                    .cookieHandler(new CookieManager()).build()) {
+                managerLogin(managerAfterRestart);
+                var finalAudit = json(managerAfterRestart.send(request("/admin/orders/" + orderId + "/audit", null).GET().build(),
+                        HttpResponse.BodyHandlers.ofString()), 200);
+                assertTrue(finalAudit.path("events").valueStream().anyMatch(event ->
+                        event.path("category").asText().equals("Handoff")
+                                && event.path("action").asText().equals("HANDOFF")
+                                && event.path("quantity").asInt() == 3));
+            }
+
+            String takeawayCustomer = terminal(true);
+            String takeawayVisit = session(takeawayCustomer, "TAKEAWAY", 201);
+            var takeawayDraft = draft(takeawayVisit, menu);
+            ((ObjectNode) takeawayDraft.at("/lines/0")).put("quantity", 5);
+            var takeawayQuote = json(send(takeawayCustomer, "POST", "/order-quotes", takeawayDraft, null), 200);
+            var takeawayOrder = json(send(takeawayCustomer, "POST", "/orders",
+                    submitBody(takeawayDraft, takeawayQuote), UUID.randomUUID()), 201);
+            String takeawayId = takeawayOrder.path("id").asText();
+            String takeawayItem = takeawayOrder.at("/lines/0/id").asText();
+            String takeawayAllocations = "/kitchen/items/" + takeawayItem + "/allocations";
+            json(send(PREP_TOKEN, "POST", takeawayAllocations,
+                    object().put("quantity", 2).put("expectedVersion", 1), null), 200);
+            json(send(chefTwo, "POST", takeawayAllocations,
+                    object().put("quantity", 3).put("expectedVersion", 2), null), 200);
+            String takeawayFirst = takeawayAllocations + "/"
+                    + get(PREP_TOKEN, takeawayAllocations, 200).at("/allocations/0/id").asText();
+            String takeawaySecond = takeawayAllocations + "/"
+                    + get(chefTwo, takeawayAllocations, 200).at("/allocations/0/id").asText();
+            json(send(PREP_TOKEN, "PATCH", takeawayFirst,
+                    object().put("action", "STARTED").put("expectedVersion", 1), null), 200);
+            json(send(chefTwo, "PATCH", takeawaySecond,
+                    object().put("action", "STARTED").put("expectedVersion", 1), null), 200);
+            json(send(PREP_TOKEN, "PATCH", takeawayFirst,
+                    object().put("action", "READY").put("expectedVersion", 2), null), 200);
+            var takeawayPartial = get(takeawayCustomer, "/orders/" + takeawayId, 200);
+            var collectedPartial = json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + takeawayId + "/handoff",
+                    transition("COLLECTED", takeawayPartial.path("version").asInt()), null), 200);
+            assertEquals("PREPARING", collectedPartial.at("/order/status").asText());
+            assertEquals(2, collectedPartial.at("/order/lines/0/quantityProgress/handedOff").asInt());
+            assertEquals(3, collectedPartial.at("/order/lines/0/quantityProgress/outstanding").asInt());
+            json(send(chefTwo, "PATCH", takeawaySecond,
+                    object().put("action", "READY").put("expectedVersion", 2), null), 200);
+            var takeawayReady = get(takeawayCustomer, "/orders/" + takeawayId, 200);
+            var collected = json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + takeawayId + "/handoff",
+                    transition("COLLECTED", takeawayReady.path("version").asInt()), null), 200);
+            assertEquals("COLLECTED", collected.at("/order/status").asText());
+            assertEquals(5, collected.at("/order/lines/0/quantityProgress/handedOff").asInt());
+            assertEquals("COLLECTED", db.sql("SELECT status FROM order_handoff WHERE order_id=CAST(:id AS uuid)")
+                    .param("id", takeawayId).query(String.class).single());
+        } finally {
+            db.sql("UPDATE staff_account SET available_until=NULL WHERE username IN "
+                    + "('regression-prep-chef','regression-allergy-chef','partial-concurrent-waiter')").update();
         }
     }
 
@@ -2083,10 +2330,16 @@ class OrderingPostgresTest {
         assertEquals("PREPARING", mixed.path("status").asText());
         assertEquals("READY", mixed.at("/lines/0/preparationStatus").asText());
         assertEquals("PENDING_ALLERGY_REVIEW", mixed.at("/lines/1/allergyReviewStatus").asText());
-        problem(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff",
-                transition("SERVED", mixed.path("version").asInt()), null), 409, "INVALID_TRANSITION");
+        var servedClearLine = json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff",
+                transition("SERVED", mixed.path("version").asInt()), null), 200);
+        assertEquals("PREPARING", servedClearLine.at("/order/status").asText());
+        assertEquals(1, servedClearLine.at("/order/lines/0/quantityProgress/handedOff").asInt());
+        assertEquals("PENDING_ALLERGY_REVIEW",
+                servedClearLine.at("/order/lines/1/allergyReviewStatus").asText());
+        assertEquals(0, db.sql("SELECT count(*) FROM order_handoff WHERE order_id=CAST(:id AS uuid)")
+                .param("id", order).query(Integer.class).single());
         var declined = json(review(CHEF_TOKEN, second, "DECLINE", 1), 200);
-        assertEquals("READY", declined.at("/order/status").asText());
+        assertEquals("SERVED", declined.at("/order/status").asText());
         assertFalse(declined.at("/order/lines/1/billable").asBoolean());
         assertEquals("CANCELLED", declined.at("/order/lines/1/preparationStatus").asText());
         assertEquals(21025, declined.at("/order/lines/1/pricing/extendedMinor").asLong());
@@ -2094,7 +2347,7 @@ class OrderingPostgresTest {
         assertEquals("DECLINED", get(terminal, "/orders/" + order, 200).at("/lines/1/allergyReviewStatus").asText());
         problem(review(CHEF_TOKEN, second, "DECLINE", 1), 409, "VERSION_CONFLICT");
         problem(review(CHEF_TOKEN, second, "DECLINE", 2), 409, "INVALID_TRANSITION");
-        var waiterTicket = get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("tickets").valueStream()
+        var waiterTicket = get(HANDOFF_TOKEN, "/kitchen/orders", 200).path("recentHandoffs").valueStream()
                 .filter(ticket -> order.equals(ticket.at("/order/id").asText())).findFirst().orElseThrow();
         assertEquals("DECLINED", waiterTicket.at("/order/lines/1/allergyReviewStatus").asText());
         assertFalse(waiterTicket.toString().contains("Private fixture reason"));
@@ -2107,10 +2360,9 @@ class OrderingPostgresTest {
                       OR (r.item_id = CAST(:second AS uuid) AND r.decision='DECLINE' AND r.reason='Private fixture reason'))
                 """).param("hash", digest(CHEF_RAW)).param("first", first).param("second", second)
                 .query(Long.class).single());
-        var served = json(send(HANDOFF_TOKEN, "POST", "/kitchen/orders/" + order + "/handoff",
-                transition("SERVED", declined.at("/order/version").asInt()), null), 200);
-        assertEquals("SERVED", served.at("/order/lines/0/preparationStatus").asText());
-        assertEquals("CANCELLED", served.at("/order/lines/1/preparationStatus").asText());
+        assertEquals("SERVED", get(terminal, "/orders/" + order, 200).path("status").asText());
+        assertEquals(1, db.sql("SELECT count(*) FROM order_handoff WHERE order_id=CAST(:id AS uuid)")
+                .param("id", order).query(Integer.class).single());
         String prefix = "/sessions/" + session;
         long billVersion = get(terminal, prefix + "/payable-balance", 200).path("billVersion").asLong();
         var payment = json(send(terminal, "POST", prefix + "/payments", object().put("method", "CASH")
@@ -2428,6 +2680,46 @@ class OrderingPostgresTest {
                 VALUES (:id, :restaurant, :terminal, :scope, :hash, now() + interval '1 hour')
                 """).param("id", UUID.randomUUID()).param("restaurant", RESTAURANT).param("terminal", terminal)
                 .param("scope", scope).param("hash", digest(token)).update();
+    }
+
+    private static String createWaiter(String username) {
+        String entryCredential = token();
+        String sessionToken = "ks_" + token();
+        UUID waiter = UUID.randomUUID();
+        credential(entryCredential, null, "KITCHEN");
+        db.sql("""
+                INSERT INTO staff_account (id,username,staff_role,credential_id,available_until,
+                    waiter_all_tables,waiter_takeaway)
+                SELECT :id,:username,'WAITER',id,now()+interval '8 hours',true,true
+                FROM ordering_credential WHERE token_sha256=:hash
+                """).param("id", waiter).param("username", username).param("hash", digest(entryCredential)).update();
+        db.sql("""
+                INSERT INTO kitchen_staff_session (token_sha256,staff_id,entry_credential_id,expires_at)
+                SELECT :session,:staff,id,now()+interval '10 minutes' FROM ordering_credential
+                WHERE token_sha256=:entry
+                """).param("session", digest(sessionToken)).param("staff", waiter)
+                .param("entry", digest(entryCredential)).update();
+        return sessionToken;
+    }
+
+    private static void sendDroppingResponse(String token, String path, JsonNode body) throws Exception {
+        int port = server.getWebServer().getPort();
+        byte[] content = body.toString().getBytes(StandardCharsets.UTF_8);
+        try (var socket = (javax.net.ssl.SSLSocket) tls.trust().getSocketFactory()
+                .createSocket("127.0.0.1", port)) {
+            socket.startHandshake();
+            String headers = "POST /api/v1" + path + " HTTP/1.1\r\n"
+                    + "Host: 127.0.0.1:" + port + "\r\n"
+                    + "Authorization: Bearer " + token + "\r\n"
+                    + "Content-Type: application/json\r\n"
+                    + "Content-Length: " + content.length + "\r\n"
+                    + "Connection: close\r\n\r\n";
+            var output = socket.getOutputStream();
+            output.write(headers.getBytes(StandardCharsets.US_ASCII));
+            output.write(content);
+            output.flush();
+            Thread.sleep(100);
+        }
     }
 
     private static String token() {
