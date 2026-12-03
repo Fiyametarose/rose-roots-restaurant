@@ -90,17 +90,19 @@ public final class TakeawayPaymentDialog {
         dialog.setTitle(messages.text("takeaway.payment"));
         var pane = dialog.getDialogPane();
         pane.getStylesheets().add(getClass().getResource("/styles/theme.css").toExternalForm());
-        pane.getStyleClass().add("assistance-dialog");
+        pane.getStyleClass().addAll("assistance-dialog", "payment-dialog");
         messages.applyDirection(pane);
         if ("am".equals(messages.language())) pane.getStyleClass().add("ethiopic");
-        pane.setPrefWidth(Math.min(460, owner.getWidth() - 24));
+        pane.setPrefWidth(Math.min(620, Math.max(290, owner.getWidth() - 56)));
         pane.getButtonTypes().add(ButtonType.CLOSE);
         var close = (Button) pane.lookupButton(ButtonType.CLOSE);
         close.setText(messages.text("assistance.close"));
+        close.getStyleClass().addAll("catalog-action", "action-secondary");
         UUID session = Ordering.canonicalId(visit.sessionId());
-        var amount = FoodCard.label("", "dish-panel-title");
-        var status = FoodCard.label("", "dish-description");
-        var details = FoodCard.label("", "dish-description");
+        var amount = FoodCard.label("", "payment-bill");
+        var status = PaymentDialog.paymentMessage("payment-status");
+        var details = PaymentDialog.paymentMessage("dish-description");
+        var recovery = PaymentDialog.paymentMessage("payment-guidance");
         var start = CustomerShell.action(messages.text("takeaway.requestCash"), true, () -> {});
         var cancel = CustomerShell.action(messages.text("takeaway.cancelCash"), false, () -> {});
         var finish = CustomerShell.action(messages.text("takeaway.finish"), true, () -> {});
@@ -110,13 +112,7 @@ public final class TakeawayPaymentDialog {
         pickup.managedProperty().bind(pickup.visibleProperty());
         var exportStatus = FoodCard.label("", "catalog-muted");
         var actions = new FlowPane(8, 6);
-        var content = new VBox(10, pickup, amount, status, details, actions, exportStatus);
         var receiptButton = CustomerShell.action(messages.text("takeaway.savePdf"), false, () -> {});
-        var scroll = new javafx.scene.control.ScrollPane(content);
-        scroll.setFitToWidth(true);
-        scroll.setHbarPolicy(javafx.scene.control.ScrollPane.ScrollBarPolicy.NEVER);
-        scroll.setPrefViewportHeight(Math.min(320, Math.max(130, owner.getHeight() - 135)));
-        pane.setContent(scroll);
         var cash = new javafx.scene.control.RadioButton(messages.text("pay.methodCash"));
         var mpesa = new javafx.scene.control.RadioButton(messages.text("pay.methodMpesa"));
         var methods = new javafx.scene.control.ToggleGroup();
@@ -126,19 +122,30 @@ public final class TakeawayPaymentDialog {
         var phone = new javafx.scene.control.TextField();
         phone.setPromptText(messages.text("pay.phone"));
         phone.setAccessibleText(messages.text("pay.phone"));
-        var choices = new FlowPane(10, 6, cash, mpesa);
+        var choices = PaymentDialog.methodPanel(messages, cash, mpesa);
+        var phonePanel = PaymentDialog.phonePanel(messages, phone);
+        var mpesaAmounts = new VBox(5);
+        mpesaAmounts.getStyleClass().add("payment-amounts");
+        var content = new VBox(12, FoodCard.label(messages.text("takeaway.payment"), "dish-panel-title"),
+                pickup, amount, choices, mpesaAmounts, phonePanel, status, recovery, details, exportStatus);
+        pane.setContent(PaymentDialog.paymentLayout(content, actions, owner));
         var payments = new RestPaymentClient(service);
-        content.getChildren().addAll(4, java.util.List.of(choices, phone));
-        phone.visibleProperty().bind(choices.visibleProperty().and(mpesa.selectedProperty()));
-        phone.managedProperty().bind(phone.visibleProperty());
+        phonePanel.visibleProperty().bind(choices.visibleProperty().and(mpesa.selectedProperty()));
+        phonePanel.managedProperty().bind(phonePanel.visibleProperty());
+        mpesaAmounts.visibleProperty().bind(phonePanel.visibleProperty());
+        mpesaAmounts.managedProperty().bind(mpesaAmounts.visibleProperty());
+        amount.visibleProperty().bind(mpesaAmounts.visibleProperty().not());
+        amount.managedProperty().bind(amount.visibleProperty());
         choices.managedProperty().bind(choices.visibleProperty());
         mpesa.setDisable(quote == null || quote.totals().totalMinor() <= 0);
         JsonObject[] data = {initial};
         Runnable updateMethod = () -> {
             if (data[0] == null) {
                 long bill = quote.totals().totalMinor();
-                status.setText(mpesa.isSelected() ? PaymentDialog.mpesaTotals(bill, Payment.mpesaCharge(bill),
-                        messages, customer.locale()) : messages.text("takeaway.payInstruction"));
+                if (mpesa.isSelected()) {
+                    PaymentDialog.setMpesaAmounts(mpesaAmounts, bill, Payment.mpesaCharge(bill), messages, customer.locale());
+                }
+                status.setText(mpesa.isSelected() ? "" : messages.text("takeaway.payInstruction"));
             }
             start.setText(messages.text(mpesa.isSelected() ? "pay.sendMpesa" : "takeaway.requestCash"));
             start.setDisable(mpesa.isSelected() && Payment.kenyanPhone(phone.getText()) == null);
@@ -160,9 +167,10 @@ public final class TakeawayPaymentDialog {
         Runnable render = () -> {
             var snapshot = data[0];
             long minor = snapshot == null ? quote.totals().totalMinor() : snapshot.get("amountMinor").getAsLong();
-            amount.setText(MenuText.price(BigDecimal.valueOf(minor, 2), Currency.getInstance("KES"), customer.locale()));
+            amount.setText(messages.text("pay.payable") + "  " + MenuText.price(BigDecimal.valueOf(minor, 2), Currency.getInstance("KES"), customer.locale()));
             actions.getChildren().clear();
             choices.setVisible(snapshot == null);
+            recovery.setText("");
             if (snapshot == null) {
                 updateMethod.run();
                 actions.getChildren().add(start);
@@ -171,6 +179,9 @@ public final class TakeawayPaymentDialog {
             phone.clear();
             String state = snapshot.get("status").getAsString();
             var method = checkoutMethod(snapshot);
+            if ("PENDING".equals(state) && method == Payment.Method.MPESA) {
+                recovery.setText(messages.text("pay.mpesaRecovery"));
+            }
             if (paidConfirmation(snapshot)) {
                 close.setVisible(false);
                 if (inactivity.getStatus() != javafx.animation.Animation.Status.RUNNING) inactivity.playFromStart();
@@ -221,12 +232,17 @@ public final class TakeawayPaymentDialog {
                             || code.equals("MPESA_WHOLE_SHILLINGS_REQUIRED") || code.equals("BAD_REQUEST")
                             || code.equals("QUOTE_EXPIRED") || code.equals("PRICE_CHANGED"));
                     if (rejected) awaitingCheckout[0] = false;
+                    actions.setDisable(awaitingCheckout[0]);
+                    boolean mobileUnresolved = awaitingCheckout[0] && mpesa.isSelected()
+                            || data[0] != null && checkoutMethod(data[0]) == Payment.Method.MPESA
+                            && "PENDING".equals(data[0].get("status").getAsString());
+                    if (mobileUnresolved) recovery.setText(messages.text("pay.mpesaRecovery"));
                     choices.setDisable(awaitingCheckout[0]);
                     phone.setDisable(awaitingCheckout[0]);
                     status.setText(messages.text(switch (code) {
                         case "PAYMENT_METHOD_UNAVAILABLE" -> "pay.mpesaUnavailable";
                         case "MPESA_WHOLE_SHILLINGS_REQUIRED" -> "pay.mpesaWhole";
-                        default -> awaitingCheckout[0] ? "pay.uncertain" : "takeaway.checkoutRetry";
+                        default -> awaitingCheckout[0] || mobileUnresolved ? "pay.uncertain" : "takeaway.checkoutRetry";
                     }));
                     return;
                 }
@@ -278,7 +294,7 @@ public final class TakeawayPaymentDialog {
                     }));
         });
         start.setOnAction(event -> {
-            if (busy[0]) return;
+            if (busy[0] || awaitingCheckout[0] || data[0] != null) return;
             var method = mpesa.isSelected() ? Payment.Method.MPESA : Payment.Method.CASH;
             var number = method == Payment.Method.MPESA ? Payment.kenyanPhone(phone.getText()) : null;
             awaitingCheckout[0] = true;

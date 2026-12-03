@@ -25,6 +25,7 @@ import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.layout.BorderPane;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.VBox;
@@ -43,7 +44,10 @@ public final class PaymentDialog extends Dialog<Void> {
     private final RadioButton mpesa;
     private final ToggleGroup methods = new ToggleGroup();
     private final TextField phone = new TextField();
-    private final Label mpesaAmounts;
+    private final VBox mpesaAmounts;
+    private final VBox methodPanel;
+    private final VBox phonePanel;
+    private final Label recovery;
     private final Button start;
     private final Button retry;
     private final Button cancel;
@@ -72,18 +76,23 @@ public final class PaymentDialog extends Dialog<Void> {
         pane.setPrefWidth(Math.min(640, Math.max(300, owner.getWidth() - 56)));
 
         var title = label("pay.title", "dish-panel-title");
-        balance = label("pay.loading", "dish-description");
+        balance = label("pay.loading", "payment-bill");
         balance.setId("payment-balance");
-        status = FoodCard.label("", "assistance-result");
+        status = paymentMessage("payment-status");
         status.setId("payment-status");
-        notice = FoodCard.label("", "catalog-muted");
+        notice = paymentMessage("payment-guidance");
+        recovery = paymentMessage("payment-guidance");
         cash = methodButton(Payment.Method.CASH, "payment-cash");
         mpesa = methodButton(Payment.Method.MPESA, "payment-mpesa");
         phone.setPromptText(messages.text("pay.phone"));
         phone.setAccessibleText(messages.text("pay.phone"));
         phone.setId("payment-phone");
-        mpesaAmounts = FoodCard.label("", "dish-description");
-        var choices = new FlowPane(12, 6, cash, mpesa);
+        mpesaAmounts = new VBox(5);
+        mpesaAmounts.getStyleClass().add("payment-amounts");
+        receipt.visibleProperty().bind(javafx.beans.binding.Bindings.isNotEmpty(receipt.getChildren()));
+        receipt.managedProperty().bind(receipt.visibleProperty());
+        methodPanel = methodPanel(messages, cash, mpesa);
+        phonePanel = phonePanel(messages, phone);
         start = CustomerShell.action(messages.text("pay.start"), true, () -> {
             var selected = selectedMethod();
             var number = selected == Payment.Method.MPESA ? Payment.kenyanPhone(phone.getText()) : null;
@@ -95,15 +104,9 @@ public final class PaymentDialog extends Dialog<Void> {
         cancel = CustomerShell.action(messages.text("pay.cancel"), false, () -> perform(() -> checkout.cancel(current.attempt()), false));
         cancel.setId("payment-cancel");
         var actions = new FlowPane(8, 8, start, cancel, retry);
-        var body = new VBox(10, title, FoodCard.label(context, "catalog-muted"), balance, status, notice,
-                choices, phone, mpesaAmounts, actions, receipt);
-        body.getStyleClass().add("assistance-body");
-        var scroll = new ScrollPane(body);
-        scroll.getStyleClass().add("payment-scroll");
-        scroll.setFitToWidth(true);
-        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-        scroll.setPrefViewportHeight(Math.min(400, Math.max(225, owner.getHeight() - 145)));
-        pane.setContent(scroll);
+        var body = new VBox(12, title, FoodCard.label(context, "catalog-muted"), balance,
+                methodPanel, mpesaAmounts, phonePanel, status, recovery, notice, receipt);
+        pane.setContent(paymentLayout(body, actions, owner));
 
         poll = new Timeline(new KeyFrame(Duration.seconds(4), event -> perform(checkout::refresh, true)));
         poll.setCycleCount(Timeline.INDEFINITE);
@@ -245,13 +248,13 @@ public final class PaymentDialog extends Dialog<Void> {
         var selected = selectedMethod();
         boolean mobile = selected == Payment.Method.MPESA;
         start.setText(messages.text(mobile ? "pay.sendMpesa" : "pay.start"));
-        show(cash, selectable);
-        show(mpesa, selectable);
-        show(phone, selectable && mobile);
+        show(methodPanel, selectable);
+        show(phonePanel, selectable && mobile);
         show(mpesaAmounts, selectable && mobile);
+        show(balance, !selectable || !mobile);
         if (selectable && mobile) {
             long bill = current.balance().outstanding();
-            mpesaAmounts.setText(mpesaTotals(bill, Payment.mpesaCharge(bill), messages, locale));
+            setMpesaAmounts(mpesaAmounts, bill, Payment.mpesaCharge(bill), messages, locale);
         }
         show(start, selectable);
         cash.setDisable(busy || current == null || !current.balance().canStart(Payment.Method.CASH));
@@ -261,13 +264,58 @@ public final class PaymentDialog extends Dialog<Void> {
         start.setDisable(busy || current == null || selected == null || !current.balance().canStart(selected)
                 || mobile && Payment.kenyanPhone(phone.getText()) == null);
         cancel.setDisable(busy || needsRefresh);
-        show(retry, needsRefresh);
+        boolean mobilePending = pending && attempt.method() == Payment.Method.MPESA;
+        recovery.setText(mobilePending ? messages.text("pay.mpesaRecovery") : "");
+        show(retry, needsRefresh || mobilePending);
         retry.setDisable(busy);
     }
 
     private static void show(javafx.scene.Node node, boolean visible) {
         node.setVisible(visible);
         node.setManaged(visible);
+    }
+
+    static BorderPane paymentLayout(VBox body, FlowPane actions, Window owner) {
+        body.getStyleClass().add("assistance-body");
+        actions.getStyleClass().add("payment-actions");
+        var scroll = new ScrollPane(body);
+        scroll.getStyleClass().add("payment-scroll");
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setPrefViewportHeight(Math.min(465, Math.max(150, owner.getHeight() - 235)));
+        var layout = new BorderPane(scroll);
+        layout.setBottom(actions);
+        return layout;
+    }
+
+    static VBox methodPanel(Messages messages, RadioButton cash, RadioButton mpesa) {
+        for (var method : java.util.List.of(cash, mpesa)) {
+            method.setWrapText(true);
+            method.getStyleClass().add("payment-method");
+        }
+        return new VBox(6, FoodCard.label(messages.text("pay.chooseMethod"), "payment-field-label"),
+                new FlowPane(8, 6, cash, mpesa));
+    }
+
+    static VBox phonePanel(Messages messages, TextField phone) {
+        phone.setNodeOrientation(javafx.geometry.NodeOrientation.LEFT_TO_RIGHT);
+        var label = FoodCard.label(messages.text("pay.phone"), "payment-field-label");
+        label.setLabelFor(phone);
+        return new VBox(5, label, phone);
+    }
+
+    static Label paymentMessage(String style) {
+        var label = FoodCard.label("", style);
+        label.visibleProperty().bind(label.textProperty().isNotEmpty());
+        label.managedProperty().bind(label.visibleProperty());
+        return label;
+    }
+
+    static void setMpesaAmounts(VBox amounts, long bill, long charge, Messages messages, Locale locale) {
+        amounts.getChildren().setAll(
+                FoodCard.label(messages.text("pay.payable") + "  " + money(bill, locale), "dish-description"),
+                FoodCard.label(messages.text("pay.roundingAdjustment") + "  " + money(charge - bill, locale), "dish-description"),
+                FoodCard.label(messages.text("pay.mpesaCharge") + "  " + money(charge, locale), "payment-charge"));
     }
 
     static String mpesaTotals(long bill, long charge, Messages messages, Locale locale) {

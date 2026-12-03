@@ -948,6 +948,42 @@
     -fx-background-insets: 0;
 }
 
+.payment-dialog .payment-bill, .payment-dialog .payment-amounts {
+    -fx-background-color: #f4e7ca;
+    -fx-background-radius: 8;
+    -fx-padding: 9 12;
+}
+.payment-dialog .payment-bill, .payment-dialog .payment-charge {
+    -fx-text-fill: -rr-forest-green;
+    -fx-font-size: 19px;
+    -fx-font-weight: bold;
+}
+.payment-dialog .payment-field-label, .payment-dialog .payment-method {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+}
+.payment-dialog .payment-method {
+    -fx-min-height: 40;
+    -fx-padding: 7 12;
+    -fx-background-color: #fffaf0;
+    -fx-background-radius: 7;
+    -fx-border-color: #d7c49d;
+    -fx-border-radius: 7;
+}
+.payment-dialog .payment-method:selected { -fx-background-color: #f2e2bc; }
+.payment-dialog .payment-method:focused { -fx-border-color: -rr-forest-green; }
+.payment-dialog .text-field { -fx-min-height: 40; -fx-font-size: 16px; }
+.payment-dialog .payment-status {
+    -fx-background-color: #f3ebd8;
+    -fx-background-radius: 7;
+    -fx-padding: 8 11;
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+}
+.payment-dialog .payment-guidance { -fx-font-size: 15px; }
+.payment-dialog .payment-actions { -fx-padding: 8 18; }
+.payment-dialog .payment-actions .button { -fx-font-size: 16px; -fx-min-height: 40; }
+
 .catalog-rail .catalog-category:hover, .catalog-rail .catalog-home:hover {
     -fx-background-color: #215c42;
     -fx-text-fill: #fffaf1;
