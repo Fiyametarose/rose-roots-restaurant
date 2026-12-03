@@ -319,6 +319,7 @@ public final class PaymentDialog extends Dialog<Void> {
 
         method.setAccessibleText(method.getText() + ". " + hint);
         method.setGraphic(graphic);
+        method.setPickOnBounds(true);
         method.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
         method.setAlignment(javafx.geometry.Pos.CENTER);
         method.setMinWidth(0);
