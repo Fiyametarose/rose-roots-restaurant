@@ -958,20 +958,42 @@
     -fx-font-size: 19px;
     -fx-font-weight: bold;
 }
-.payment-dialog .payment-field-label, .payment-dialog .payment-method {
+.payment-dialog .payment-field-label {
     -fx-font-size: 16px;
     -fx-font-weight: bold;
 }
 .payment-dialog .payment-method {
-    -fx-min-height: 40;
-    -fx-padding: 7 12;
+    -fx-min-height: 104;
+    -fx-padding: 10 12;
     -fx-background-color: #fffaf0;
-    -fx-background-radius: 7;
+    -fx-background-radius: 12;
     -fx-border-color: #d7c49d;
-    -fx-border-radius: 7;
+    -fx-border-width: 2;
+    -fx-border-radius: 12;
+    -fx-cursor: hand;
 }
-.payment-dialog .payment-method:selected { -fx-background-color: #f2e2bc; }
-.payment-dialog .payment-method:focused { -fx-border-color: -rr-forest-green; }
+.payment-dialog .payment-method > .radio,
+.payment-dialog .payment-method > .radio > .dot {
+    -fx-padding: 0;
+    -fx-background-color: transparent;
+}
+.payment-dialog .payment-method:selected {
+    -fx-background-color: #f0f4e8;
+    -fx-border-color: -rr-forest-green;
+}
+.payment-dialog .payment-method:hover { -fx-background-color: #f4ebd7; }
+.payment-dialog .payment-method:focused { -fx-effect: dropshadow(gaussian, #b49149, 4, 0.55, 0, 0); }
+.payment-dialog .payment-method-icon { -fx-stroke: #876222; -fx-stroke-width: 2; }
+.payment-dialog .payment-method:selected .payment-method-icon { -fx-stroke: -rr-forest-green; }
+.payment-dialog .payment-method-title { -fx-font-size: 20px; -fx-font-weight: bold; }
+.payment-dialog .payment-method:selected .payment-method-title { -fx-text-fill: -rr-forest-green; }
+.payment-dialog .payment-method-hint { -fx-font-size: 14px; -fx-text-fill: #45564c; }
+.payment-dialog .payment-method-check {
+    -fx-background-color: -rr-forest-green;
+    -fx-background-radius: 20;
+    -fx-padding: 5;
+}
+.payment-dialog .payment-method-check .interface-icon { -fx-stroke: white; -fx-stroke-width: 2; }
 .payment-dialog .text-field { -fx-min-height: 40; -fx-font-size: 16px; }
 .payment-dialog .payment-status {
     -fx-background-color: #f3ebd8;

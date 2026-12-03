@@ -289,12 +289,45 @@ public final class PaymentDialog extends Dialog<Void> {
     }
 
     static VBox methodPanel(Messages messages, RadioButton cash, RadioButton mpesa) {
-        for (var method : java.util.List.of(cash, mpesa)) {
-            method.setWrapText(true);
-            method.getStyleClass().add("payment-method");
-        }
-        return new VBox(6, FoodCard.label(messages.text("pay.chooseMethod"), "payment-field-label"),
-                new FlowPane(8, 6, cash, mpesa));
+        var cards = new javafx.scene.layout.HBox(10, mpesa, cash);
+        var cardWidth = javafx.beans.binding.Bindings.max(90, cards.widthProperty().subtract(10).divide(2).subtract(28));
+        styleMethodCard(mpesa, InterfaceIcon.Kind.PHONE, messages.text("pay.mpesaCardHint"), cardWidth);
+        styleMethodCard(cash, InterfaceIcon.Kind.COINS, messages.text("pay.cashCardHint"), cardWidth);
+        cards.setFillHeight(true);
+        return new VBox(7, FoodCard.label(messages.text("pay.chooseMethod"), "payment-field-label"), cards);
+    }
+
+    private static void styleMethodCard(RadioButton method, InterfaceIcon.Kind symbol, String hint,
+                                        javafx.beans.value.ObservableNumberValue width) {
+        var icon = new InterfaceIcon(symbol);
+        icon.getStyleClass().add("payment-method-icon");
+        var title = FoodCard.label(method.getText(), "payment-method-title");
+        var description = FoodCard.label(hint, "payment-method-hint");
+        title.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
+        description.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
+        var copy = new VBox(5, icon, title, description);
+        copy.setAlignment(javafx.geometry.Pos.CENTER);
+        var mark = new javafx.scene.layout.StackPane(new InterfaceIcon(InterfaceIcon.Kind.CHECK));
+        mark.getStyleClass().add("payment-method-check");
+        mark.setMaxSize(javafx.scene.layout.Region.USE_PREF_SIZE, javafx.scene.layout.Region.USE_PREF_SIZE);
+        mark.visibleProperty().bind(method.selectedProperty());
+        var graphic = new javafx.scene.layout.StackPane(copy, mark);
+        javafx.scene.layout.StackPane.setAlignment(mark, javafx.geometry.Pos.TOP_RIGHT);
+        graphic.minWidthProperty().bind(width);
+        graphic.prefWidthProperty().bind(width);
+        graphic.setMouseTransparent(true);
+
+        method.setAccessibleText(method.getText() + ". " + hint);
+        method.setGraphic(graphic);
+        method.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+        method.setAlignment(javafx.geometry.Pos.CENTER);
+        method.setMinWidth(0);
+        method.setPrefWidth(0);
+        method.setMaxWidth(Double.MAX_VALUE);
+        method.setPrefHeight(118);
+        method.setMaxHeight(118);
+        javafx.scene.layout.HBox.setHgrow(method, javafx.scene.layout.Priority.ALWAYS);
+        method.getStyleClass().add("payment-method");
     }
 
     static VBox phonePanel(Messages messages, TextField phone) {

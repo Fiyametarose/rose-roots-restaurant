@@ -8,7 +8,7 @@ import javafx.scene.shape.StrokeLineCap;
 import javafx.scene.shape.StrokeLineJoin;
 
 public final class InterfaceIcon extends Path {
-    public enum Kind { STARTER, MAIN, DESSERT, DRINK, SEARCH, LEAF, GLOBE, CART, BACK, HOME, ORDERS, CUTLERY, NAPKINS, HELP, EDIT }
+    public enum Kind { STARTER, MAIN, DESSERT, DRINK, SEARCH, LEAF, GLOBE, CART, BACK, HOME, ORDERS, CUTLERY, NAPKINS, HELP, EDIT, PHONE, COINS, CHECK }
 
     public InterfaceIcon(Kind kind) {
         getStyleClass().addAll("interface-icon", "icon-" + kind.name().toLowerCase(java.util.Locale.ROOT));
@@ -77,6 +77,20 @@ public final class InterfaceIcon extends Path {
                 move(10, 8); curve(13, 6, 15, 9); curve(16, 11, 12, 12);
                 line(12, 12, 12, 13);
                 line(12, 15, 12.1, 15);
+            }
+            case CHECK -> line(2, 7, 6, 11, 13, 3);
+            case PHONE -> {
+                line(7, 2, 17, 2, 17, 22, 7, 22, 7, 2);
+                line(10, 19, 14, 19);
+            }
+            case COINS -> {
+                move(10, 6); curve(10, 2, 16, 2); curve(22, 2, 22, 6);
+                curve(22, 9, 16, 9); curve(10, 9, 10, 6);
+                move(22, 6); line(22, 14, 22, 16); curve(20, 19, 13, 19);
+                move(22, 11); curve(20, 14, 14, 14);
+                move(2, 13); curve(2, 10, 8, 10); curve(14, 10, 14, 13);
+                curve(14, 16, 8, 16); curve(2, 16, 2, 13);
+                line(2, 13, 2, 19); curve(2, 22, 8, 22); curve(14, 22, 14, 19); line(14, 19, 14, 13);
             }
             case EDIT -> {
                 line(4, 21, 6, 15, 17, 4, 21, 8, 10, 19, 4, 21);
