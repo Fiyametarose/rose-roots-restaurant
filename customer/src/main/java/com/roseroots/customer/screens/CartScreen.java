@@ -239,7 +239,7 @@ public final class CartScreen extends StackPane {
         refreshEstimate();
     }
 
-    private HBox itemRow(CartDraft.Line line) {
+    private VBox itemRow(CartDraft.Line line) {
         var dish = line.dish();
         var photo = new MenuPhoto(line.item().image(), messages.text("catalog.noPhoto"), 110);
         photo.setMinWidth(104);
@@ -248,16 +248,22 @@ public final class CartScreen extends StackPane {
         var quote = confirmation == null || confirmation.hasIngredientConflict() ? null : confirmation.quote();
         var price = quote == null ? null : quote.lines().stream()
                 .filter(value -> value.clientLineId().equals(line.id())).findFirst().orElse(null);
-        var details = new VBox(5, valueRow(line.item().name().in(state.locale()),
-                price == null ? money(dish.total()) : minor(price.extendedMinor()), "cart-line-heading"),
-                valueRow(messages.text("cart.baseUnit"),
-                        price == null ? money(line.item().price()) : minor(price.baseUnitMinor()), null));
+        var total = FoodCard.label(price == null ? money(dish.total()) : minor(price.extendedMinor()), "cart-line-price");
+        var heading = new VBox(6, FoodCard.label(line.item().name().in(state.locale()), "cart-line-heading"), total);
+        heading.setMinWidth(0);
+        HBox.setHgrow(heading, Priority.ALWAYS);
+        var header = new HBox(11, photo, heading);
+        header.setAlignment(Pos.CENTER_LEFT);
+        var details = new VBox(6);
+        if (line.quantity() > 1) {
+            details.getChildren().add(valueRow(messages.text("cart.baseUnit"),
+                    price == null ? money(line.item().price()) : minor(price.baseUnitMinor()), null));
+        }
         if (confirmation != null) {
             details.getChildren().add(valueRow(messages.text("confirm.quantity"), Integer.toString(line.quantity()), null));
             if (showsPackaging()) details.getChildren().add(FoodCard.label(
                     MenuText.packaging(messages, state.locale(), line.quantity(), line.packagedQuantity()), "dish-description"));
         }
-        HBox.setHgrow(details, Priority.ALWAYS);
         for (var group : line.item().customizationGroups()) {
             for (var option : group.choices()) {
                 if (dish.selections().getOrDefault(group.id(), java.util.Set.of()).contains(option.id())) {
@@ -280,15 +286,19 @@ public final class CartScreen extends StackPane {
         if (!dish.instructions().isBlank()) {
             details.getChildren().add(FoodCard.label(messages.text("cart.preparationNotes") + ": " + dish.instructions(), "dish-description"));
         }
-        var status = dish.item().safety().status();
-        if (status != null) details.getChildren().add(FoodCard.label(
-                messages.text("catalog.safety." + status.name()), "dish-description"));
+        var knownAllergens = Stream.concat(line.item().safety().contains().stream(),
+                        dish.choices().stream().flatMap(choice -> choice.contains().stream()))
+                .distinct().sorted().map(value -> MenuText.label(messages, value)).collect(Collectors.joining(", "));
+        if (!knownAllergens.isEmpty()) {
+            details.getChildren().add(FoodCard.label(messages.text("catalog.contains") + ": " + knownAllergens,
+                    "dish-allergen-warning"));
+        }
         var review = review(line);
         var safety = reviewWarning(dish, review);
         if (!safety.isBlank()) details.getChildren().add(FoodCard.label(safety, "customization-warning"));
         if (confirmation == null) addEditActions(details, line);
-        var row = new HBox(10, photo, details);
-        row.setAlignment(Pos.TOP_LEFT);
+        var row = new VBox(9, header);
+        if (!details.getChildren().isEmpty()) row.getChildren().add(details);
         row.getStyleClass().addAll("dish-information", "cart-line");
         return row;
     }
@@ -318,8 +328,8 @@ public final class CartScreen extends StackPane {
             refresh();
         });
         remove.setId("cart-remove");
-        details.getChildren().add(new FlowPane(7, 5, editButton, remove, minus,
-                FoodCard.label(Integer.toString(line.quantity()), "dish-section-heading"), plus));
+        details.getChildren().add(new FlowPane(8, 6, editButton, remove, new HBox(6, minus,
+                FoodCard.label(Integer.toString(line.quantity()), "dish-section-heading"), plus)));
     }
 
     private void initialQuote() {

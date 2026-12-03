@@ -117,7 +117,7 @@ final class WaiterOrders extends VBox {
 
         Card() {
             super(5);
-            getStyleClass().add("ticket");
+            getStyleClass().addAll("ticket", "waiter-order-card");
             details.getStyleClass().add("waiter-item-details");
             details.setAnimated(false);
             details.setExpanded(false);

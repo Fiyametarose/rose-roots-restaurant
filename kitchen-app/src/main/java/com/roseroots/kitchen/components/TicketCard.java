@@ -246,16 +246,12 @@ public final class TicketCard extends VBox {
 
     private static VBox itemRow(Item item, int quantity, Status lane, boolean packaging, Consumer<Item> advance) {
         Label name = label(quantity + " × " + item.name(), "item-name");
-        name.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(name, Priority.ALWAYS);
-        HBox row = new HBox(5, name);
-        row.setAlignment(Pos.CENTER_LEFT);
         String preparation = lane.label;
         if (lane == Status.RECEIVED && item.server() != null) {
             if (!item.server().cleared()) preparation = "Allergy hold";
             else if (item.server().chefName() != null) preparation = "Claimed by " + item.server().chefName();
         }
-        VBox details = new VBox(2, row, label((item.station() == null ? "Station unavailable" : item.station().label)
+        VBox details = new VBox(4, name, label((item.station() == null ? "Station unavailable" : item.station().label)
                 + "  ·  " + preparation, "metadata"));
         if (packaging) {
             String context = quantity != item.quantity() ? "Whole line (" + item.quantity() + "): " : "";
@@ -279,7 +275,8 @@ public final class TicketCard extends VBox {
             button.setAccessibleText(action + ": " + item.name());
             button.getStyleClass().addAll("item-action", item.status() == Status.RECEIVED ? "item-start" : "item-ready");
             button.setOnAction(event -> advance.accept(item));
-            row.getChildren().add(button);
+            button.setWrapText(true);
+            details.getChildren().add(button);
         }
         if (item.server() != null && !item.server().cleared()) {
             details.getChildren().add(label("DECLINED".equals(item.server().allergyReviewStatus())

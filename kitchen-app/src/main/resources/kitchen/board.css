@@ -62,8 +62,8 @@
 .delayed { -fx-background-color: #f4d689; -fx-text-fill: #512f04; }
 .metadata, .item-note, .empty { -fx-text-fill: #45564c; -fx-font-size: 12px; }
 .item-row { -fx-border-width: 1 0 0; -fx-border-color: #eee5d4; -fx-padding: 4 0 0; }
-.item-name { -fx-font-size: 17px; -fx-font-weight: bold; }
-.allergen { -fx-font-size: 17px; -fx-text-fill: #822a25; -fx-font-weight: bold; }
+.item-name { -fx-font-size: 20px; -fx-font-weight: bold; }
+.allergen { -fx-font-size: 18px; -fx-text-fill: #822a25; -fx-font-weight: bold; }
 .start, .mark-ready, .item-action { -fx-font-weight: bold; -fx-background-radius: 5; -fx-padding: 5 8; }
 .start { -fx-background-color: forest; -fx-text-fill: white; }
 .mark-ready { -fx-background-color: gold; -fx-text-fill: ink; }
@@ -110,8 +110,8 @@
 .summary-caption { -fx-font-size: 11px; -fx-text-fill: ivory; }
 .lane { -fx-border-color: #ded3b8; -fx-border-radius: 10; }
 .lane-title { -fx-font-size: 24px; }
-.elapsed { -fx-font-size: 11px; }
-.customer-note { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #5d4017; }
+.elapsed { -fx-font-size: 15px; }
+.customer-note { -fx-font-size: 16px; -fx-font-weight: bold; -fx-text-fill: #5d4017; }
 .allergen { -fx-background-color: #f9e8df; -fx-background-radius: 4; -fx-padding: 1 4; }
 .item-action { -fx-padding: 3 7; }
 
@@ -130,7 +130,7 @@
     -fx-spacing: 4;
     -fx-border-width: 1;
 }
-.detail-item .item-name { -fx-font-size: 17px; }
+.detail-item .item-name { -fx-font-size: 20px; }
 .detail-item .item-action { -fx-font-size: 16px; }
 .detail-item .item-start { -fx-background-color: forest; -fx-text-fill: ivory; }
 .detail-item .item-ready { -fx-background-color: gold; -fx-text-fill: ink; }
@@ -141,7 +141,7 @@
     -fx-background-color: #f1ead6;
     -fx-background-radius: 5;
     -fx-font-family: "Segoe UI";
-    -fx-font-size: 13px;
+    -fx-font-size: 15px;
     -fx-padding: 5 8;
 }
 .waiter-item-details > .content {
@@ -195,6 +195,7 @@
 .connection-state { -fx-font-size: 12px; }
 
 .staff-navigation-button.button {
+    -fx-font-size: 16px;
     -fx-background-color: forest;
     -fx-background-radius: 4;
     -fx-border-color: transparent;
@@ -210,8 +211,8 @@
 .staff-identity, .staff-field { -fx-font-weight: bold; }
 .staff-error { -fx-text-fill: #8e2727; }
 
-.chef-ticket .ticket-id, .chef-ticket .destination, .chef-ticket .item-name { -fx-font-size: 18px; }
-.chef-ticket .metadata { -fx-font-size: 14px; }
+.ticket-id { -fx-font-size: 16px; }
+.chef-ticket .metadata, .item-note, .waiter-order-card .metadata { -fx-font-size: 15px; }
 .staff-identity, .staff-duty { -fx-font-size: 16px; }
 .prep-audit-entry { -fx-font-size: 14px; }
 

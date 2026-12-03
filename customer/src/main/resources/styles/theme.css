@@ -548,15 +548,15 @@
     -fx-text-fill: -rr-forest-green;
 }
 
-.food-price { -fx-font-size: 17px; }
+.food-price { -fx-font-size: 19px; }
 .dish-price { -fx-font-size: 23px; }
 
 .food-summary, .dish-description {
     -fx-text-fill: -catalog-ink;
 }
 
-.food-summary { -fx-font-size: 14px; -fx-line-spacing: 1px; }
-.dish-description { -fx-font-size: 15px; }
+.food-summary { -fx-font-size: 16px; -fx-line-spacing: 1px; }
+.dish-description { -fx-font-size: 16px; }
 
 .food-tag, .food-highlight, .food-available, .food-unavailable, .food-details-action {
     -fx-padding: 3 7;
@@ -699,8 +699,8 @@
 .advanced-filter-panel .filter-group-label { -fx-font-size: 14px; }
 
 .food-card-body { -fx-padding: 9 12 10; }
-.food-tag, .food-highlight { -fx-font-size: 12px; }
-.dish-add-draft { -fx-min-height: 49; -fx-font-size: 15px; }
+.food-tag, .food-highlight { -fx-font-size: 14px; }
+.dish-add-draft { -fx-min-height: 49; -fx-font-size: 17px; }
 .dish-allergen-warning {
     -fx-text-fill: #71291f;
     -fx-font-weight: bold;
@@ -720,8 +720,11 @@
     -fx-font-size: 16px;
 }
 .cart-line {
-    -fx-padding: 10;
+    -fx-padding: 11;
 }
+.cart-line-price { -fx-font-size: 19px; -fx-font-weight: bold; -fx-text-fill: -rr-forest-green; }
+.cart-line .button { -fx-font-size: 16px; }
+.dish-information .dish-section-heading { -fx-font-size: 18px; }
 .cart-line-heading, .cart-summary-heading {
     -fx-font-family: "Georgia";
     -fx-font-size: 20px;
@@ -840,7 +843,7 @@
 .orders-stage {
     -fx-background-radius: 15;
     -fx-padding: 5 11;
-    -fx-font-size: 12px;
+    -fx-font-size: 16px;
     -fx-font-weight: bold;
 }
 .orders-stage-active { -fx-background-color: #f6dfaa; -fx-text-fill: #402d12; }
