@@ -106,6 +106,7 @@ public final class TakeawayPaymentDialog {
         var start = CustomerShell.action(messages.text("takeaway.requestCash"), true, () -> {});
         var cancel = CustomerShell.action(messages.text("takeaway.cancelCash"), false, () -> {});
         var finish = CustomerShell.action(messages.text("takeaway.finish"), true, () -> {});
+        var refreshButton = CustomerShell.action(messages.text("pay.refresh"), false, () -> {});
         var next = CustomerShell.action(messages.text("session.newCustomer"), true, () -> {});
         var pickup = FoodCard.label("", "dish-name");
         pickup.visibleProperty().bind(pickup.textProperty().isNotEmpty());
@@ -210,6 +211,9 @@ public final class TakeawayPaymentDialog {
                 if ("PENDING".equals(state) && !snapshot.get("cashCaptured").getAsBoolean()
                         && !snapshot.get("cancellationRequested").getAsBoolean()) {
                     actions.getChildren().add(cancel);
+                }
+                if ("PENDING".equals(state)) {
+                    actions.getChildren().add(refreshButton);
                 } else if ("CANCELLED".equals(state) || "FAILED".equals(state)) {
                     actions.getChildren().add(next);
                 }
@@ -232,7 +236,11 @@ public final class TakeawayPaymentDialog {
                             || code.equals("MPESA_WHOLE_SHILLINGS_REQUIRED") || code.equals("BAD_REQUEST")
                             || code.equals("QUOTE_EXPIRED") || code.equals("PRICE_CHANGED"));
                     if (rejected) awaitingCheckout[0] = false;
-                    actions.setDisable(awaitingCheckout[0]);
+                    if (awaitingCheckout[0]) {
+                        actions.getChildren().setAll(refreshButton);
+                    } else if (rejected) {
+                        actions.getChildren().setAll(start);
+                    }
                     boolean mobileUnresolved = awaitingCheckout[0] && mpesa.isSelected()
                             || data[0] != null && checkoutMethod(data[0]) == Payment.Method.MPESA
                             && "PENDING".equals(data[0].get("status").getAsString());
@@ -317,7 +325,7 @@ public final class TakeawayPaymentDialog {
                 }));
             } else refresh.accept(service.releaseTakeaway(session));
         });
-        var poll = new Timeline(new KeyFrame(Duration.seconds(3), event -> {
+        Runnable refreshPayment = () -> {
             if (busy[0] || receiptButton.isDisabled()) return;
             var snapshot = data[0];
             if (snapshot != null && checkoutMethod(snapshot) == Payment.Method.MPESA
@@ -327,7 +335,9 @@ public final class TakeawayPaymentDialog {
             } else if (snapshot != null || awaitingCheckout[0]) {
                 refresh.accept(service.takeawayCheckout(session));
             }
-        }));
+        };
+        refreshButton.setOnAction(event -> refreshPayment.run());
+        var poll = new Timeline(new KeyFrame(Duration.seconds(3), event -> refreshPayment.run()));
         poll.setCycleCount(Timeline.INDEFINITE);
         dialog.setOnHidden(event -> {
             poll.stop();

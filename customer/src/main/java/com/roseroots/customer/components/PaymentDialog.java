@@ -346,6 +346,11 @@ public final class PaymentDialog extends Dialog<Void> {
     }
 
     static void setMpesaAmounts(VBox amounts, long bill, long charge, Messages messages, Locale locale) {
+        if (bill == charge) {
+            amounts.getChildren().setAll(FoodCard.label(messages.text("cart.total") + "  " + money(charge, locale),
+                    "payment-charge"));
+            return;
+        }
         amounts.getChildren().setAll(
                 FoodCard.label(messages.text("pay.payable") + "  " + money(bill, locale), "dish-description"),
                 FoodCard.label(messages.text("pay.roundingAdjustment") + "  " + money(charge - bill, locale), "dish-description"),
