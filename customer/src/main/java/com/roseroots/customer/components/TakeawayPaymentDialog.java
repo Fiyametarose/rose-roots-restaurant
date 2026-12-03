@@ -144,7 +144,7 @@ public final class TakeawayPaymentDialog {
             if (data[0] == null) {
                 long bill = quote.totals().totalMinor();
                 if (mpesa.isSelected()) {
-                    PaymentDialog.setMpesaAmounts(mpesaAmounts, bill, Payment.mpesaCharge(bill), messages, customer.locale());
+                    PaymentDialog.setMpesaAmount(mpesaAmounts, Payment.mpesaCharge(bill), messages, customer.locale());
                 }
                 status.setText(mpesa.isSelected() ? "" : messages.text("takeaway.payInstruction"));
             }
