@@ -1,32 +1,23 @@
 # Contributing to Rose & Roots
 
-Install Git and a Java 21 JDK. Use the repository's Gradle wrapper. Docker with PostgreSQL 17 and a Windows desktop are needed for the connected Windows verification path.
+Use Git, a Java 21 JDK, and the checked-in Gradle wrapper. Connected verification uses Windows, trusted HTTPS, and disposable PostgreSQL 17. [Development and verification](docs/development.md)
 
-```powershell
+~~~powershell
 git clone https://github.com/Fiyametarose/rose-roots-restaurant.git
 cd rose-roots-restaurant
-git switch -c feature/integration --track origin/feature/integration
-git switch -c <topic-branch>
+git switch main
+git pull --ff-only
+git switch -c your-topic-branch
 .\gradlew.bat build
-```
-
-If the integration branch already exists locally, switch to it and use `git pull --ff-only` before creating the topic branch. Use the [development guide](docs/development.md) to test one module or to add disposable PostgreSQL coverage.
-
-## Coordinate before changing shared behavior
-
-| Area | Review contact |
-| --- | --- |
-| Customer JavaFX and client state | Customer module reviewer, to be confirmed |
-| Kitchen and Manager JavaFX | Staff application reviewer, to be confirmed |
-| Spring Boot, database and contracts | Backend reviewer, to be confirmed |
-
-Coordinate REST DTOs, API changes, migrations and shared resources with all affected reviewers. Keep accepted-order snapshots and existing migrations compatible. Add tests for changed behavior in the owning module. Verify connected behavior with disposable records and report skipped integration or packaged desktop checks explicitly.
+~~~
 
 ## Submit a reviewable change
 
-1. Keep the branch focused on one engineering outcome. Use concise action-oriented commit subjects such as “Preserve Customer launcher name after module move.”
-2. Bring updated integration changes into your topic branch before review. Resolve conflicts by preserving both branches' required behavior and rerun the affected tests. When a file was moved, carry edits into the new path and check that the old path does not reappear.
-3. Open the pull request against `feature/integration`. Describe the reason, changed modules, contract or migration impact, commands and test results, and remaining limitations.
-4. Reviewers should check behavior, security boundaries, migrations, launcher and resource paths, and whether the evidence supports the claimed outcome.
+1. Keep each pull request focused. Describe the behavior, affected modules, test commands, and checks that remain open.
+2. Coordinate shared API changes and migrations with reviewers of the Customer, staff, and backend modules. Keep accepted order snapshots and migration history compatible.
+3. Run the affected tests. Use disposable records and separate named profiles for connected checks. Report PostgreSQL skips, fixture-based payment checks, and physical Windows checks accurately.
+4. Open the pull request against `main`. Reviewers should check behavior, authorization, migrations, launchers, and whether the reported evidence supports the change.
 
-Keep passwords, token files, recovery codes, database dumps, private keys and workstation or IDE settings out of commits. Keep build outputs untracked. Use a disposable database and separate test profiles throughout development. The persistent restaurant installation requires an authorized maintenance procedure.
+Keep credentials, recovery codes, private keys, database dumps, local profiles, and build outputs out of commits. Use the authorized maintenance procedure for the persistent restaurant installation. [Windows deployment guide](docs/showcase-windows.md)
+
+Author attribution follows the [repository history](https://github.com/Fiyametarose/rose-roots-restaurant/commits/main/) and [contributors graph](https://github.com/Fiyametarose/rose-roots-restaurant/graphs/contributors). Preserve existing attribution when moving or revising project material.

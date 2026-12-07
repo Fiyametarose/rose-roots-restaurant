@@ -7,7 +7,7 @@ flowchart LR
     API <-->|"Transactions via JDBC and JPA"| DB[("PostgreSQL 17")]
 ```
 
-Both desktop applications connect to one backend. PostgreSQL owns the restaurant state. Clients never connect directly to the database.
+Both desktop applications connect to one backend over HTTPS. The standalone pickup display polls a read-only public endpoint. PostgreSQL holds authoritative restaurant state, and desktop clients access it through the API.
 
 ## Code map
 
@@ -24,15 +24,27 @@ The desktop projects share JavaFX dependency configuration in `gradle/javafx-des
 - **Identity.** A provisioned Customer terminal uses a revocable bearer credential scoped to its restaurant and terminal. Visits and receipts are scoped server-side. A shared Kitchen workstation has restricted board access. Personal staff sessions authorize role-specific mutations. Manager uses the existing protected session and CSRF checks.
 - **Order.** The server validates availability, selected options and allergens, calculates a price quote and accepts the order transactionally with price and preparation snapshots. Submission retries are idempotent. Eligible accepted-item amendments use versions and preserve history and unaffected snapshots.
 - **Prepare and serve.** A qualified on-duty Chef claims items and advances RECEIVED → PREPARING → READY. Allergy review and station restrictions are enforced server-side. The Waiter explicitly records SERVED or COLLECTED. Supervisors manage audited priority changes and reassignment.
-- **Settle.** A visit can include multiple order rounds. The bill and its version govern cash attempts. Verified staff confirmation produces an immutable receipt. Recovery is visit-scoped or authorized for one receipt by a Manager.
-- **Review.** Actual handoff establishes eligibility. Dish, order and restaurant feedback are persisted independently under their applicable rules. Kitchen sees relevant food feedback and Managers see authorized reporting and follow-up.
+- **Settle.** A visit can include multiple order rounds. The bill and its version govern payment attempts. Authorized staff confirm cash. Optional Daraja sandbox attempts reconcile provider status before settlement. Verified settlement produces an immutable receipt. Cash receipt recovery is visit-scoped or authorized for one receipt by a Manager.
+- **Review.** Actual handoff establishes eligibility. Dish and restaurant feedback are persisted under their applicable rules. Kitchen sees relevant food feedback and Managers see authorized reporting and follow-up.
 
-Clients refresh authoritative state through HTTPS REST polling. Screens reconcile versions on refresh and reconnect after a transient failure. PostgreSQL supplies durable state across restarts. Flyway applies versioned migrations on startup through V26. Add schema changes as reviewed migrations and rehearse upgrades with restored or disposable data.
+Clients refresh authoritative state through HTTPS REST polling. Screens reconcile versions on refresh and reconnect after a transient failure. PostgreSQL supplies durable state across restarts. Flyway applies versioned migrations on startup through V43. Add schema changes as reviewed migrations and rehearse upgrades with restored or disposable data.
 
 Read the [documentation index](README.md) for wire contracts, focused workflow guides and historical decisions.
 
-## Maintenance notes for reviewers
+## Order and settlement workflows
 
-The former root Customer project made the repository name misleading and hid a real module boundary. The move preserves Java packages, JPMS module names, Customer distribution names and the resources inside each JAR. The Customer test task still reads the shared OpenAPI fixture from the repository root and tracks it as an input. The catalog importer now defaults to the integrated Customer project, with an explicit override for a separate source tree.
+~~~mermaid
+flowchart TD
+    quote["Server-priced quote and allergy checks"] --> mode{"Service type"}
+    mode -->|"Dine-in"| tableOrder["Accept order and prepare eligible portions"]
+    tableOrder --> serve["Waiter records service of ready portions"]
+    serve --> bill["Settle after service and resolved Chef decisions"]
+    bill --> finish["Customer finishes after Assistance is resolved"]
+    mode -->|"Payment-first takeaway"| checkout["Hold checkout pending verified settlement"]
+    checkout --> admit["Admit paid order to the kitchen queue"]
+    admit --> prepare["Submitted, Preparing, then Ready to Collect"]
+    prepare --> collect["Waiter verifies private pickup proof and records collection"]
+    collect --> clear["Remove reference from the public display"]
+~~~
 
-Several classes warrant close review as their workflows grow. `OrderingService` coordinates transactional visit, order and item state. `SpringBootKitchenService` combines request transport, reconciliation and staff session state. `CartScreen` and `OrdersScreen` coordinate asynchronous JavaFX state and rendering. `CatalogWorkspace` composes related catalog operations. Their names identify the owning domains, and moving or splitting them is outside this layout change. Keep contract changes and business logic refactors in dedicated pull requests.
+The customer may release a paid takeaway terminal while the accepted pickup is still active. Collection remains a separately recorded staff action. Dine-in terminal closure follows the customer's Finish action once the visit is eligible.
