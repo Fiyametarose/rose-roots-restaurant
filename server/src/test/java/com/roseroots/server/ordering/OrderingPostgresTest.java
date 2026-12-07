@@ -1777,10 +1777,18 @@ class OrderingPostgresTest {
                     HttpResponse.BodyHandlers.ofString()), 200);
             assertTrue(statusIs(customer, visit, id, "ESCALATED"));
             assertEquals("OPEN", get(customer, prefix, 200).path("status").asText());
+            var balance = get(customer, prefix + "/payable-balance", 200);
+            assertFalse(balance.path("readyToFinish").asBoolean());
+            var finish = object().put("expectedBillVersion", balance.path("billVersion").asLong());
+            problem(send(customer, "POST", prefix + "/close", finish, null), 409, "VISIT_NOT_COMPLETE");
             var resolution = object().put("action", "RESOLVE").put("expectedVersion", 4)
                     .put("message", "We confirmed that the order was served.");
             json(send(supervisor, "PATCH", action, resolution, null), 200);
             problem(send(supervisor, "PATCH", action, resolution, null), 409, "VERSION_CONFLICT");
+            assertEquals("OPEN", get(customer, prefix, 200).path("status").asText());
+            assertTrue(get(customer, prefix + "/payable-balance", 200).path("readyToFinish").asBoolean());
+            assertEquals("CLOSED", json(send(customer, "POST", prefix + "/close", finish, null), 200)
+                    .path("status").asText());
             assertEquals("CLOSED", get(customer, prefix, 200).path("status").asText());
         }
         var history = get(customer, prefix + "/assistance", 200).at("/requests/0");
@@ -1796,6 +1804,7 @@ class OrderingPostgresTest {
                 SELECT count(*) FROM assistance_transition WHERE request_id=CAST(:id AS uuid)
                   AND actor_staff_id IS NOT NULL AND occurred_at IS NOT NULL AND concern_action IS NOT NULL
                 """).param("id", id).query(Long.class).single());
+        assertNotEquals(visit, session(customer, "DINE_IN", 201));
     }
 
     @Test
@@ -2688,6 +2697,51 @@ class OrderingPostgresTest {
     }
 
     @Test
+    void darajaTakeawayTimeoutAfterCancellationFailsWithoutAdmissionOrSecondPush() throws Exception {
+        var gateway = server.getBean(DarajaGateway.class);
+        try {
+            org.mockito.Mockito.when(gateway.enabled()).thenReturn(true);
+            org.mockito.Mockito.when(gateway.accessToken()).thenReturn("fixture-access");
+            var provider = object().put("CheckoutRequestID", "ws_fixture_timeout").put("MerchantRequestID", "fixture-timeout");
+            org.mockito.Mockito.when(gateway.initiate(org.mockito.ArgumentMatchers.eq("fixture-access"),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("254700000000"),
+                    org.mockito.ArgumentMatchers.anyLong())).thenReturn(provider.deepCopy().put("ResponseCode", "0"));
+            org.mockito.Mockito.when(gateway.query("ws_fixture_timeout"))
+                    .thenReturn(provider.deepCopy().put("ResultCode", 1037));
+            String terminal = terminal(true);
+            String session = json(send(terminal, "POST", "/sessions", object().put("mode", "TAKEAWAY"), null), 201)
+                    .path("id").asText();
+            String path = "/sessions/" + session;
+            var draft = draft(session, dish());
+            var quote = json(send(terminal, "POST", "/order-quotes", draft, null), 200);
+            var submission = submitBody(draft, quote).put("method", "MPESA").put("phoneNumber", "254700000000");
+            var staged = json(send(terminal, "POST", path + "/takeaway-checkout", submission, null), 200);
+            String paymentId = staged.path("paymentId").asText();
+            String payment = path + "/payments/" + paymentId;
+            var cancelled = json(send(terminal, "POST", payment + "/cancel",
+                    object().put("expectedVersion", get(terminal, payment, 200).path("version").asLong()), null), 200);
+            assertEquals("PENDING", cancelled.path("status").asText());
+            assertTrue(cancelled.path("cancellationRequested").asBoolean());
+            for (int repeat = 0; repeat < 2; repeat++) {
+                var result = json(send(terminal, "POST", payment + "/reconcile", null, null), 200);
+                assertEquals("FAILED", result.path("status").asText());
+                assertFalse(result.hasNonNull("receiptId"));
+            }
+            var finalCheckout = get(terminal, path + "/takeaway-checkout", 200);
+            assertEquals("FAILED", finalCheckout.path("status").asText());
+            assertFalse(finalCheckout.hasNonNull("orderId"));
+            assertFalse(finalCheckout.hasNonNull("pin"));
+            org.mockito.Mockito.verify(gateway).query("ws_fixture_timeout");
+            org.mockito.Mockito.verify(gateway).initiate(org.mockito.ArgumentMatchers.eq("fixture-access"),
+                    org.mockito.ArgumentMatchers.eq(UUID.fromString(paymentId)),
+                    org.mockito.ArgumentMatchers.eq("254700000000"), org.mockito.ArgumentMatchers.anyLong());
+        } finally {
+            org.mockito.Mockito.reset(gateway);
+        }
+    }
+
+
+    @Test
     void darajaDineInReconcilesAndManagerCountsMultiOrderVisitOnce() throws Exception {
         var gateway = server.getBean(DarajaGateway.class);
         try {
@@ -2775,7 +2829,8 @@ class OrderingPostgresTest {
 
     @Test
     void publicTakeawayDisplayExcludesUnrelatedOrdersAndProtectsPrivateEndpoints() throws Exception {
-        assertEquals(array(), get(null, "/takeaway-display", 200).path("preparing"));
+        // This suite shares a restaurant; existing paid takeaways can still be active.
+        var baseline = get(null, "/takeaway-display", 200);
         String terminal = terminal(true);
         String dineIn = session(terminal, "DINE_IN", 201);
         String dineOrder = submitNew(terminal, dineIn, dish());
@@ -2784,9 +2839,7 @@ class OrderingPostgresTest {
         submitNew(legacyTerminal, legacyVisit, dish());
         var reply = send(null, "GET", "/takeaway-display", null, null);
         var display = json(reply, 200);
-        assertEquals(array(), display.path("preparing"));
-        assertEquals(array(), display.path("ready"));
-        assertEquals(array(), display.path("submitted"));
+        assertEquals(baseline, display, "Dine-in and legacy takeaway must not change the public feed");
         assertEquals(3, display.size());
         assertEquals("no-store", reply.headers().firstValue("Cache-Control").orElseThrow());
         assertEquals(403, send(terminal, "POST", "/takeaway-display", object(), null).statusCode());

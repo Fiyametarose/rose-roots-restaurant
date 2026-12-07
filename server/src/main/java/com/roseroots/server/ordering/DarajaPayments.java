@@ -93,7 +93,7 @@ class DarajaPayments {
                     complete(payment);
                 }
                 case "1032" -> payments.failDaraja(payment, "CANCELLED");
-                case "1", "17", "26", "2001" -> payments.failDaraja(payment, "FAILED");
+                case "1", "17", "26", "1037", "2001" -> payments.failDaraja(payment, "FAILED");
                 default -> { /* Unknown or still processing. Keep the payment pending. */ }
             }
         } catch (IOException | OrderingProblem unavailable) {
